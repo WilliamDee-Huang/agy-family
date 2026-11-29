@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+// Zero-dependency Node.js HTTP server for Docker & self-hosted deployments.
+
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomToken } from '../../server-core/src/crypto.mjs';
+import { createApp } from '../../server-core/src/index.mjs';
+import { createSqliteAdapter } from './db-sqlite.mjs';
+
+export function startNodeServer({
+  port = Number(process.env.PORT || 8787),
+  host = process.env.HOST || '0.0.0.0',
+  dbPath = process.env.DB_PATH || resolve(process.cwd(), 'data', 'agy-family.db'),
+  adminKey = String(process.env.AGY_FAMILY_ADMIN_KEY || '').trim(),
+  publicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim(),
+  envDefaults = {},
+} = {}) {
+  const effectiveAdminKey = adminKey || randomToken('adm');
+  const generatedAdminKey = !adminKey;
+
+  const db = createSqliteAdapter(dbPath);
+  const mergedDefaults = {
+    ...(process.env.BOARD_TITLE ? { boardTitle: process.env.BOARD_TITLE } : {}),
+    ...(process.env.BOARD_VIEW_KEY ? { boardViewKey: process.env.BOARD_VIEW_KEY } : {}),
+    ...(process.env.DEFAULT_DAILY_CAP_USD ? { defaultDailyCapUsd: Number(process.env.DEFAULT_DAILY_CAP_USD) } : {}),
+    ...(process.env.DEFAULT_WEEKLY_CAP_USD ? { defaultWeeklyCapUsd: Number(process.env.DEFAULT_WEEKLY_CAP_USD) } : {}),
+    ...(process.env.DEFAULT_CYCLE_CAP_USD ? { defaultCycleCapUsd: Number(process.env.DEFAULT_CYCLE_CAP_USD) } : {}),
+    ...envDefaults,
+  };
+
+  const app = createApp({
+    db,
+    adminKey: effectiveAdminKey,
+    publicBaseUrl,
+    envDefaults: mergedDefaults,
+    runtime: 'node-sqlite',
+    autoMigrate: true,
+  });
+
+  const server = createServer(async (req, res) => {
+    try {
+      const proto = req.headers['x-forwarded-proto'] || 'http';
+      const reqHost = req.headers['x-forwarded-host'] || req.headers.host || `127.0.0.1:${port}`;
+      const url = new URL(req.url || '/', `${proto}://${reqHost}`);
+
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (v === undefined) continue;
+        headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+      }
+
+      let body = undefined;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 1024 * 1024) {
+            res.writeHead(413, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Payload too large' }));
+            return;
+          }
+          chunks.push(chunk);
+        }
+        body = Buffer.concat(chunks);
+      }
+
+      const webReq = new Request(url.toString(), {
+        method: req.method,
+        headers,
+        body,
+      });
+
+      const webRes = await app(webReq);
+      const outHeaders = {};
+      webRes.headers.forEach((v, k) => {
+        outHeaders[k] = v;
+      });
+      res.writeHead(webRes.status, outHeaders);
+      const buf = Buffer.from(await webRes.arrayBuffer());
+      res.end(buf);
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err?.message || 'Internal server error' }));
+    }
+  });
+
+  return new Promise((resolveStart, rejectStart) => {
+    server.once('error', rejectStart);
+    server.listen(port, host, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+      resolveStart({
+        server,
+        db,
+        port: actualPort,
+        host,
+        adminKey: effectiveAdminKey,
+        generatedAdminKey,
+        close: () =>
+          new Promise((done) => {
+            server.close(() => {
+              try {
+                db.close();
+              } catch {
+                // Ignore close errors.
+              }
+              done();
+            });
+          }),
+      });
+    });
+  });
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+if (isMain) {
+  startNodeServer()
+    .then((inst) => {
+      console.log(`agy-family server listening on http://${inst.host}:${inst.port}`);
+      if (inst.generatedAdminKey) {
+        console.log(`Generated temporary Admin Key (set AGY_FAMILY_ADMIN_KEY in production): ${inst.adminKey}`);
+      }
+      const shutdown = async () => {
+        await inst.close();
+        process.exit(0);
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      console.error('Failed to start agy-family server:', err);
+      process.exit(1);
+    });
+}

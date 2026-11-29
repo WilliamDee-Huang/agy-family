@@ -1,0 +1,5 @@
+.vscode/
+src/
+esbuild.mjs
+node_modules/
+*.map

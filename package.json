@@ -1,0 +1,18 @@
+{
+  "name": "agy-family",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-privacy-leak transparent usage dashboard and fair-use budget guardrail for Google One / Antigravity family groups (Desktop IDE extension + CLI + Cloudflare Workers/D1 + Docker).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "serve": "node packages/server-node/src/server.mjs",
+    "cli": "node packages/cli/bin/agy-family.mjs",
+    "build:extension": "node packages/extension/esbuild.mjs",
+    "package:vsix": "npm --prefix packages/extension run package"
+  }
+}

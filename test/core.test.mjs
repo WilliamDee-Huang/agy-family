@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import {
+  aggregateHourlyBuckets,
+  buildSyncPayload,
+  createSqlJsReader,
+  decodeInviteInput,
+  deriveAnonymousDeviceId,
+  encodeInviteUri,
+  estimateUsageUsd,
+  parseStepUsageMetadata,
+} from '../packages/core/src/index.mjs';
+
+function encodeVarint(value) {
+  let v = BigInt(value);
+  const bytes = [];
+  do {
+    let byte = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v > 0n) byte |= 0x80;
+    bytes.push(byte);
+  } while (v > 0n);
+  return Buffer.from(bytes);
+}
+
+function encodeFieldVarint(fieldNum, value) {
+  return Buffer.concat([encodeVarint((fieldNum << 3) | 0), encodeVarint(value)]);
+}
+
+function encodeFieldBytes(fieldNum, buf) {
+  return Buffer.concat([encodeVarint((fieldNum << 3) | 2), encodeVarint(buf.length), buf]);
+}
+
+function makeStepMetadata({ tsMs, modelEnum = 1535, input = 50_000, output = 4_000, cacheRead = 200_000, thinking = 1_000 }) {
+  const sec = Math.floor(tsMs / 1000);
+  const nanos = (tsMs % 1000) * 1_000_000;
+  const tsMsg = Buffer.concat([encodeFieldVarint(1, sec), encodeFieldVarint(2, nanos)]);
+  const usageMsg = Buffer.concat([
+    encodeFieldVarint(1, modelEnum),
+    encodeFieldVarint(2, input),
+    encodeFieldVarint(3, output),
+    encodeFieldVarint(5, cacheRead),
+    encodeFieldVarint(10, thinking),
+  ]);
+  return Buffer.concat([encodeFieldBytes(8, tsMsg), encodeFieldBytes(9, usageMsg)]);
+}
+
+test('parseStepUsageMetadata extracts only numeric usage fields and maps model enums', () => {
+  const tsMs = Date.UTC(2026, 10, 29, 8, 15, 0);
+  const meta = makeStepMetadata({ tsMs, modelEnum: 1535, input: 100_000, output: 10_000, cacheRead: 400_000, thinking: 2_500 });
+  const parsed = parseStepUsageMetadata(meta, { source: 'desktop' });
+  assert.deepEqual(parsed, {
+    ts: tsMs,
+    source: 'desktop',
+    model: 'Gemini 4 Neon',
+    input: 100_000,
+    output: 10_000,
+    cacheRead: 400_000,
+    thinking: 2_500,
+  });
+  assert.equal(parseStepUsageMetadata(Buffer.from([0xff, 0xff])), null);
+});
+
+test('scanLocalUsage + buildSyncPayload reads Desktop and CLI SQLite DBs read-only into privacy-safe hourly buckets', async () => {
+  const fakeHome = join(tmpdir(), `agy-family-core-${Date.now()}`);
+  const desktopDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
+  const cliDir = join(fakeHome, '.gemini', 'antigravity-cli', 'conversations');
+  mkdirSync(desktopDir, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  const now = Date.UTC(2026, 10, 29, 10, 30, 0);
+  const hourTs1 = Date.UTC(2026, 10, 29, 9, 12, 0);
+  const hourTs2 = Date.UTC(2026, 10, 29, 9, 45, 0);
+
+  try {
+    const d1 = new DatabaseSync(join(desktopDir, 'desktop-conv-1.db'));
+    d1.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    const ins1 = d1.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)');
+    ins1.run(15, 3, makeStepMetadata({ tsMs: hourTs1, modelEnum: 1535, input: 100_000, output: 10_000, cacheRead: 200_000 }));
+    ins1.run(15, 3, makeStepMetadata({ tsMs: hourTs2, modelEnum: 1535, input: 50_000, output: 5_000, cacheRead: 100_000 }));
+    ins1.run(4, 3, Buffer.from('user prompt text that must never be read'));
+    d1.close();
+
+    const d2 = new DatabaseSync(join(cliDir, 'cli-conv-1.db'));
+    d2.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    d2.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)').run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: hourTs2, modelEnum: 1318, input: 200_000, output: 20_000, cacheRead: 0 }),
+    );
+    d2.close();
+
+    const { payload, scan } = await buildSyncPayload({
+      deviceId: deriveAnonymousDeviceId('test-seed'),
+      clientKind: 'cli',
+      home: fakeHome,
+      now,
+    });
+
+    assert.equal(scan.supported, true);
+    assert.equal(scan.scannedDbs, 2);
+    assert.equal(payload.buckets.length, 2);
+
+    const deskBucket = payload.buckets.find((b) => b.source === 'desktop');
+    const cliBucket = payload.buckets.find((b) => b.source === 'cli');
+    assert.equal(deskBucket.model, 'Gemini 4 Neon');
+    assert.equal(deskBucket.steps, 2);
+    assert.equal(deskBucket.inputTokens, 150_000);
+    assert.equal(deskBucket.outputTokens, 15_000);
+    assert.equal(deskBucket.cacheReadTokens, 300_000);
+    assert.equal(deskBucket.estUsd, estimateUsageUsd({ model: 'Gemini 4 Neon', input: 150_000, output: 15_000, cacheRead: 300_000 }));
+
+    assert.equal(cliBucket.model, 'Gemini 3.8 Flash');
+    assert.equal(cliBucket.steps, 1);
+
+    // Privacy invariant: payload JSON must never contain paths, DB filenames, or prompt text.
+    const serialized = JSON.stringify(payload);
+    assert.equal(serialized.includes('desktop-conv-1'), false);
+    assert.equal(serialized.includes('user prompt'), false);
+    assert.equal(serialized.includes(fakeHome), false);
+
+    // Second scan with cache skips disk DB reads cleanly.
+    const second = await buildSyncPayload({
+      deviceId: payload.deviceId,
+      home: fakeHome,
+      fileCache: scan.nextCache,
+      now,
+    });
+    assert.equal(second.scan.scannedDbs, 0);
+    assert.equal(second.scan.cachedDbs, 2);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('encodeInviteUri and decodeInviteInput round-trip Chinese names and multiple formats cleanly', () => {
+  const uri = encodeInviteUri({
+    url: 'https://family.example.com/',
+    token: 'agf_secret123',
+    memberName: '小明',
+    boardTitle: '反重力拼车看板',
+  });
+  assert.ok(uri.startsWith('agyfam://join?d='));
+
+  const decoded = decodeInviteInput(uri);
+  assert.deepEqual(decoded, {
+    url: 'https://family.example.com',
+    token: 'agf_secret123',
+    memberName: '小明',
+    boardTitle: '反重力拼车看板',
+  });
+
+  const fromPair = decodeInviteInput('http://127.0.0.1:8787 agf_tok999');
+  assert.equal(fromPair.url, 'http://127.0.0.1:8787');
+  assert.equal(fromPair.token, 'agf_tok999');
+
+  assert.throws(() => decodeInviteInput('not-a-valid-invite'));
+});
+
+test('aggregateHourlyBuckets filters out-of-window entries and clamps negative numbers', () => {
+  const now = Date.UTC(2026, 10, 29, 12, 0, 0);
+  const buckets = aggregateHourlyBuckets(
+    [
+      { ts: now - 60_000, source: 'desktop', model: 'Claude Opus 4.6', input: -5, output: 1000, cacheRead: 0 },
+      { ts: now - 40 * 86_400_000, source: 'desktop', model: 'Claude Opus 4.6', input: 1000, output: 1000, cacheRead: 0 },
+    ],
+    { now },
+  );
+  assert.equal(buckets.length, 1);
+  assert.equal(buckets[0].inputTokens, 0);
+  assert.equal(buckets[0].outputTokens, 1000);
+});
+
+test('createSqlJsReader parses real SQLite DBs via WASM sql.js identically to node:sqlite', async () => {
+  let initSqlJs;
+  try {
+    ({ default: initSqlJs } = await import('../packages/extension/node_modules/sql.js/dist/sql-wasm.js'));
+  } catch {
+    return; // Skip if extension dev deps are not installed yet
+  }
+  const { readFileSync } = await import('node:fs');
+  const wasmBinary = readFileSync(new URL('../packages/extension/node_modules/sql.js/dist/sql-wasm.wasm', import.meta.url));
+  const SQL = await initSqlJs({ wasmBinary });
+  const reader = createSqlJsReader(SQL);
+
+  const fakeHome = join(tmpdir(), `agy-family-wasm-${Date.now()}`);
+  const desktopDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
+  mkdirSync(desktopDir, { recursive: true });
+  const now = Date.UTC(2026, 10, 29, 10, 30, 0);
+  try {
+    const db = new DatabaseSync(join(desktopDir, 'wasm-conv.db'));
+    db.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    db.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)').run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: now - 300_000, modelEnum: 1535, input: 80_000, output: 10_000, cacheRead: 120_000 }),
+    );
+    db.close();
+
+    const { payload, scan } = await buildSyncPayload({
+      deviceId: 'wasm_test_dev',
+      clientKind: 'extension',
+      home: fakeHome,
+      reader,
+      now,
+    });
+    assert.equal(scan.reader, 'sql.js');
+    assert.equal(payload.buckets.length, 1);
+    assert.equal(payload.buckets[0].model, 'Gemini 4 Neon');
+    assert.equal(payload.buckets[0].inputTokens, 80_000);
+    assert.equal(payload.buckets[0].outputTokens, 10_000);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});

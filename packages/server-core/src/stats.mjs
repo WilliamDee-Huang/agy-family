@@ -1,0 +1,424 @@
+// Transparent family board aggregation, period windows, cap evaluation,
+// 24h activity timeline, and shared AI Credits reconciliation.
+
+import { DEFAULT_SETTINGS } from './schema.mjs';
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+export function roundUsd(n) {
+  return Math.round((Number(n) || 0) * 10_000) / 10_000;
+}
+
+export function getPeriodWindow(period, { now = Date.now(), timezoneOffsetMin = 480, cycleResetDay = 1 } = {}) {
+  const offsetMs = (Number(timezoneOffsetMin) || 0) * 60 * 1000;
+  const localNow = new Date(now + offsetMs);
+  const y = localNow.getUTCFullYear();
+  const m = localNow.getUTCMonth();
+  const d = localNow.getUTCDate();
+
+  const localDayStartUtc = Date.UTC(y, m, d, 0, 0, 0) - offsetMs;
+  const dateKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  if (period === '7d') {
+    return {
+      period: '7d',
+      startMs: localDayStartUtc - 6 * DAY_MS,
+      endMs: now,
+      dateKey,
+      windowKey: `7d:${dateKey}`,
+    };
+  }
+
+  if (period === '30d') {
+    return {
+      period: '30d',
+      startMs: localDayStartUtc - 29 * DAY_MS,
+      endMs: now,
+      dateKey,
+      windowKey: `30d:${dateKey}`,
+    };
+  }
+
+  if (period === 'cycle') {
+    const resetDay = Math.max(1, Math.min(28, Math.floor(Number(cycleResetDay) || 1)));
+    let cy = y;
+    let cm = m;
+    if (d < resetDay) {
+      cm -= 1;
+      if (cm < 0) {
+        cm = 11;
+        cy -= 1;
+      }
+    }
+    const startMs = Date.UTC(cy, cm, resetDay, 0, 0, 0) - offsetMs;
+    const cycleKey = `${cy}-${String(cm + 1).padStart(2, '0')}-${String(resetDay).padStart(2, '0')}`;
+    return {
+      period: 'cycle',
+      startMs,
+      endMs: now,
+      dateKey,
+      windowKey: `cycle:${cycleKey}`,
+    };
+  }
+
+  return {
+    period: 'today',
+    startMs: localDayStartUtc,
+    endMs: now,
+    dateKey,
+    windowKey: `today:${dateKey}`,
+  };
+}
+
+export async function loadSettings(db, envDefaults = {}) {
+  const rows = await db.all('SELECT key, value FROM settings');
+  const merged = { ...DEFAULT_SETTINGS, ...envDefaults };
+  for (const row of rows || []) {
+    if (!row || !row.key) continue;
+    try {
+      merged[row.key] = JSON.parse(row.value);
+    } catch {
+      merged[row.key] = row.value;
+    }
+  }
+  return merged;
+}
+
+export function resolveMemberCap(member, period, settings) {
+  if (period === 'today') {
+    return member.daily_cap_usd !== null && member.daily_cap_usd !== undefined
+      ? Number(member.daily_cap_usd)
+      : Number(settings.defaultDailyCapUsd || 0);
+  }
+  if (period === '7d') {
+    return member.weekly_cap_usd !== null && member.weekly_cap_usd !== undefined
+      ? Number(member.weekly_cap_usd)
+      : Number(settings.defaultWeeklyCapUsd || 0);
+  }
+  return member.cycle_cap_usd !== null && member.cycle_cap_usd !== undefined
+    ? Number(member.cycle_cap_usd)
+    : Number(settings.defaultCycleCapUsd || 0);
+}
+
+export function evaluateCapStatus(usedUsd, capUsd, warnPct = 80) {
+  if (!capUsd || capUsd <= 0) return { pct: 0, status: 'ok' };
+  const pct = Math.round((usedUsd / capUsd) * 1000) / 10;
+  if (pct >= 100) return { pct, status: 'over' };
+  if (pct >= warnPct) return { pct, status: 'warn' };
+  return { pct, status: 'ok' };
+}
+
+export async function computeMemberCapsSnapshot(db, member, settings, now = Date.now()) {
+  const dailyWin = getPeriodWindow('today', {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+  const weeklyWin = getPeriodWindow('7d', {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+  const cycleWin = getPeriodWindow('cycle', {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+
+  const earliest = Math.min(dailyWin.startMs, weeklyWin.startMs, cycleWin.startMs);
+  const rows = await db.all(
+    'SELECT bucket_hour_ms, est_usd, input_tokens, output_tokens, cache_read_tokens FROM usage_buckets WHERE member_id = ? AND bucket_hour_ms >= ?',
+    [member.id, earliest],
+  );
+
+  let dailyUsedUsd = 0;
+  let weeklyUsedUsd = 0;
+  let cycleUsedUsd = 0;
+  for (const r of rows || []) {
+    const usd = Number(r.est_usd) || 0;
+    if (r.bucket_hour_ms >= dailyWin.startMs) dailyUsedUsd += usd;
+    if (r.bucket_hour_ms >= weeklyWin.startMs) weeklyUsedUsd += usd;
+    if (r.bucket_hour_ms >= cycleWin.startMs) cycleUsedUsd += usd;
+  }
+
+  dailyUsedUsd = roundUsd(dailyUsedUsd);
+  weeklyUsedUsd = roundUsd(weeklyUsedUsd);
+  cycleUsedUsd = roundUsd(cycleUsedUsd);
+
+  const dailyCapUsd = resolveMemberCap(member, 'today', settings);
+  const weeklyCapUsd = resolveMemberCap(member, '7d', settings);
+  const cycleCapUsd = resolveMemberCap(member, 'cycle', settings);
+
+  const dailyEval = evaluateCapStatus(dailyUsedUsd, dailyCapUsd, settings.warnPct);
+  const weeklyEval = evaluateCapStatus(weeklyUsedUsd, weeklyCapUsd, settings.warnPct);
+  const cycleEval = evaluateCapStatus(cycleUsedUsd, cycleCapUsd, settings.warnPct);
+
+  const statusOrder = { ok: 0, warn: 1, over: 2 };
+  const worstStatus =
+    [dailyEval.status, weeklyEval.status, cycleEval.status].sort((a, b) => statusOrder[b] - statusOrder[a])[0] || 'ok';
+
+  return {
+    dateKey: dailyWin.dateKey,
+    cycleKey: cycleWin.windowKey,
+    dailyUsedUsd,
+    dailyCapUsd,
+    dailyPct: dailyEval.pct,
+    dailyStatus: dailyEval.status,
+    weeklyUsedUsd,
+    weeklyCapUsd,
+    weeklyPct: weeklyEval.pct,
+    weeklyStatus: weeklyEval.status,
+    cycleUsedUsd,
+    cycleCapUsd,
+    cyclePct: cycleEval.pct,
+    cycleStatus: cycleEval.status,
+    capStatus: worstStatus,
+  };
+}
+
+export async function computeCreditsReconciliation(db, members, settings) {
+  const snapshots = await db.all(
+    'SELECT id, balance, note, recorded_at FROM credit_snapshots ORDER BY recorded_at DESC LIMIT 12',
+  );
+  if (!snapshots || snapshots.length === 0) {
+    return {
+      hasSnapshots: false,
+      latest: null,
+      previous: null,
+      snapshots: [],
+      deltaCredits: null,
+      reportedUsd: null,
+      reportedSteps: null,
+      expectedUsdFromDrop: null,
+      unattributedWarning: false,
+      offlineDuringWindow: [],
+    };
+  }
+
+  const latest = snapshots[0];
+  const previous = snapshots[1] || null;
+  if (!previous) {
+    return {
+      hasSnapshots: true,
+      latest,
+      previous: null,
+      snapshots,
+      deltaCredits: 0,
+      reportedUsd: 0,
+      reportedSteps: 0,
+      expectedUsdFromDrop: 0,
+      unattributedWarning: false,
+      offlineDuringWindow: [],
+    };
+  }
+
+  const winStartHour = Math.floor(previous.recorded_at / HOUR_MS) * HOUR_MS;
+  const winEndHour = Math.floor(latest.recorded_at / HOUR_MS) * HOUR_MS + HOUR_MS;
+  const agg = await db.get(
+    'SELECT COALESCE(SUM(est_usd), 0) AS usd, COALESCE(SUM(steps), 0) AS steps FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+    [winStartHour, winEndHour],
+  );
+
+  const deltaCredits = Math.round((Number(previous.balance) - Number(latest.balance)) * 100) / 100;
+  const reportedUsd = roundUsd(agg?.usd || 0);
+  const reportedSteps = Number(agg?.steps || 0);
+  const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
+  const expectedUsdFromDrop = deltaCredits > 0 ? roundUsd(deltaCredits / creditsPerUsd) : 0;
+
+  // Flag unattributed drop when credits clearly decreased (> 50 credits) yet almost no usage was reported.
+  const unattributedWarning =
+    deltaCredits >= 50 && (reportedSteps === 0 || (expectedUsdFromDrop >= 0.5 && reportedUsd < expectedUsdFromDrop * 0.25));
+
+  const offlineDuringWindow = (members || [])
+    .filter((m) => m.active && (!m.last_seen_at || m.last_seen_at < previous.recorded_at))
+    .map((m) => ({ id: m.id, name: m.name, lastSeenAt: m.last_seen_at || null }));
+
+  return {
+    hasSnapshots: true,
+    latest,
+    previous,
+    snapshots,
+    deltaCredits,
+    reportedUsd,
+    reportedSteps,
+    expectedUsdFromDrop,
+    unattributedWarning,
+    offlineDuringWindow,
+  };
+}
+
+export async function buildBoardPayload(db, { period = 'today', envDefaults = {}, now = Date.now() } = {}) {
+  const settings = await loadSettings(db, envDefaults);
+  const win = getPeriodWindow(period, {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+
+  const membersRaw = await db.all(
+    'SELECT id, name, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+  );
+
+  const buckets = await db.all(
+    'SELECT member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
+    [Math.min(win.startMs, now - 24 * HOUR_MS)],
+  );
+
+  const byMember = new Map();
+  for (const m of membersRaw || []) {
+    byMember.set(m.id, {
+      id: m.id,
+      name: m.name,
+      color: m.color || '#38bdf8',
+      usedUsd: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      usedTokens: 0,
+      steps: 0,
+      devices: new Set(),
+      models: new Map(),
+      sources: { desktop: 0, cli: 0 },
+      lastSeenAt: m.last_seen_at || null,
+      lastClientKind: m.last_client_kind || null,
+    });
+  }
+
+  // Build 24h timeline slots
+  const curHour = Math.floor(now / HOUR_MS) * HOUR_MS;
+  const hourlyMap = new Map();
+  for (let i = 23; i >= 0; i--) {
+    const h = curHour - i * HOUR_MS;
+    hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0 });
+  }
+
+  const globalModels = new Map();
+  let totalUsd = 0;
+  let totalTokens = 0;
+  let totalSteps = 0;
+
+  for (const b of buckets || []) {
+    const tok = (Number(b.input_tokens) || 0) + (Number(b.output_tokens) || 0) + (Number(b.cache_read_tokens) || 0);
+    const usd = Number(b.est_usd) || 0;
+    const steps = Number(b.steps) || 0;
+
+    if (hourlyMap.has(b.bucket_hour_ms)) {
+      const slot = hourlyMap.get(b.bucket_hour_ms);
+      slot.usd = roundUsd(slot.usd + usd);
+      slot.tokens += tok;
+      slot.steps += steps;
+    }
+
+    if (b.bucket_hour_ms < win.startMs) continue;
+
+    const entry = byMember.get(b.member_id);
+    if (!entry) continue;
+
+    entry.usedUsd += usd;
+    entry.inputTokens += Number(b.input_tokens) || 0;
+    entry.outputTokens += Number(b.output_tokens) || 0;
+    entry.cacheReadTokens += Number(b.cache_read_tokens) || 0;
+    entry.usedTokens += tok;
+    entry.steps += steps;
+    entry.devices.add(b.device_id);
+    if (b.source === 'cli') entry.sources.cli += usd;
+    else entry.sources.desktop += usd;
+
+    entry.models.set(b.model, roundUsd((entry.models.get(b.model) || 0) + usd));
+    globalModels.set(b.model, roundUsd((globalModels.get(b.model) || 0) + usd));
+
+    totalUsd += usd;
+    totalTokens += tok;
+    totalSteps += steps;
+  }
+
+  totalUsd = roundUsd(totalUsd);
+  const offlineThresholdMs = Math.max(1, Number(settings.offlineAlertHours) || 48) * HOUR_MS;
+
+  const members = (membersRaw || []).map((raw) => {
+    const agg = byMember.get(raw.id);
+    const usedUsd = roundUsd(agg.usedUsd);
+    const capUsd = resolveMemberCap(raw, win.period, settings);
+    const capEval = evaluateCapStatus(usedUsd, capUsd, settings.warnPct);
+    const sharePct = totalUsd > 0 ? Math.round((usedUsd / totalUsd) * 1000) / 10 : 0;
+    const isOffline = !agg.lastSeenAt || now - agg.lastSeenAt > offlineThresholdMs;
+
+    const topModels = Array.from(agg.models.entries())
+      .map(([model, usd]) => ({ model, usd }))
+      .sort((a, b) => b.usd - a.usd)
+      .slice(0, 4);
+
+    return {
+      id: raw.id,
+      name: raw.name,
+      color: raw.color || '#38bdf8',
+      usedUsd,
+      usedTokens: agg.usedTokens,
+      inputTokens: agg.inputTokens,
+      outputTokens: agg.outputTokens,
+      cacheReadTokens: agg.cacheReadTokens,
+      steps: agg.steps,
+      capUsd,
+      capPct: capEval.pct,
+      capStatus: capEval.status,
+      sharePct,
+      deviceCount: agg.devices.size,
+      sources: {
+        desktopUsd: roundUsd(agg.sources.desktop),
+        cliUsd: roundUsd(agg.sources.cli),
+      },
+      topModels,
+      lastSeenAt: agg.lastSeenAt,
+      lastClientKind: agg.lastClientKind,
+      online: !isOffline,
+    };
+  });
+
+  members.sort((a, b) => b.usedUsd - a.usedUsd || b.usedTokens - a.usedTokens || a.name.localeCompare(b.name));
+
+  const totalCapUsd = roundUsd(members.reduce((sum, m) => sum + (m.capUsd > 0 ? m.capUsd : 0), 0));
+  const overCapCount = members.filter((m) => m.capStatus === 'over').length;
+  const warnCapCount = members.filter((m) => m.capStatus === 'warn').length;
+  const onlineCount = members.filter((m) => m.online).length;
+
+  const modelBreakdown = Array.from(globalModels.entries())
+    .map(([model, usd]) => ({
+      model,
+      usd,
+      sharePct: totalUsd > 0 ? Math.round((usd / totalUsd) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.usd - a.usd);
+
+  const creditsReconciliation = await computeCreditsReconciliation(db, membersRaw, settings);
+
+  return {
+    boardTitle: settings.boardTitle,
+    period: win.period,
+    windowStartMs: win.startMs,
+    generatedAt: now,
+    rules: {
+      defaultDailyCapUsd: Number(settings.defaultDailyCapUsd) || 0,
+      defaultWeeklyCapUsd: Number(settings.defaultWeeklyCapUsd) || 0,
+      defaultCycleCapUsd: Number(settings.defaultCycleCapUsd) || 0,
+      cycleResetDay: Number(settings.cycleResetDay) || 1,
+      warnPct: Number(settings.warnPct) || 80,
+      offlineAlertHours: Number(settings.offlineAlertHours) || 48,
+      timezoneOffsetMin: Number(settings.timezoneOffsetMin) || 480,
+    },
+    summary: {
+      totalUsd,
+      totalCapUsd,
+      totalTokens,
+      totalSteps,
+      memberCount: members.length,
+      onlineCount,
+      warnCapCount,
+      overCapCount,
+    },
+    members,
+    hourly: Array.from(hourlyMap.values()),
+    modelBreakdown,
+    creditsReconciliation,
+  };
+}
