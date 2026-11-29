@@ -92,6 +92,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   offlineAlertHours: 48,
   timezoneOffsetMin: 480,
   creditsPerUsd: 100,
+  monthlyPlanCost: 0,
+  monthlyPlanCurrency: 'USD',
   webhookUrl: '',
   webhookType: 'auto',
   boardViewKey: '',

@@ -52,3 +52,12 @@ export function estimateUsageUsd({ model, input = 0, output = 0, cacheRead = 0, 
     1_000_000;
   return Math.round(usd * 10_000) / 10_000;
 }
+
+export function estimateCacheSavedUsd({ model, cacheRead = 0, fallback = true }) {
+  const cached = Math.max(0, Number(cacheRead) || 0);
+  if (!cached) return 0;
+  const rates = lookupRates(model, { fallback });
+  if (!rates) return 0;
+  const delta = Math.max(0, Number(rates.input || 0) - Number(rates.cacheRead || 0));
+  return Math.round(((cached * delta) / 1_000_000) * 10_000) / 10_000;
+}

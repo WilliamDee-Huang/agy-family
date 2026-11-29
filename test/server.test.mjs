@@ -555,6 +555,110 @@ test('Google Family Group rules: single family manager role, 6-member cap, and o
   db.close();
 });
 
+test('Enhanced board insights: dailyTrend, cache efficiency, cycle pacing, credits runway, source filter, devices & plan split', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 10, 29, 10, 0, 0);
+  const app = createApp({ db, adminKey: 'insights-key', publicBaseUrl: 'https://fam.example.com', nowFn: () => now });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://fam.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'insights-key' };
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { monthlyPlanCost: 240, monthlyPlanCurrency: 'USD', cycleResetDay: 1 },
+  });
+
+  const alice = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice', role: 'manager' } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob' } })).json();
+
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${alice.token}` },
+    body: {
+      deviceId: 'dev_alice_mac',
+      buckets: [
+        {
+          hourMs: Date.UTC(2026, 10, 29, 9, 0, 0),
+          source: 'cli',
+          model: 'Gemini 4 Neon',
+          inputTokens: 1_000_000,
+          outputTokens: 100_000,
+          cacheReadTokens: 9_000_000,
+          steps: 10,
+        },
+      ],
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob_ide',
+      buckets: [
+        {
+          hourMs: Date.UTC(2026, 10, 28, 9, 0, 0),
+          source: 'desktop',
+          model: 'Gemini 4 Neon',
+          inputTokens: 1_000_000,
+          outputTokens: 100_000,
+          cacheReadTokens: 0,
+          steps: 5,
+        },
+      ],
+    },
+  });
+
+  // Two credit snapshots 2 days apart -> 1000/day burn, 2000 remaining -> 2.0 days runway
+  await db.run('INSERT INTO credit_snapshots (id, balance, note, recorded_at) VALUES (?, ?, ?, ?)', [
+    'crd_1',
+    4000,
+    'prev',
+    now - 2 * 86_400_000,
+  ]);
+  await req('/api/admin/credits', { method: 'POST', headers: adminHeaders, body: { balance: 2000, note: 'now' } });
+
+  const board = await (await req('/api/board?period=7d')).json();
+  assert.equal(board.dailyTrend.length, 7);
+  assert.ok(board.cycleInfo.daysRemaining >= 1);
+  assert.ok(board.cycleInfo.dailyAvgUsd > 0);
+  assert.ok(board.tokensBreakdown.cacheHitPct > 80);
+  assert.ok(board.tokensBreakdown.cacheSavedUsd > 20);
+  assert.equal(board.creditsReconciliation.dailyBurnCredits, 1000);
+  assert.equal(board.creditsReconciliation.estimatedDaysLeft, 2);
+
+  // Plan split sums cleanly across spenders
+  const splitSum = board.members.reduce((s, m) => s + m.estPlanSplit, 0);
+  assert.ok(Math.abs(splitSum - 240) < 0.05);
+
+  // Source filter isolates CLI vs Desktop IDE
+  const cliOnly = await (await req('/api/board?period=7d&source=cli')).json();
+  assert.equal(cliOnly.source, 'cli');
+  assert.equal(cliOnly.members.find((m) => m.name === 'Bob').usedUsd, 0);
+  assert.ok(cliOnly.members.find((m) => m.name === 'Alice').usedUsd > 0);
+
+  // Member detail includes devices[] and tokensBreakdown
+  const detail = await (await req(`/api/board/member/${alice.member.id}?period=7d`)).json();
+  assert.equal(detail.devices.length, 1);
+  assert.equal(detail.devices[0].deviceId, 'dev_alice_mac');
+  assert.equal(detail.tokensBreakdown.cacheHitPct, 90);
+  assert.ok(detail.tokensBreakdown.cacheSavedUsd > 20);
+
+  // CSV includes Cache Hit % and Plan Split (USD) while keeping Member,Online prefix
+  const csv = await (await req('/api/board/export.csv?period=7d')).text();
+  assert.ok(csv.includes('Member,Online,'));
+  assert.ok(csv.includes('Cache Hit %'));
+  assert.ok(csv.includes('Plan Split (USD)'));
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

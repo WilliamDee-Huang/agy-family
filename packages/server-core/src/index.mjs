@@ -35,6 +35,8 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'offlineAlertHours',
   'timezoneOffsetMin',
   'creditsPerUsd',
+  'monthlyPlanCost',
+  'monthlyPlanCurrency',
   'webhookUrl',
   'webhookType',
   'boardViewKey',
@@ -298,7 +300,10 @@ export function createApp({
         const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
           ? url.searchParams.get('period')
           : 'today';
-        const board = await buildBoardPayload(db, { period, envDefaults, now });
+        const source = ['desktop', 'cli'].includes(url.searchParams.get('source'))
+          ? url.searchParams.get('source')
+          : 'all';
+        const board = await buildBoardPayload(db, { period, source, envDefaults, now });
         return jsonRes(board);
       }
 
@@ -310,7 +315,10 @@ export function createApp({
         const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
           ? url.searchParams.get('period')
           : 'cycle';
-        const board = await buildBoardPayload(db, { period, envDefaults, now });
+        const source = ['desktop', 'cli'].includes(url.searchParams.get('source'))
+          ? url.searchParams.get('source')
+          : 'all';
+        const board = await buildBoardPayload(db, { period, source, envDefaults, now });
         const csv = buildBoardCsv(board);
         return new Response(csv, {
           status: 200,
@@ -824,6 +832,14 @@ export function createApp({
             const check = validateWebhookUrl(body.webhookUrl);
             if (!check.ok) return adminJsonRes({ error: check.error }, 400);
             body.webhookUrl = check.url;
+          }
+          if (body && body.monthlyPlanCost !== undefined) {
+            const n = Number(body.monthlyPlanCost);
+            body.monthlyPlanCost = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+          }
+          if (body && body.monthlyPlanCurrency !== undefined) {
+            const cur = String(body.monthlyPlanCurrency || 'USD').toUpperCase();
+            body.monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(cur) ? cur : 'USD';
           }
           const stmts = [];
           for (const [k, v] of Object.entries(body || {})) {
