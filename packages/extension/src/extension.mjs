@@ -14,7 +14,7 @@ import {
   createNodeSqliteReader,
   createSqlJsReader,
   decodeInviteInput,
-  deriveAnonymousDeviceId,
+  getOrCreateSharedDeviceId,
   pushSyncPayload,
 } from '../../core/src/index.mjs';
 
@@ -60,12 +60,12 @@ async function getSqliteReader() {
 }
 
 function getOrCreateDeviceId(context) {
-  let id = context.globalState.get(STATE_DEVICE_ID);
-  if (!id) {
-    id = deriveAnonymousDeviceId();
-    context.globalState.update(STATE_DEVICE_ID, id);
+  const prev = context.globalState.get(STATE_DEVICE_ID) || '';
+  const shared = getOrCreateSharedDeviceId({ fallbackId: prev });
+  if (shared !== prev) {
+    context.globalState.update(STATE_DEVICE_ID, shared);
   }
-  return id;
+  return shared;
 }
 
 function buildDashboardUrl(context) {

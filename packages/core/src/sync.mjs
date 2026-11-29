@@ -1,6 +1,9 @@
 // Privacy-safe sync payload builder, delta-bucket differ, and HTTP client.
 
 import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { aggregateHourlyBuckets, DEFAULT_LOOKBACK_DAYS } from './buckets.mjs';
 import { normalizeBaseUrl } from './invite.mjs';
 import { scanLocalUsage } from './scanner.mjs';
@@ -8,6 +11,37 @@ import { scanLocalUsage } from './scanner.mjs';
 export function deriveAnonymousDeviceId(seed) {
   const input = String(seed || '').trim() || randomBytes(16).toString('hex');
   return createHash('sha256').update(`agy-family-device:${input}`).digest('hex').slice(0, 16);
+}
+
+// Shared per-machine anonymous device ID (~/.config/agy-family/device-id) so running both
+// the CLI and IDE extension on the same computer stays strictly idempotent (zero double-counting).
+export function getOrCreateSharedDeviceId({ home = homedir(), fallbackId = '' } = {}) {
+  const filePath = join(home, '.config', 'agy-family', 'device-id');
+  try {
+    if (existsSync(filePath)) {
+      const existing = readFileSync(filePath, 'utf8').trim();
+      if (/^[a-zA-Z0-9_-]{8,32}$/.test(existing)) return existing;
+    }
+  } catch {
+    // Fall through to generate a fresh anonymous device ID.
+  }
+
+  const nextId =
+    typeof fallbackId === 'string' && /^[a-zA-Z0-9_-]{8,32}$/.test(fallbackId.trim())
+      ? fallbackId.trim()
+      : deriveAnonymousDeviceId();
+  try {
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, `${nextId}\n`, { encoding: 'utf8', mode: 0o600 });
+    try {
+      chmodSync(filePath, 0o600);
+    } catch {
+      // Ignore chmod errors on non-POSIX systems.
+    }
+  } catch {
+    // Non-fatal if home directory is read-only.
+  }
+  return nextId;
 }
 
 export function bucketKey(bucket) {

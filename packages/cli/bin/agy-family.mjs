@@ -1,19 +1,31 @@
 #!/usr/bin/env node
-// Zero-dependency CLI client & self-host launcher for agy-family.
+// Zero-dependency unified CLI client, Antigravity /family Hook host, and self-host launcher for agy-family.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildSyncPayload,
   decodeInviteInput,
-  deriveAnonymousDeviceId,
   fetchBoardSummary,
+  getOrCreateSharedDeviceId,
   pushSyncPayload,
 } from '../../core/src/index.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
+import {
+  handlePreInvocation,
+  handleStop,
+  inspectAntigravityIntegration,
+  inspectBackgroundDaemon,
+  installAntigravityIntegration,
+  installBackgroundDaemon,
+  uninstallAntigravityIntegration,
+  uninstallBackgroundDaemon,
+} from '../src/hook.mjs';
 
 const CLI_VERSION = '0.2.1';
+const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 
 function configBaseDir(home = homedir()) {
   return join(home, '.config', 'agy-family');
@@ -25,6 +37,10 @@ function clientConfigPath(home = homedir()) {
 
 function lastPayloadPath(home = homedir()) {
   return join(configBaseDir(home), 'last-payload.json');
+}
+
+function lastResultPath(home = homedir()) {
+  return join(configBaseDir(home), 'last-result.json');
 }
 
 function scanCachePath(home = homedir()) {
@@ -56,31 +72,42 @@ function readJsonSafe(filePath) {
 
 function getOrCreateClientConfig(home = homedir()) {
   const existing = readJsonSafe(clientConfigPath(home));
-  if (existing && typeof existing === 'object') return existing;
-  return { deviceId: deriveAnonymousDeviceId() };
+  const sharedDeviceId = getOrCreateSharedDeviceId({ home, fallbackId: existing?.deviceId || '' });
+  if (existing && typeof existing === 'object') {
+    return { ...existing, deviceId: sharedDeviceId };
+  }
+  return { deviceId: sharedDeviceId };
 }
 
 function printHelp() {
-  console.log(`agy-family v${CLI_VERSION} — Transparent Antigravity Family Usage Board & Fair-Use Guardrail
+  console.log(`agy-family v${CLI_VERSION} — Google Family Group Transparent Usage Board & /family Hook CLI
 
 Usage:
-  agy-family join <agyfam://join?...>                 Join a family board with your personal invite code
-  agy-family sync [--dry-run] [--watch] [--full]      Sync local Desktop + CLI numeric usage (delta by default)
-  agy-family audit                                    Inspect the exact last transmitted JSON payload
-  agy-family status [--period today|7d|cycle|30d]     View your cap status and family leaderboard
-  agy-family leave                                    Disconnect this device and delete local invite token
-  agy-family serve [--port 8787] [--db path]          Start the self-hosted Node + SQLite server locally
+  agy-family join <agyfam://join?...> [--no-hook] [--daemon]
+                                                Join a Google Family Group board & enable /family in IDE + CLI
+  agy-family sync [--dry-run] [--watch] [--full] [--quiet]
+                                                Sync local Desktop IDE + CLI numeric usage (delta by default)
+  agy-family status [--period today|7d|cycle|30d]
+                                                View your cap progress and family leaderboard
+  agy-family audit                              Inspect the exact last transmitted JSON payload
+  agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
+  agy-family daemon [install|uninstall|status]  Manage background 5-minute OS heartbeat (macOS launchd / Linux cron)
+  agy-family leave                              Disconnect this device and delete local invite token
+  agy-family uninstall                          Remove hook, /family skill, OS daemon, and local credentials
+  agy-family serve [--port 8787] [--db path]    Start the self-hosted Node + SQLite server locally
 
 Privacy guarantee:
   Only read-only numeric SQLite metadata (hour bucket, model, token counts, est. USD) is scanned.
   Prompts, replies, code, file paths, and Google credentials are NEVER read or uploaded.`);
 }
 
-async function runSyncOnce({ cfg, dryRun = false, fullSync = false, lookbackDays = 31, home = homedir() }) {
+async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = false, lookbackDays = 31, home = homedir() }) {
   const cache = fullSync ? null : readJsonSafe(scanCachePath(home));
   const prevHashes = dryRun || fullSync ? null : readJsonSafe(syncedHashesPath(home));
+  const deviceId = getOrCreateSharedDeviceId({ home, fallbackId: cfg.deviceId || '' });
+
   const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
-    deviceId: cfg.deviceId || deriveAnonymousDeviceId(),
+    deviceId,
     clientKind: 'cli',
     clientVersion: CLI_VERSION,
     home,
@@ -91,7 +118,7 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, lookbackDays
   });
 
   if (!scan.supported) {
-    throw new Error('Local SQLite reader unavailable. Please use Node.js >= 22.13 or the Antigravity IDE extension.');
+    throw new Error('Local SQLite reader unavailable. Please use Node.js >= 22.13.');
   }
 
   writePrivateJson(scanCachePath(home), scan.nextCache);
@@ -105,34 +132,82 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, lookbackDays
   }
 
   if (!cfg.url || !cfg.token) {
-    throw new Error('Not joined to any family board yet. Run: agy-family join <agyfam://join?...>');
+    throw new Error('Not joined to any family group yet. Run: agy-family join <agyfam://join?...>');
   }
 
   writePrivateJson(lastPayloadPath(home), payload);
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
   writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
+  writePrivateJson(lastResultPath(home), res);
 
-  const m = res.member || {};
-  console.log(
-    `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}" ` +
-      `· Today $${Number(m.dailyUsedUsd || 0).toFixed(2)} / $${Number(m.dailyCapUsd || 0).toFixed(2)} (${m.dailyPct ?? 0}%) ` +
-      `· Pool $${Number(res.pool?.todayUsd || 0).toFixed(2)}`,
-  );
-  if (m.capStatus === 'over') {
-    console.warn(
-      `⚠ Agreed ${m.capReason || 'fair-use'} cap reached (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+  if (res?.member?.id && cfg.memberId !== res.member.id) {
+    const updatedCfg = {
+      ...cfg,
+      deviceId,
+      memberId: res.member.id,
+      memberName: res.member.name || cfg.memberName || '',
+    };
+    writePrivateJson(clientConfigPath(home), updatedCfg);
+  }
+
+  if (!quiet) {
+    const m = res.member || {};
+    console.log(
+      `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}" ` +
+        `· Today $${Number(m.dailyUsedUsd || 0).toFixed(2)} / $${Number(m.dailyCapUsd || 0).toFixed(2)} (${m.dailyPct ?? 0}%) ` +
+        `· Family $${Number(res.pool?.todayUsd || 0).toFixed(2)}`,
     );
-  } else if (m.capStatus === 'warn') {
-    console.warn(
-      `! Approaching agreed ${m.capReason || 'fair-use'} cap (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
-    );
+    if (m.capStatus === 'over') {
+      console.warn(
+        `⚠ Agreed ${m.capReason || 'fair-use'} cap reached (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+      );
+    } else if (m.capStatus === 'warn') {
+      console.warn(
+        `! Approaching agreed ${m.capReason || 'fair-use'} cap (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+      );
+    }
   }
   return res;
+}
+
+async function runHookCommand(eventArg) {
+  try {
+    let raw = '';
+    for await (const chunk of process.stdin) {
+      raw += chunk;
+    }
+    const trimmed = raw.trim();
+    const payload = trimmed ? JSON.parse(trimmed) : {};
+
+    if (eventArg === 'pre-invocation') {
+      const response = await handlePreInvocation(payload, { home: homedir() });
+      process.stdout.write(JSON.stringify(response || {}));
+      return;
+    }
+    if (eventArg === 'stop') {
+      const response = handleStop({
+        home: homedir(),
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+      });
+      process.stdout.write(JSON.stringify(response || {}));
+      return;
+    }
+    process.stdout.write('{}');
+  } catch {
+    // Always fail open so hook glitches never block Antigravity IDE or CLI turns.
+    process.stdout.write('{}');
+  }
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] || 'help';
+
+  if (cmd === 'hook-run') {
+    await runHookCommand(args[1] || '');
+    return;
+  }
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     printHelp();
@@ -145,15 +220,18 @@ async function main() {
   }
 
   if (cmd === 'join') {
-    const raw = args.slice(1).join(' ').trim();
+    const noHook = args.includes('--no-hook');
+    const withDaemon = args.includes('--daemon');
+    const inviteParts = args.slice(1).filter((a) => !a.startsWith('--'));
+    const raw = inviteParts.join(' ').trim();
     if (!raw) {
-      console.error('Usage: agy-family join <agyfam://join?...>');
+      console.error('Usage: agy-family join <agyfam://join?...> [--no-hook] [--daemon]');
       process.exit(1);
     }
     const parsed = decodeInviteInput(raw);
     const prev = getOrCreateClientConfig();
     const next = {
-      deviceId: prev.deviceId || deriveAnonymousDeviceId(),
+      deviceId: getOrCreateSharedDeviceId({ fallbackId: prev.deviceId }),
       url: parsed.url,
       token: parsed.token,
       memberName: parsed.memberName || prev.memberName || '',
@@ -164,7 +242,28 @@ async function main() {
     writePrivateJson(clientConfigPath(), next);
     rmSync(syncedHashesPath(), { force: true });
     console.log(`✓ Saved invite for "${next.memberName || 'member'}" -> ${next.url}`);
+
+    if (!noHook) {
+      const info = installAntigravityIntegration({
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+      });
+      console.log(`✓ Installed /family zero-token command & auto-sync hook (${info.hooksFile})`);
+    }
+    if (withDaemon) {
+      const d = installBackgroundDaemon({
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+      });
+      if (d.kind === 'launchd' || d.kind === 'cron') {
+        console.log(`✓ Installed background heartbeat (${d.kind}, every ${d.intervalSeconds}s)`);
+      }
+    }
+
     await runSyncOnce({ cfg: next, dryRun: false, fullSync: true });
+    if (!noHook) {
+      console.log('Tip: Type "/family" inside Antigravity IDE or agy CLI anytime (0 tokens).');
+    }
     return;
   }
 
@@ -172,21 +271,71 @@ async function main() {
     const dryRun = args.includes('--dry-run');
     const watch = args.includes('--watch');
     const fullSync = args.includes('--full');
+    const quiet = args.includes('--quiet');
     const daysIdx = args.indexOf('--days');
     const lookbackDays = daysIdx >= 0 ? Number(args[daysIdx + 1]) || 31 : 31;
     const intervalIdx = args.indexOf('--interval');
     const intervalSec = Math.max(30, intervalIdx >= 0 ? Number(args[intervalIdx + 1]) || 180 : 180);
 
     const cfg = getOrCreateClientConfig();
-    await runSyncOnce({ cfg, dryRun, fullSync, lookbackDays });
+    await runSyncOnce({ cfg, dryRun, fullSync, quiet, lookbackDays });
     if (watch && !dryRun) {
-      console.log(`Watching local usage every ${intervalSec}s with delta sync (Ctrl+C to stop)...`);
+      if (!quiet) console.log(`Watching local usage every ${intervalSec}s with delta sync (Ctrl+C to stop)...`);
       setInterval(() => {
-        runSyncOnce({ cfg, dryRun: false, fullSync: false, lookbackDays }).catch((err) => {
-          console.error(`Sync error: ${err.message}`);
+        runSyncOnce({ cfg, dryRun: false, fullSync: false, quiet, lookbackDays }).catch((err) => {
+          if (!quiet) console.error(`Sync error: ${err.message}`);
         });
       }, intervalSec * 1000);
     }
+    return;
+  }
+
+  if (cmd === 'hook') {
+    const action = (args[1] || 'status').toLowerCase();
+    if (action === 'on' || action === 'install') {
+      const info = installAntigravityIntegration({
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+      });
+      console.log(`✓ Enabled /family slash command & Stop auto-sync hook:\n  Skill: ${info.skillFile}\n  Hooks: ${info.hooksFile}`);
+      return;
+    }
+    if (action === 'off' || action === 'uninstall' || action === 'remove') {
+      const info = uninstallAntigravityIntegration();
+      console.log(`✓ Removed agy-family hook (${info.removedHook ? 'deleted' : 'not present'}) and /family skill (${info.removedSkill ? 'deleted' : 'not present'}).`);
+      return;
+    }
+    const status = inspectAntigravityIntegration();
+    console.log(`Antigravity /family Integration:`);
+    console.log(`  Hook  : ${status.hookInstalled ? (status.hookEnabled ? 'enabled' : 'disabled') : 'not installed'} (${status.hooksFile})`);
+    console.log(`  Skill : ${status.skillInstalled ? 'installed' : 'not installed'} (${status.skillFile})`);
+    return;
+  }
+
+  if (cmd === 'daemon') {
+    const action = (args[1] || 'status').toLowerCase();
+    if (action === 'install' || action === 'on') {
+      const intervalIdx = args.indexOf('--interval');
+      const intervalSeconds = intervalIdx >= 0 ? Number(args[intervalIdx + 1]) || 300 : 300;
+      const res = installBackgroundDaemon({
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+        intervalSeconds,
+      });
+      if (res.kind === 'unsupported') {
+        console.log(`Background daemon auto-install is not supported on ${res.platform}; use "agy-family sync --watch" instead.`);
+      } else {
+        console.log(`✓ Installed background sync daemon (${res.kind}, every ${res.intervalSeconds}s).`);
+      }
+      return;
+    }
+    if (action === 'uninstall' || action === 'off' || action === 'remove') {
+      const res = uninstallBackgroundDaemon();
+      console.log(`✓ Background daemon (${res.kind}): ${res.removed ? 'removed' : 'not installed'}.`);
+      return;
+    }
+    const status = inspectBackgroundDaemon();
+    console.log(`Background heartbeat daemon (${status.kind}): ${status.installed ? 'installed' : 'not installed'}`);
     return;
   }
 
@@ -203,7 +352,7 @@ async function main() {
   if (cmd === 'status') {
     const cfg = getOrCreateClientConfig();
     if (!cfg.url) {
-      console.error('Not joined to any family board yet. Run: agy-family join <agyfam://join?...>');
+      console.error('Not joined to any family group yet. Run: agy-family join <agyfam://join?...>');
       process.exit(1);
     }
     const pIdx = args.indexOf('--period');
@@ -212,12 +361,13 @@ async function main() {
     const viewKey = kIdx >= 0 ? args[kIdx + 1] || '' : cfg.viewKey || '';
     const board = await fetchBoardSummary({ url: cfg.url, viewKey, period });
     console.log(
-      `${board.boardTitle} (${board.period}) — Total $${board.summary.totalUsd.toFixed(2)} · Online ${board.summary.onlineCount}/${board.summary.memberCount}`,
+      `${board.boardTitle} (${board.period}) — Total $${board.summary.totalUsd.toFixed(2)} · Online ${board.summary.onlineCount}/${board.summary.memberCount} (limit ${board.summary.maxMembers || 6})`,
     );
     for (const m of board.members || []) {
+      const role = m.role === 'manager' ? ' [Mgr]' : '';
       const flag = m.capStatus === 'over' ? ' [OVER]' : m.capStatus === 'warn' ? ' [WARN]' : '';
       console.log(
-        `  ${m.name.padEnd(16)} $${m.usedUsd.toFixed(2).padStart(7)} / $${m.capUsd.toFixed(2).padEnd(7)} (${String(m.capPct).padStart(5)}%)  ${m.online ? 'online' : 'offline'}${flag}`,
+        `  ${(m.name + role).padEnd(18)} $${m.usedUsd.toFixed(2).padStart(7)} / $${m.capUsd.toFixed(2).padEnd(7)} (${String(m.capPct).padStart(5)}%)  ${m.online ? 'online' : 'offline'}${flag}`,
       );
     }
     return;
@@ -226,7 +376,19 @@ async function main() {
   if (cmd === 'leave') {
     rmSync(clientConfigPath(), { force: true });
     rmSync(syncedHashesPath(), { force: true });
-    console.log('✓ Disconnected from family board and removed local invite token.');
+    rmSync(lastResultPath(), { force: true });
+    console.log('✓ Disconnected from family group and removed local invite token.');
+    return;
+  }
+
+  if (cmd === 'uninstall') {
+    uninstallAntigravityIntegration();
+    uninstallBackgroundDaemon();
+    rmSync(clientConfigPath(), { force: true });
+    rmSync(syncedHashesPath(), { force: true });
+    rmSync(lastResultPath(), { force: true });
+    rmSync(scanCachePath(), { force: true });
+    console.log('✓ Removed agy-family hook, /family skill, background daemon, and local credentials.');
     return;
   }
 
@@ -252,6 +414,10 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (process.argv[2] === 'hook-run') {
+    process.stdout.write('{}');
+    return;
+  }
   console.error(`Error: ${err?.message || err}`);
   process.exit(1);
 });

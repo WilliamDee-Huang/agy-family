@@ -1,0 +1,710 @@
+// Antigravity IDE + CLI native integration for agy-family:
+// - Global `/family` Skill (~/.gemini/skills/family/SKILL.md)
+// - PreInvocation hook: intercepts bare `/family` commands with 0 tokens (inline Markdown)
+//   and optionally shows a gentle non-blocking reminder if the member is over their agreed cap.
+// - Stop hook: triggers a detached, throttled background delta sync right after each turn.
+// - Optional OS background heartbeat daemon (macOS LaunchAgent / Linux crontab).
+
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  buildSyncPayload,
+  decodeInviteInput,
+  fetchBoardSummary,
+  getOrCreateSharedDeviceId,
+  pushSyncPayload,
+} from '../../core/src/index.mjs';
+
+export const FAMILY_HOOK_NAME = 'agy-family';
+export const LAUNCHD_LABEL = 'io.agy-family.sync';
+const STOP_SYNC_THROTTLE_MS = 45_000;
+const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
+const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
+
+export const FAMILY_SKILL_MD = `---
+name: family
+description: View Google Family Group Antigravity usage board, agreed cap progress, sync local stats, or audit last payload inline (zero tokens with PreInvocation hook).
+---
+<!-- agy-family: managed skill -->
+
+# /family — Google Family Group Usage Board
+
+When the \`agy-family\` \`PreInvocation\` hook is active in \`~/.gemini/config/hooks.json\`, bare commands such as:
+- \`/family\` or \`/family today|7d|cycle|30d\`
+- \`/family sync\` or \`/family sync --full\`
+- \`/family audit\`
+- \`/family join agyfam://join?d=...\`
+- \`/family leave\`
+are intercepted locally before calling the model (**0 tokens**).
+
+If this skill reaches the model (for example, when the user asks a follow-up question like \`/family why did usage spike today?\` or the hook is disabled), run \`agy-family status\` (or \`agy-family sync\` / \`agy-family audit\`) via shell command and answer concisely.
+`;
+
+function shQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`;
+}
+
+function writeJsonAtomic(filePath, data, mode = undefined) {
+  mkdirSync(dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, mode ? { encoding: 'utf8', mode } : 'utf8');
+  if (mode) {
+    try {
+      chmodSync(tmpPath, mode);
+    } catch {
+      // Ignore chmod failures on non-POSIX systems.
+    }
+  }
+  try {
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // Ignore temp cleanup failure.
+    }
+    throw err;
+  }
+}
+
+function readJsonSafe(filePath) {
+  try {
+    if (!existsSync(filePath)) return null;
+    return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+export function agyHooksPath(home = homedir()) {
+  return join(home, '.gemini', 'config', 'hooks.json');
+}
+
+export function agySkillDir(home = homedir()) {
+  return join(home, '.gemini', 'skills', 'family');
+}
+
+export function agySkillPath(home = homedir()) {
+  return join(agySkillDir(home), 'SKILL.md');
+}
+
+export function clientConfigDir(home = homedir()) {
+  return join(home, '.config', 'agy-family');
+}
+
+export function buildHookCommand(executable, cliPath, eventArg, platform = process.platform) {
+  if (platform === 'win32') {
+    const encodedUrl = Buffer.from(pathToFileURL(cliPath).href).toString('base64');
+    return `node -e "process.argv=['node','agy-family','hook-run','${eventArg}'];import(Buffer.from('${encodedUrl}','base64').toString())"`;
+  }
+  return `${shQuote(executable)} ${shQuote(cliPath)} hook-run ${eventArg}`;
+}
+
+function readHooksFile(filePath) {
+  if (!existsSync(filePath)) return { exists: false, data: {}, error: null };
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { exists: true, data: null, error: 'hooks.json root must be a JSON object' };
+    }
+    return { exists: true, data: parsed, error: null };
+  } catch (err) {
+    return { exists: true, data: null, error: err?.message || 'Failed to parse hooks.json' };
+  }
+}
+
+export function installAntigravityIntegration({
+  home = homedir(),
+  executable = process.execPath,
+  cliPath,
+  platform = process.platform,
+} = {}) {
+  if (!cliPath) throw new Error('cliPath is required to install Antigravity hook.');
+
+  const skillFile = agySkillPath(home);
+  mkdirSync(dirname(skillFile), { recursive: true });
+  writeFileSync(skillFile, FAMILY_SKILL_MD, 'utf8');
+
+  const hooksFile = agyHooksPath(home);
+  const { data, error } = readHooksFile(hooksFile);
+  if (error) {
+    throw new Error(`Cannot update ${hooksFile}: ${error}`);
+  }
+
+  const nextHooks = {
+    ...(data || {}),
+    [FAMILY_HOOK_NAME]: {
+      PreInvocation: [
+        {
+          type: 'command',
+          command: buildHookCommand(executable, cliPath, 'pre-invocation', platform),
+          timeout: 15,
+        },
+      ],
+      Stop: [
+        {
+          type: 'command',
+          command: buildHookCommand(executable, cliPath, 'stop', platform),
+          timeout: 5,
+        },
+      ],
+    },
+  };
+  writeJsonAtomic(hooksFile, nextHooks);
+
+  return { hooksFile, skillFile, installed: true };
+}
+
+export function uninstallAntigravityIntegration({ home = homedir() } = {}) {
+  const hooksFile = agyHooksPath(home);
+  const skillDir = agySkillDir(home);
+
+  let removedHook = false;
+  const { exists, data, error } = readHooksFile(hooksFile);
+  if (exists && !error && data && Object.prototype.hasOwnProperty.call(data, FAMILY_HOOK_NAME)) {
+    const next = { ...data };
+    delete next[FAMILY_HOOK_NAME];
+    writeJsonAtomic(hooksFile, next);
+    removedHook = true;
+  }
+
+  let removedSkill = false;
+  if (existsSync(skillDir)) {
+    rmSync(skillDir, { recursive: true, force: true });
+    removedSkill = true;
+  }
+
+  return { hooksFile, skillDir, removedHook, removedSkill };
+}
+
+export function inspectAntigravityIntegration({ home = homedir() } = {}) {
+  const hooksFile = agyHooksPath(home);
+  const skillFile = agySkillPath(home);
+  const { data, error } = readHooksFile(hooksFile);
+  const entry = !error && data ? data[FAMILY_HOOK_NAME] : null;
+  const hookInstalled = Boolean(entry && typeof entry === 'object');
+  const hookEnabled = hookInstalled && entry.enabled !== false;
+  const skillInstalled = existsSync(skillFile);
+  return {
+    hooksFile,
+    skillFile,
+    hookInstalled,
+    hookEnabled,
+    skillInstalled,
+    parseError: error,
+  };
+}
+
+// --- OS Background Heartbeat Daemon (macOS LaunchAgent / Linux crontab) ---
+
+export function launchAgentPath(home = homedir()) {
+  return join(home, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
+}
+
+function escapeXml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+export function installBackgroundDaemon({
+  home = homedir(),
+  executable = process.execPath,
+  cliPath,
+  intervalSeconds = 300,
+  platform = process.platform,
+  dryRunSystemctl = false,
+} = {}) {
+  if (!cliPath) throw new Error('cliPath is required to install background daemon.');
+  const sec = Math.max(60, Math.min(3600, Math.round(Number(intervalSeconds) || 300)));
+
+  if (platform === 'darwin') {
+    const plistFile = launchAgentPath(home);
+    mkdirSync(dirname(plistFile), { recursive: true });
+    const logDir = clientConfigDir(home);
+    mkdirSync(logDir, { recursive: true });
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${LAUNCHD_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${escapeXml(executable)}</string>
+    <string>${escapeXml(cliPath)}</string>
+    <string>sync</string>
+    <string>--quiet</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>${sec}</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>${escapeXml(join(logDir, 'daemon.log'))}</string>
+  <key>StandardErrorPath</key>
+  <string>${escapeXml(join(logDir, 'daemon.log'))}</string>
+</dict>
+</plist>
+`;
+    writeFileSync(plistFile, plist, 'utf8');
+    if (!dryRunSystemctl) {
+      try {
+        execFileSync('launchctl', ['unload', plistFile], { stdio: 'ignore' });
+      } catch {
+        // Not previously loaded.
+      }
+      try {
+        execFileSync('launchctl', ['load', plistFile], { stdio: 'ignore' });
+      } catch {
+        // Fallback: plist is still on disk and loads on next login.
+      }
+    }
+    return { kind: 'launchd', path: plistFile, intervalSeconds: sec };
+  }
+
+  if (platform === 'linux') {
+    const mins = Math.max(1, Math.round(sec / 60));
+    const marker = '# agy-family-sync';
+    const cronLine = `*/${mins} * * * * ${shQuote(executable)} ${shQuote(cliPath)} sync --quiet >/dev/null 2>&1 ${marker}`;
+    if (!dryRunSystemctl) {
+      let existing = '';
+      try {
+        existing = execFileSync('crontab', ['-l'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch {
+        existing = '';
+      }
+      const filtered = existing
+        .split(/\r?\n/)
+        .filter((l) => l.trim() && !l.includes(marker));
+      filtered.push(cronLine);
+      execFileSync('crontab', ['-'], { input: `${filtered.join('\n')}\n`, stdio: ['pipe', 'ignore', 'ignore'] });
+    }
+    return { kind: 'cron', line: cronLine, intervalSeconds: mins * 60 };
+  }
+
+  return { kind: 'unsupported', platform };
+}
+
+export function uninstallBackgroundDaemon({ home = homedir(), platform = process.platform, dryRunSystemctl = false } = {}) {
+  if (platform === 'darwin') {
+    const plistFile = launchAgentPath(home);
+    if (!existsSync(plistFile)) return { kind: 'launchd', removed: false };
+    if (!dryRunSystemctl) {
+      try {
+        execFileSync('launchctl', ['unload', plistFile], { stdio: 'ignore' });
+      } catch {
+        // Ignore unload error.
+      }
+    }
+    rmSync(plistFile, { force: true });
+    return { kind: 'launchd', removed: true, path: plistFile };
+  }
+
+  if (platform === 'linux') {
+    const marker = '# agy-family-sync';
+    if (!dryRunSystemctl) {
+      let existing = '';
+      try {
+        existing = execFileSync('crontab', ['-l'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch {
+        return { kind: 'cron', removed: false };
+      }
+      const lines = existing.split(/\r?\n/);
+      const filtered = lines.filter((l) => !l.includes(marker));
+      if (filtered.length !== lines.length) {
+        const out = filtered.filter((l) => l.trim()).join('\n');
+        execFileSync('crontab', ['-'], { input: out ? `${out}\n` : '', stdio: ['pipe', 'ignore', 'ignore'] });
+        return { kind: 'cron', removed: true };
+      }
+    }
+    return { kind: 'cron', removed: false };
+  }
+
+  return { kind: 'unsupported', removed: false };
+}
+
+export function inspectBackgroundDaemon({ home = homedir(), platform = process.platform } = {}) {
+  if (platform === 'darwin') {
+    const plistFile = launchAgentPath(home);
+    return { kind: 'launchd', installed: existsSync(plistFile), path: plistFile };
+  }
+  if (platform === 'linux') {
+    try {
+      const existing = execFileSync('crontab', ['-l'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return { kind: 'cron', installed: existing.includes('# agy-family-sync') };
+    } catch {
+      return { kind: 'cron', installed: false };
+    }
+  }
+  return { kind: 'unsupported', installed: false };
+}
+
+// --- Zero-Token `/family` Slash Command Parser & Renderer ---
+
+function tokenize(input) {
+  const tokens = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur);
+        cur = '';
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (quote) return null;
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+export function parseFamilySlashCommand(rawInput) {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return null;
+  const tokens = tokenize(trimmed);
+  if (!tokens || tokens.length === 0) return null;
+  const head = tokens[0].toLowerCase();
+  if (head !== '/family' && head !== '/agy-family') return null;
+
+  const rest = tokens.slice(1);
+  if (rest.length === 0) return { kind: 'status', period: 'today' };
+
+  const sub = rest[0].toLowerCase();
+  if (VALID_PERIODS.has(sub) && rest.length === 1) {
+    return { kind: 'status', period: sub };
+  }
+  if ((sub === 'status' || sub === 'board') && rest.length <= 2) {
+    const p = (rest[1] || 'today').toLowerCase();
+    if (!VALID_PERIODS.has(p)) return null;
+    return { kind: 'status', period: p };
+  }
+  if (sub === 'sync' && rest.length <= 2) {
+    const flag = rest[1]?.toLowerCase();
+    if (flag && flag !== '--full' && flag !== 'full') return null;
+    return { kind: 'sync', fullSync: Boolean(flag) };
+  }
+  if (sub === 'audit' && rest.length === 1) {
+    return { kind: 'audit' };
+  }
+  if (sub === 'join' && rest.length === 2) {
+    return { kind: 'join', invite: rest[1] };
+  }
+  if (sub === 'leave' && rest.length === 1) {
+    return { kind: 'leave' };
+  }
+  if ((sub === 'help' || sub === '-h' || sub === '--help') && rest.length === 1) {
+    return { kind: 'help' };
+  }
+
+  // Anything else (e.g. "/family why did cost spike today?") falls through to the AI model via SKILL.md.
+  return null;
+}
+
+function fmtUsd(n) {
+  return `$${(Number(n) || 0).toFixed(2)}`;
+}
+
+function makeBar(pct, width = 10) {
+  const filled = Math.max(0, Math.min(width, Math.round(((Number(pct) || 0) / 100) * width)));
+  return '█'.repeat(filled) + '░'.repeat(width - filled);
+}
+
+function buildZeroTokenMarkdownResponse(markdown, plainSummary = '') {
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: plainSummary || markdown,
+          metadata: {
+            user_markdown: markdown,
+          },
+        },
+      },
+    ],
+    terminationBehavior: 'terminate',
+  };
+}
+
+function buildGentleReminderResponse(markdown) {
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: '',
+          metadata: {
+            user_markdown: markdown,
+          },
+        },
+      },
+    ],
+    terminationBehavior: '',
+  };
+}
+
+function boardLinkFromConfig(cfg) {
+  if (!cfg?.url) return '';
+  let target = cfg.url;
+  if (cfg.viewKey) {
+    const sep = target.includes('?') ? '&' : '?';
+    target += `${sep}key=${encodeURIComponent(cfg.viewKey)}`;
+  }
+  if (cfg.memberId) {
+    target += `#me=${encodeURIComponent(cfg.memberId)}`;
+  }
+  return target;
+}
+
+function formatStatusMarkdown(board, cfg) {
+  const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || board.period;
+  const s = board.summary || {};
+  const lines = [
+    `### ${board.boardTitle || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
+    '',
+    `**家庭组总计**：\`${fmtUsd(s.totalUsd)}\` / 合计上限 \`${fmtUsd(s.totalCapUsd)}\` · 在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人）`,
+    '',
+    '| 家庭成员 | 状态 | 进度 | 等值消耗 | 占比 |',
+    '| :--- | :--- | :--- | ---: | ---: |',
+  ];
+
+  for (const m of board.members || []) {
+    const badges = [];
+    if (m.role === 'manager') badges.push('管理员');
+    if (cfg?.memberId && m.id === cfg.memberId) badges.push('我');
+    const nameStr = badges.length ? `**${m.name}** (${badges.join('·')})` : m.name;
+    const statusStr = m.capStatus === 'over' ? '🔴 超限' : m.capStatus === 'warn' ? '🟡 预警' : m.online ? '🟢 在线' : '⚪ 离线';
+    const progress = m.capUsd > 0 ? `\`${makeBar(m.capPct)}\` ${m.capPct}%` : '未设上限';
+    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${fmtUsd(m.usedUsd)}** / ${fmtUsd(m.capUsd)} | ${m.sharePct}% |`);
+  }
+
+  const link = boardLinkFromConfig(cfg);
+  if (link) {
+    lines.push('', `🔗 看板地址：${link}`);
+  }
+  lines.push('', '`命令：/family [today|7d|cycle|30d] · /family sync · /family audit`');
+  return lines.join('\n');
+}
+
+export async function handlePreInvocation(
+  payload,
+  {
+    home = homedir(),
+    fetchFn = globalThis.fetch,
+    now = Date.now(),
+    syncRunner = null,
+  } = {},
+) {
+  if (!payload || typeof payload !== 'object') return {};
+  if (typeof payload.invocationNum === 'number' && payload.invocationNum !== 0) {
+    return {};
+  }
+
+  const cfgPath = join(clientConfigDir(home), 'client.json');
+  const lastResPath = join(clientConfigDir(home), 'last-result.json');
+  const lastPayloadPath = join(clientConfigDir(home), 'last-payload.json');
+  const reminderPath = join(clientConfigDir(home), 'last-reminder.json');
+
+  const cmd = parseFamilySlashCommand(payload.lastUserInput);
+
+  // Normal prompt (not a bare /family slash command): optionally inject a non-blocking gentle cap reminder.
+  if (!cmd) {
+    const cfg = readJsonSafe(cfgPath);
+    const lastRes = readJsonSafe(lastResPath);
+    const member = lastRes?.member;
+    if (!cfg?.url || !member || member.capStatus !== 'over') return {};
+    const prevRem = readJsonSafe(reminderPath);
+    if (prevRem && now - Number(prevRem.sentAt || 0) < OVER_CAP_REMINDER_COOLDOWN_MS) {
+      return {};
+    }
+    writeJsonAtomic(reminderPath, { sentAt: now }, 0o600);
+    const reasonMap = { daily: '今日', weekly: '近 7 天', cycle: '本周期' };
+    const scope = reasonMap[member.capReason] || '当前窗口';
+    const used =
+      member.capReason === 'weekly'
+        ? member.weeklyUsedUsd
+        : member.capReason === 'cycle'
+          ? member.cycleUsedUsd
+          : member.dailyUsedUsd;
+    const cap =
+      member.capReason === 'weekly'
+        ? member.weeklyCapUsd
+        : member.capReason === 'cycle'
+          ? member.cycleCapUsd
+          : member.dailyCapUsd;
+    const pct =
+      member.capReason === 'weekly'
+        ? member.weeklyPct
+        : member.capReason === 'cycle'
+          ? member.cyclePct
+          : member.dailyPct;
+    const link = boardLinkFromConfig(cfg);
+    return buildGentleReminderResponse(
+      `> **agy-family 提醒**：你已达到${scope}约定上限（\`${fmtUsd(used)} / ${fmtUsd(cap)}\`，\`${pct}%\`），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
+    );
+  }
+
+  if (cmd.kind === 'help') {
+    return buildZeroTokenMarkdownResponse(
+      [
+        '### `/family` 指令速查 *(0 tokens)*',
+        '',
+        '- `/family` 或 `/family 7d` / `/family cycle` / `/family 30d` — 查看家庭组用量排行与个人额度进度',
+        '- `/family sync` 或 `/family sync --full` — 立即增量/全量同步本机 IDE + CLI 用量',
+        '- `/family audit` — 查看最近一次上报的脱敏 JSON（隐私审计）',
+        '- `/family join agyfam://join?d=...` — 粘贴邀请码加入或切换家庭组',
+        '- `/family leave` — 退出家庭组并删除本地凭证',
+      ].join('\n'),
+    );
+  }
+
+  if (cmd.kind === 'join') {
+    try {
+      const parsed = decodeInviteInput(cmd.invite);
+      const existing = readJsonSafe(cfgPath) || {};
+      const nextCfg = {
+        deviceId: getOrCreateSharedDeviceId({ home, fallbackId: existing.deviceId }),
+        url: parsed.url,
+        token: parsed.token,
+        viewKey: parsed.viewKey || '',
+        memberName: parsed.memberName || '',
+        boardTitle: parsed.boardTitle || '',
+        joinedAt: now,
+      };
+      writeJsonAtomic(cfgPath, nextCfg, 0o600);
+      const syncOut = syncRunner
+        ? await syncRunner({ cfg: nextCfg, fullSync: true, home })
+        : await runHeadlessSync({ cfg: nextCfg, fullSync: true, home, fetchFn });
+      if (syncOut?.member?.id) {
+        nextCfg.memberId = syncOut.member.id;
+        nextCfg.memberName = syncOut.member.name || nextCfg.memberName;
+        writeJsonAtomic(cfgPath, nextCfg, 0o600);
+      }
+      return buildZeroTokenMarkdownResponse(
+        `✅ 已加入家庭组 **${nextCfg.boardTitle || nextCfg.url}**（成员：**${nextCfg.memberName || '已绑定'}**），并完成首次同步（\`${syncOut?.acceptedBuckets ?? 0}\` 个小时桶）。\n\n输入 \`/family\` 查看家庭组实时看板。`,
+      );
+    } catch (err) {
+      return buildZeroTokenMarkdownResponse(`❌ 加入失败：${err?.message || err}`);
+    }
+  }
+
+  if (cmd.kind === 'leave') {
+    if (existsSync(cfgPath)) rmSync(cfgPath, { force: true });
+    if (existsSync(lastResPath)) rmSync(lastResPath, { force: true });
+    return buildZeroTokenMarkdownResponse('✅ 已退出家庭组并清除本地邀请 Token（~/.config/agy-family/client.json）。');
+  }
+
+  if (cmd.kind === 'audit') {
+    const last = readJsonSafe(lastPayloadPath);
+    if (!last) {
+      return buildZeroTokenMarkdownResponse('尚未同步过数据。先执行 `/family sync` 后即可查看最近一次上报的脱敏 JSON。');
+    }
+    const preview = JSON.stringify(last, null, 2);
+    const trimmed = preview.length > 3500 ? `${preview.slice(0, 3500)}\n... (已截断，完整内容请运行 agy-family audit)` : preview;
+    return buildZeroTokenMarkdownResponse(
+      `### 最近一次上报原始 JSON（隐私审计 · 0 tokens）\n\n\`\`\`json\n${trimmed}\n\`\`\``,
+    );
+  }
+
+  const cfg = readJsonSafe(cfgPath);
+  if (!cfg?.url || !cfg?.token) {
+    return buildZeroTokenMarkdownResponse(
+      '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n`/family join agyfam://join?d=...`',
+    );
+  }
+
+  if (cmd.kind === 'sync') {
+    try {
+      const res = syncRunner
+        ? await syncRunner({ cfg, fullSync: cmd.fullSync, home })
+        : await runHeadlessSync({ cfg, fullSync: cmd.fullSync, home, fetchFn });
+      const m = res?.member || {};
+      return buildZeroTokenMarkdownResponse(
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}** 今日 \`${fmtUsd(m.dailyUsedUsd)} / ${fmtUsd(m.dailyCapUsd)}\`（${m.dailyPct ?? 0}%）· 家庭组今日 \`${fmtUsd(res?.pool?.todayUsd)}\``,
+      );
+    } catch (err) {
+      return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
+    }
+  }
+
+  // Default: /family [today|7d|cycle|30d]
+  try {
+    const board = await fetchBoardSummary({ url: cfg.url, period: cmd.period, viewKey: cfg.viewKey || '', fetchFn });
+    return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, cfg));
+  } catch (err) {
+    return buildZeroTokenMarkdownResponse(`❌ 无法拉取家庭组看板（${cfg.url}）：${err?.message || err}`);
+  }
+}
+
+export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(), fetchFn = globalThis.fetch, lookbackDays = 31 } = {}) {
+  const dir = clientConfigDir(home);
+  const scanCachePath = join(dir, 'scan-cache.json');
+  const syncedHashesPath = join(dir, 'synced-hashes.json');
+  const lastPayloadPath = join(dir, 'last-payload.json');
+  const lastResPath = join(dir, 'last-result.json');
+
+  const cache = fullSync ? null : readJsonSafe(scanCachePath);
+  const prevHashes = fullSync ? null : readJsonSafe(syncedHashesPath);
+  const deviceId = getOrCreateSharedDeviceId({ home, fallbackId: cfg.deviceId });
+
+  const { payload, scan, nextSyncedHashes } = await buildSyncPayload({
+    deviceId,
+    clientKind: 'cli',
+    clientVersion: '0.2.1',
+    home,
+    fileCache: cache,
+    syncedHashes: prevHashes,
+    fullSync,
+    lookbackDays,
+  });
+  if (!scan.supported) {
+    throw new Error('Local SQLite reader unavailable (requires Node.js >= 22.13).');
+  }
+  writeJsonAtomic(scanCachePath, scan.nextCache, 0o600);
+  writeJsonAtomic(lastPayloadPath, payload, 0o600);
+
+  const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload, fetchFn });
+  writeJsonAtomic(syncedHashesPath, nextSyncedHashes, 0o600);
+  writeJsonAtomic(lastResPath, res, 0o600);
+  return res;
+}
+
+export function handleStop({ home = homedir(), executable = process.execPath, cliPath, now = Date.now(), spawnFn = spawn } = {}) {
+  try {
+    const cfg = readJsonSafe(join(clientConfigDir(home), 'client.json'));
+    if (!cfg?.url || !cfg?.token || !cliPath) return {};
+
+    const throttlePath = join(clientConfigDir(home), 'last-hook-sync.json');
+    const prev = readJsonSafe(throttlePath);
+    if (prev && now - Number(prev.at || 0) < STOP_SYNC_THROTTLE_MS) {
+      return {};
+    }
+    writeJsonAtomic(throttlePath, { at: now }, 0o600);
+
+    const child = spawnFn(executable, [cliPath, 'sync', '--quiet'], {
+      detached: true,
+      stdio: 'ignore',
+      env: process.env,
+    });
+    child?.unref?.();
+  } catch {
+    // Always fail open so Stop hooks never disrupt the user's conversation.
+  }
+  return {};
+}

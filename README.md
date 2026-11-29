@@ -86,29 +86,27 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ---
 
-## 2. Member Onboarding (30 Seconds)
+## 2. Member Onboarding (1 Line — Works in Both IDE & CLI)
 
-### Desktop IDE Members (Recommended)
-1. Download the latest `agy-family-*.vsix` from [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest).
-2. Install it in Antigravity IDE / VS Code (`Extensions: Install from VSIX...`).
-3. Click **`Join agy-family`** in the bottom-right status bar and paste your `agyfam://join?d=...` invite code. Done!
+### Option 1: Unified CLI + Native `/family` Slash Command (Recommended)
 
-Click the status bar anytime to open the public board, trigger a manual sync, or run **Inspect Last Sync Payload (Privacy Audit)**. Member tokens are stored encrypted in VS Code `SecretStorage`.
-
-### CLI Members
+No `.vsix` or `git clone` needed. Paste the 1-line command copied from the Family Group Manager console (requires Node.js ≥ 22.13):
 
 ```sh
-# Preview exact sanitized JSON locally before joining (zero network calls)
-node packages/cli/bin/agy-family.mjs sync --dry-run
-
-# Join and sync
-node packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."
-
-# Continuous sync / inspect last sent JSON / view board in terminal
-node packages/cli/bin/agy-family.mjs sync --watch
-node packages/cli/bin/agy-family.mjs audit
-node packages/cli/bin/agy-family.mjs status
+curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
 ```
+
+*(Once published to npm, members can also run `npm i -g agy-family && agy-family join "agyfam://join?d=..." --daemon`.)*
+
+This installs the zero-dependency `agy-family` CLI, enables a background OS heartbeat, and registers a global **`/family` zero-token slash command** + **`Stop` auto-sync hook** inside both **Antigravity IDE** and **`agy` CLI**:
+- `/family` or `/family 7d` / `/family cycle` — view family leaderboard & personal cap progress inline (**0 tokens**)
+- `/family sync` — trigger immediate delta sync
+- `/family audit` — inspect the exact last transmitted JSON payload
+- Run `agy-family uninstall` anytime to cleanly remove hooks, skill, daemon, and credentials.
+
+### Option 2: Optional `.vsix` Desktop IDE Extension (No Node.js required)
+1. Download the latest `agy-family-*.vsix` from [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest) and drag it into Extensions.
+2. Click the manager's IDE extension link or click **`Join agy-family`** in the status bar and paste your `agyfam://join?d=...` invite code. Shares the same local anonymous `deviceId` as the CLI so running both never double-counts.
 
 ---
 

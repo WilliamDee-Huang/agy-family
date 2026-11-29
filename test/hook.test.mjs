@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { getOrCreateSharedDeviceId } from '../packages/core/src/index.mjs';
+import {
+  agyHooksPath,
+  agySkillPath,
+  FAMILY_HOOK_NAME,
+  handlePreInvocation,
+  handleStop,
+  inspectAntigravityIntegration,
+  installAntigravityIntegration,
+  installBackgroundDaemon,
+  parseFamilySlashCommand,
+  uninstallAntigravityIntegration,
+  uninstallBackgroundDaemon,
+} from '../packages/cli/src/hook.mjs';
+
+test('getOrCreateSharedDeviceId persists a single anonymous ID shared across CLI and IDE extension', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agf-dev-'));
+  try {
+    const id1 = getOrCreateSharedDeviceId({ home });
+    const id2 = getOrCreateSharedDeviceId({ home });
+    assert.equal(id1, id2);
+    assert.match(id1, /^[a-f0-9]{16}$/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('installAntigravityIntegration merges cleanly with existing hooks.json and uninstalls without touching peers', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agf-hook-'));
+  try {
+    const hooksFile = agyHooksPath(home);
+    mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
+    writeFileSync(
+      hooksFile,
+      JSON.stringify({ 'agy-bar-tui': { PreInvocation: [{ type: 'command', command: 'echo ok' }] } }, null, 2),
+      'utf8',
+    );
+
+    const installed = installAntigravityIntegration({
+      home,
+      executable: '/usr/local/bin/node',
+      cliPath: '/opt/agy-family/packages/cli/bin/agy-family.mjs',
+      platform: 'darwin',
+    });
+    assert.equal(installed.installed, true);
+    assert.equal(existsSync(agySkillPath(home)), true);
+
+    const merged = JSON.parse(readFileSync(hooksFile, 'utf8'));
+    assert.ok(merged['agy-bar-tui'], 'Existing hooks must be preserved');
+    assert.ok(merged[FAMILY_HOOK_NAME]?.PreInvocation?.[0]?.command.includes('hook-run pre-invocation'));
+    assert.ok(merged[FAMILY_HOOK_NAME]?.Stop?.[0]?.command.includes('hook-run stop'));
+
+    const status = inspectAntigravityIntegration({ home });
+    assert.equal(status.hookInstalled, true);
+    assert.equal(status.hookEnabled, true);
+    assert.equal(status.skillInstalled, true);
+
+    const removed = uninstallAntigravityIntegration({ home });
+    assert.equal(removed.removedHook, true);
+    assert.equal(removed.removedSkill, true);
+    assert.equal(existsSync(agySkillPath(home)), false);
+
+    const after = JSON.parse(readFileSync(hooksFile, 'utf8'));
+    assert.ok(after['agy-bar-tui'], 'Peer hooks must survive uninstall');
+    assert.equal(after[FAMILY_HOOK_NAME], undefined);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('parseFamilySlashCommand distinguishes bare zero-token commands from natural language questions', () => {
+  assert.deepEqual(parseFamilySlashCommand('/family'), { kind: 'status', period: 'today' });
+  assert.deepEqual(parseFamilySlashCommand('/family 7d'), { kind: 'status', period: '7d' });
+  assert.deepEqual(parseFamilySlashCommand('/family status cycle'), { kind: 'status', period: 'cycle' });
+  assert.deepEqual(parseFamilySlashCommand('/family sync'), { kind: 'sync', fullSync: false });
+  assert.deepEqual(parseFamilySlashCommand('/family sync --full'), { kind: 'sync', fullSync: true });
+  assert.deepEqual(parseFamilySlashCommand('/family audit'), { kind: 'audit' });
+  assert.deepEqual(parseFamilySlashCommand('/family join "agyfam://join?d=abc"'), {
+    kind: 'join',
+    invite: 'agyfam://join?d=abc',
+  });
+  // Natural language follow-ups must pass through to the model via SKILL.md
+  assert.equal(parseFamilySlashCommand('/family 为什么今天消费这么高'), null);
+  assert.equal(parseFamilySlashCommand('帮我看一下 family 用量'), null);
+});
+
+test('handlePreInvocation renders /family inline with 0 tokens and injects throttled non-blocking over-cap reminder', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'agf-pre-'));
+  try {
+    const cfgDir = join(home, '.config', 'agy-family');
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(
+      join(cfgDir, 'client.json'),
+      JSON.stringify({ url: 'https://fam.example.com', token: 'agf_test', memberId: 'mem_1' }),
+      'utf8',
+    );
+    writeFileSync(
+      join(cfgDir, 'last-result.json'),
+      JSON.stringify({
+        member: {
+          id: 'mem_1',
+          name: 'Alice',
+          capStatus: 'over',
+          capReason: 'daily',
+          dailyUsedUsd: 12.5,
+          dailyCapUsd: 10,
+          dailyPct: 125,
+        },
+      }),
+      'utf8',
+    );
+
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({
+          boardTitle: 'Google 家庭组',
+          period: '7d',
+          summary: { totalUsd: 42.5, totalCapUsd: 200, onlineCount: 3, memberCount: 4, maxMembers: 6 },
+          members: [
+            { id: 'mem_1', name: 'Alice', role: 'manager', usedUsd: 22.5, capUsd: 50, capPct: 45, capStatus: 'ok', sharePct: 52.9, online: true },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+    // 1. Bare /family 7d -> 0-token inline Markdown table + terminate
+    const res1 = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: '/family 7d' },
+      { home, fetchFn: mockFetch, now: 1_000_000 },
+    );
+    assert.equal(res1.terminationBehavior, 'terminate');
+    const md = res1.injectSteps[0].systemMessage.metadata.user_markdown;
+    assert.ok(md.includes('Google 家庭组'));
+    assert.ok(md.includes('Alice'));
+    assert.ok(md.includes('管理员'));
+
+    // 2. Normal user turn while over cap -> gentle non-blocking reminder once per 30m
+    const rem1 = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'Fix this bug please' },
+      { home, fetchFn: mockFetch, now: 1_000_000 },
+    );
+    assert.equal(rem1.terminationBehavior, '');
+    assert.ok(rem1.injectSteps[0].systemMessage.metadata.user_markdown.includes('$12.50 / $10.00'));
+
+    // Second turn 2 minutes later is cooled down
+    const rem2 = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'Another prompt' },
+      { home, fetchFn: mockFetch, now: 1_000_000 + 120_000 },
+    );
+    assert.deepEqual(rem2, {});
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('handleStop spawns detached quiet sync with 45s throttle, and LaunchAgent daemon installs/removes cleanly', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agf-stop-'));
+  try {
+    const cfgDir = join(home, '.config', 'agy-family');
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(
+      join(cfgDir, 'client.json'),
+      JSON.stringify({ url: 'https://fam.example.com', token: 'agf_test' }),
+      'utf8',
+    );
+
+    const spawned = [];
+    const fakeSpawn = (exe, args, opts) => {
+      spawned.push({ exe, args, opts });
+      return { unref() {} };
+    };
+
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 100_000, spawnFn: fakeSpawn });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 110_000, spawnFn: fakeSpawn });
+    handleStop({ home, executable: '/bin/node', cliPath: '/bin/cli.mjs', now: 160_000, spawnFn: fakeSpawn });
+
+    assert.equal(spawned.length, 2);
+    assert.deepEqual(spawned[0].args, ['/bin/cli.mjs', 'sync', '--quiet']);
+    assert.equal(spawned[0].opts.detached, true);
+
+    const inst = installBackgroundDaemon({
+      home,
+      executable: '/bin/node',
+      cliPath: '/bin/cli.mjs',
+      platform: 'darwin',
+      dryRunSystemctl: true,
+    });
+    assert.equal(inst.kind, 'launchd');
+    assert.equal(existsSync(inst.path), true);
+    const rem = uninstallBackgroundDaemon({ home, platform: 'darwin', dryRunSystemctl: true });
+    assert.equal(rem.removed, true);
+    assert.equal(existsSync(inst.path), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

@@ -90,33 +90,31 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ---
 
-## 二、家庭成员加入（30 秒完成，零隐私顾虑）
+## 二、家庭成员加入（1 行命令，IDE 与 CLI 同时生效）
 
-### 方式 1：Antigravity 桌面版 IDE 扩展（推荐 · 零命令行）
+### 方式 1：统一 CLI + 原生 `/family` 零 Token 指令（推荐 · 通吃 Antigravity IDE 与 `agy` CLI）
 
-1. 从 [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest) 下载 `agy-family-*.vsix`；
-2. 在 Antigravity IDE（或 VS Code）中安装（命令面板 `Extensions: Install from VSIX...`，或直接拖进扩展面板）；
-3. 点击家庭组管理员发来的「一键拉起 IDE 链接」，或点击右下角状态栏 **`加入 agy-family`**，粘贴专属邀请码 `agyfam://join?d=...` 回车即完成！
-
-**家庭成员在 IDE 里随时可做：**
-- 右下角状态栏一眼看到 `本人今日 $X / $上限 · 家庭组 $Y`；
-- 点击状态栏打开菜单 -> **查看最近一次上报的原始 JSON（隐私审计）**，随时审计最近一次上传的原始 JSON 报文；
-- 成员 Token 加密存储在系统钥匙串（VS Code `SecretStorage`），随时一键退出清除。
-
-### 方式 2：纯 CLI 成员
+无需下载 `.vsix`、无需 `git clone`，直接粘贴家庭组管理员从看板复制的 **1 行命令**（需 Node.js ≥ 22.13）：
 
 ```sh
-# 1. 先用 --dry-run 本地预览将要上报的脱敏 JSON（不发任何网络请求）
-node packages/cli/bin/agy-family.mjs sync --dry-run
-
-# 2. 确认无任何隐私泄露后，粘贴邀请码加入并同步
-node packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."
-
-# 3. 后台定时同步 / 随时查看最近上传报文 / 终端看榜
-node packages/cli/bin/agy-family.mjs sync --watch
-node packages/cli/bin/agy-family.mjs audit
-node packages/cli/bin/agy-family.mjs status
+curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
 ```
+
+*(发布到 npm 后，也可直接 `npm i -g agy-family && agy-family join "agyfam://join?d=..." --daemon`。)*
+
+这 1 行会自动完成：**安装轻量全局命令 `agy-family` → 绑定邀请码 → 在 Antigravity IDE 与 `agy` CLI 全局注册 `/family` 指令与 `Stop` 自动同步 Hook → 开启系统后台定时心跳**。
+
+**装好后，无论在 Antigravity IDE 对话框还是 `agy` CLI 终端里都可以随时使用：**
+- `/family` 或 `/family 7d` / `/family cycle` — **0 Token 消耗、毫秒级直接查看**家庭组实时用量榜与个人额度进度；
+- `/family sync` — 立即手动增量同步；
+- `/family audit` — 查看最近一次上报的原始 JSON（隐私审计）；
+- 每轮对话结束自动后台增量同步（防抖非阻塞），关掉 IDE 也由系统定时器保持在线；随时 `agy-family uninstall` 一键彻底清理。
+
+### 方式 2：备选 `.vsix` 桌面 IDE 扩展（适合未安装 Node.js 的成员）
+
+1. 从 [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest) 下载 `agy-family-*.vsix`；
+2. 在 Antigravity IDE（或 VS Code）中拖进扩展面板安装；
+3. 点击家庭组管理员发来的「IDE 扩展链接」，或点击右下角状态栏 **`加入 agy-family`** 粘贴邀请码即可（与 CLI 共享同一本机匿名 `deviceId`，同机双开也不会重复统计）。
 
 ---
 

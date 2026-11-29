@@ -1,10 +1,36 @@
 {
   "name": "agy-family",
   "version": "0.2.1",
-  "private": true,
-  "description": "Zero-privacy-leak transparent usage dashboard and fair-use budget guardrail for Google One / Antigravity family groups (Desktop IDE extension + CLI + Cloudflare Workers/D1 + Docker).",
+  "description": "Zero-privacy-leak transparent usage dashboard, /family slash command, and fair-use budget guardrail for Google One / Antigravity family groups.",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "agy-family": "./packages/cli/bin/agy-family.mjs"
+  },
+  "files": [
+    "packages/core/src/",
+    "packages/cli/bin/",
+    "packages/cli/src/",
+    "packages/server-core/src/",
+    "packages/server-node/src/",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xy-tuoren/agy-family.git"
+  },
+  "homepage": "https://github.com/xy-tuoren/agy-family#readme",
+  "keywords": [
+    "antigravity",
+    "google-one",
+    "family-group",
+    "ai-usage",
+    "quota",
+    "cli",
+    "fair-use"
+  ],
   "engines": {
     "node": ">=22.13.0"
   },
@@ -20,7 +46,7 @@
   "cloudflare": {
     "bindings": {
       "AGY_FAMILY_ADMIN_KEY": {
-        "description": "Strong secret password for unlocking the Family Manager Console (车主管理后台). Generate with `openssl rand -hex 16` or any long random passphrase."
+        "description": "Strong secret password for unlocking the Family Group Manager Console (家庭组管理后台). Generate with `openssl rand -hex 16` or any long random passphrase."
       },
       "DB": {
         "description": "Cloudflare D1 SQLite database storing anonymized hourly usage buckets, fair-use rules, and shared AI Credits snapshots."

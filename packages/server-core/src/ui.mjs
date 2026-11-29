@@ -1341,26 +1341,28 @@ function renderGuideBody() {
   if (!el) return;
   if (lang === 'zh') {
     el.innerHTML =
-      '<div class="guide-card"><strong>桌面版 IDE 扩展（推荐，无需命令行）</strong>' +
-      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.75">' +
-      '<li>从 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> 下载最新 <code>agy-family-*.vsix</code>；</li>' +
-      '<li>在 Antigravity IDE 或 VS Code 运行 <code>Extensions: Install from VSIX...</code>；</li>' +
-      '<li>点击家庭组管理员发来的「一键拉起 IDE 链接」，或点右下角状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
+      '<div class="guide-card"><strong>一行命令接入（推荐 · IDE 与 CLI 同时生效）</strong>' +
+      '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">只需在终端运行家庭组管理员发来的 1 行接入命令（需要 Node.js ≥ 22.13），会自动安装轻量 CLI、配置后台定时同步，并在 <strong>Antigravity IDE 与 agy CLI 对话框里注册 <code>/family</code> 零 Token 指令</strong>：</div>' +
+      '<div class="code-block mono">curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."</div>' +
+      '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">安装后随时在 IDE 或 CLI 对话框输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗，且每轮对话结束自动后台增量同步）。</div></div>' +
+      '<div class="guide-card"><strong>备选：桌面版 IDE 扩展（适合未安装 Node.js 的成员）</strong>' +
+      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.7">' +
+      '<li>从 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> 下载 <code>agy-family-*.vsix</code> 并拖入扩展面板；</li>' +
+      '<li>点击管理员发来的「一键拉起 IDE 链接」，或点状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
       '</ol></div>' +
-      '<div class="guide-card"><strong>命令行同步（可先本地零网络审计报文）</strong>' +
-      '<div class="code-block mono">node packages/cli/bin/agy-family.mjs sync --dry-run\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
-      '<div style="font-size:12px;color:var(--ink-3)">扩展仅以只读模式读取本机 SQLite 数值统计，随时可在 IDE 内点击「查看最近一次上报的原始 JSON」逐字节核验。</div>';
+      '<div style="font-size:12px;color:var(--ink-3)">隐私边界：客户端仅只读扫描本机 SQLite 数值统计（小时桶/模型/Token），绝不上传 Prompt、代码、路径或 Google 凭据；随时可执行 <code>/family audit</code> 逐字节核验。</div>';
   } else {
     el.innerHTML =
-      '<div class="guide-card"><strong>Desktop IDE Extension (Recommended, zero CLI)</strong>' +
-      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.75">' +
-      '<li>Download the latest <code>agy-family-*.vsix</code> from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a>;</li>' +
-      '<li>Install via <code>Extensions: Install from VSIX...</code> in Antigravity IDE or VS Code;</li>' +
-      '<li>Click your manager&#39;s 1-click IDE link, or click the status bar and paste your <code>agyfam://join?d=...</code> invite code.</li>' +
+      '<div class="guide-card"><strong>One-Line Setup (Recommended · Works in Both IDE &amp; CLI)</strong>' +
+      '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">Paste the 1-line command from your family manager (requires Node.js ≥ 22.13). It installs the zero-dep CLI, enables background sync, and registers the zero-token <code>/family</code> slash command in both <strong>Antigravity IDE and agy CLI</strong>:</div>' +
+      '<div class="code-block mono">curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."</div>' +
+      '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family sync</code>, or <code>/family audit</code> in chat anytime (0 tokens), with automatic background delta sync after every turn.</div></div>' +
+      '<div class="guide-card"><strong>Optional: Desktop IDE Extension (No Node.js required)</strong>' +
+      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.7">' +
+      '<li>Download <code>agy-family-*.vsix</code> from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> and drag it into Extensions;</li>' +
+      '<li>Click your manager&#39;s 1-click IDE link, or paste your <code>agyfam://join?d=...</code> invite code from the status bar.</li>' +
       '</ol></div>' +
-      '<div class="guide-card"><strong>CLI Sync (Preview sanitized payload locally first)</strong>' +
-      '<div class="code-block mono">node packages/cli/bin/agy-family.mjs sync --dry-run\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
-      '<div style="font-size:12px;color:var(--ink-3)">Only numeric SQLite step metadata is scanned read-only. Inspect the exact raw JSON payload anytime inside your IDE.</div>';
+      '<div style="font-size:12px;color:var(--ink-3)">Privacy guarantee: only numeric SQLite step metadata is read locally. Run <code>/family audit</code> anytime to inspect the exact raw JSON payload.</div>';
   }
 }
 
@@ -1720,6 +1722,7 @@ function showInvite(uri, name) {
   const ideLaunchUri = uri.startsWith('agyfam://join')
     ? 'vscode://agy-family.agy-family/join' + uri.slice('agyfam://join'.length)
     : uri;
+  const cliOneLiner = 'curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "' + uri + '"';
   const box = document.getElementById('newInviteOut');
   box.style.display = 'block';
   box.innerHTML =
@@ -1727,9 +1730,18 @@ function showInvite(uri, name) {
     (lang === 'zh' ? '专属邀请码（仅显示一次）' : 'Personal invite (shown once)') + '</div>' +
     '<div id="inviteUriText" style="color:var(--ink-2)">' + esc(uri) + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
-      '<button class="btn btn-sm btn-primary" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
-      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制一键拉起 IDE 链接' : 'Copy 1-click IDE link') + '</button>' +
+      '<button class="btn btn-sm btn-primary" id="copyCliCmdBtn">' + esc(lang === 'zh' ? '复制一行接入命令 (IDE+CLI)' : 'Copy 1-line setup (IDE+CLI)') + '</button>' +
+      '<button class="btn btn-sm" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
+      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制 IDE 扩展链接' : 'Copy IDE extension link') + '</button>' +
     '</div>';
+  document.getElementById('copyCliCmdBtn').addEventListener('click', async (ev) => {
+    try {
+      await copyText(cliOneLiner);
+      ev.currentTarget.textContent = t('copied');
+    } catch {
+      ev.currentTarget.textContent = 'Select & Copy';
+    }
+  });
   document.getElementById('copyInviteBtn').addEventListener('click', async (ev) => {
     try {
       await copyText(latestInviteUri);
