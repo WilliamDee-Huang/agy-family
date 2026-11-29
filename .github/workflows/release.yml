@@ -54,15 +54,21 @@ jobs:
           fi
 
       - name: Publish to Open VSX Registry (Antigravity / Cursor / VSCodium, optional)
-        if: ${{ secrets.OVSX_PAT != '' }}
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
-          npx --yes ovsx publish "$VSIX_FILE" -p "$OVSX_PAT"
+          if [ -n "$OVSX_PAT" ]; then
+            npx --yes ovsx publish "$VSIX_FILE" -p "$OVSX_PAT"
+          else
+            echo "OVSX_PAT secret not set; skipping Open VSX publish."
+          fi
 
       - name: Publish to VS Code Marketplace (optional)
-        if: ${{ secrets.VSCE_PAT != '' }}
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
-          npx --yes @vscode/vsce publish --packagePath "$VSIX_FILE" -p "$VSCE_PAT"
+          if [ -n "$VSCE_PAT" ]; then
+            npx --yes @vscode/vsce publish --packagePath "$VSIX_FILE" -p "$VSCE_PAT"
+          else
+            echo "VSCE_PAT secret not set; skipping VS Code Marketplace publish."
+          fi
