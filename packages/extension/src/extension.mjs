@@ -102,7 +102,7 @@ function renderStatusBar(item, context) {
   if (!url) {
     item.text = tr('$(organization) 加入 agy-family', '$(organization) Join agy-family');
     item.tooltip = tr(
-      '点击粘贴车主发来的家庭拼车邀请码（agyfam://join?...）',
+      '点击粘贴家庭组管理员发来的邀请码（agyfam://join?...）',
       'Click to paste your family invite code (agyfam://join?...)',
     );
     item.backgroundColor = undefined;
@@ -142,14 +142,14 @@ function renderStatusBar(item, context) {
   const capStr = cap > 0 ? `/$${cap.toFixed(0)}` : '';
   const icon = m.capStatus === 'over' ? '$(warning)' : m.capStatus === 'warn' ? '$(bell)' : '$(pulse)';
 
-  item.text = `${icon} $${used}${capStr} · ${tr('全车', 'Pool')} $${poolUsd}`;
+  item.text = `${icon} $${used}${capStr} · ${tr('家庭组', 'Family')} $${poolUsd}`;
   item.tooltip = new vscode.MarkdownString(
     `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
-      `- ${tr('成员', 'Member')}: **${m.name}**\n` +
+      `- ${tr('家庭成员', 'Member')}: **${m.name}**\n` +
       `- ${tr('今日', 'Today')}: **$${used}** / $${cap.toFixed(2)} (${m.dailyPct ?? 0}%)\n` +
       `- ${tr('近 7 天', '7 Days')}: **$${Number(m.weeklyUsedUsd || 0).toFixed(2)}** / $${Number(m.weeklyCapUsd || 0).toFixed(2)} (${m.weeklyPct ?? 0}%)\n` +
       `- ${tr('本周期', 'Cycle')}: **$${Number(m.cycleUsedUsd || 0).toFixed(2)}** / $${Number(m.cycleCapUsd || 0).toFixed(2)} (${m.cyclePct ?? 0}%)\n` +
-      `- ${tr('全车今日', 'Family Today')}: **$${poolUsd}** (${pool.onlineCount ?? 0}/${pool.memberCount ?? 0} ${tr('在线', 'online')})\n` +
+      `- ${tr('家庭组今日', 'Family Today')}: **$${poolUsd}** (${pool.onlineCount ?? 0}/${pool.memberCount ?? 0} ${tr('在线', 'online')})\n` +
       `- ${tr('上次同步', 'Last Sync')}: ${fmtRelativeTime(lastSyncedAt)}\n\n` +
       `_${tr('点击打开透明看板、手动同步，或查看最近上报原始 JSON 审计隐私。', 'Click to open dashboard, sync now, or inspect the exact zero-privacy JSON payload.')}_`,
   );
@@ -215,7 +215,7 @@ async function maybeNotifyCap(context, res) {
     if (s.status === 'over') {
       const choice = await vscode.window.showWarningMessage(
         tr(
-          `agy-family：你已达到${s.label}（$${s.used.toFixed(2)} / $${s.cap.toFixed(2)}，${s.pct}%），建议稍作节流给车友留出余量。`,
+          `agy-family：你已达到${s.label}（$${s.used.toFixed(2)} / $${s.cap.toFixed(2)}，${s.pct}%），建议稍作节流为其他家庭成员留出共享额度。`,
           `agy-family: You have reached your ${s.label} ($${s.used.toFixed(2)} / $${s.cap.toFixed(2)}, ${s.pct}%). Please leave room for family members.`,
         ),
         openAction,
@@ -335,8 +335,8 @@ export function activate(context) {
 
   const cmdJoin = vscode.commands.registerCommand('agy-family.join', async () => {
     const raw = await vscode.window.showInputBox({
-      title: tr('加入 Antigravity 家庭拼车看板 (agy-family)', 'Join Antigravity Family Board (agy-family)'),
-      prompt: tr('请粘贴车主发来的专属邀请码（agyfam://join?...）', 'Paste the agyfam://join?... invite code sent by your family manager'),
+      title: tr('加入 Antigravity 家庭组看板 (agy-family)', 'Join Antigravity Family Group Board (agy-family)'),
+      prompt: tr('请粘贴家庭组管理员发来的专属邀请码（agyfam://join?...）', 'Paste the agyfam://join?... invite code sent by your family manager'),
       placeHolder: 'agyfam://join?d=...',
       ignoreFocusOut: true,
     });
@@ -461,16 +461,16 @@ export function activate(context) {
         },
         {
           label: tr('$(key) 切换 / 粘贴新邀请码', '$(key) Switch / Paste New Invite Code'),
-          detail: tr('更换看板或使用车主重置后的新邀请码', 'Replace current board or rotated token'),
+          detail: tr('更换看板或使用家庭组管理员重置后的新邀请码', 'Replace current board or rotated token'),
           cmd: 'agy-family.join',
         },
         {
-          label: tr('$(sign-out) 退出家庭看板', '$(sign-out) Leave Family Board'),
+          label: tr('$(sign-out) 退出家庭组看板', '$(sign-out) Leave Family Group Board'),
           detail: tr('从系统钥匙串（SecretStorage）删除本地 Token', 'Remove token from SecretStorage'),
           cmd: 'agy-family.leave',
         },
       ],
-      { title: tr('agy-family — 零隐私透明家庭拼车看板', 'agy-family — Transparent Family Usage Board') },
+      { title: tr('agy-family — 零隐私透明家庭组用量看板', 'agy-family — Transparent Family Group Usage Board') },
     );
     if (picked) vscode.commands.executeCommand(picked.cmd);
   });
@@ -495,7 +495,7 @@ export function activate(context) {
       const joinNow = tr('粘贴邀请码加入', 'Paste Invite Code');
       const choice = await vscode.window.showInformationMessage(
         tr(
-          'agy-family 已就绪！粘贴车主发来的邀请码即可 30 秒接入零隐私家庭用量看板。',
+          'agy-family 已就绪！粘贴家庭组管理员发来的邀请码即可 30 秒接入零隐私家庭组用量看板。',
           'agy-family is installed! Paste the invite code from your family manager to join in 30 seconds.',
         ),
         joinNow,

@@ -2,7 +2,7 @@
 // 24h activity timeline, member drill-down, CSV settlement export, and shared AI Credits reconciliation.
 
 import { isKnownModelRate } from '../../core/src/pricing.mjs';
-import { DEFAULT_SETTINGS } from './schema.mjs';
+import { DEFAULT_SETTINGS, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import { sendDedupedAlert } from './webhooks.mjs';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -295,7 +295,7 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
   });
 
   const membersRaw = await db.all(
-    'SELECT id, name, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
 
   const buckets = await db.all(
@@ -405,7 +405,8 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
     return {
       id: raw.id,
       name: raw.name,
-      color: raw.color || '#38bdf8',
+      role: raw.role === 'manager' ? 'manager' : 'member',
+      color: raw.color || '#2383e2',
       usedUsd,
       usedTokens: agg.usedTokens,
       inputTokens: agg.inputTokens,
@@ -453,6 +454,7 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
     windowStartMs: win.startMs,
     generatedAt: now,
     rules: {
+      maxMembers: MAX_FAMILY_MEMBERS,
       defaultDailyCapUsd: Number(settings.defaultDailyCapUsd) || 0,
       defaultWeeklyCapUsd: Number(settings.defaultWeeklyCapUsd) || 0,
       defaultCycleCapUsd: Number(settings.defaultCycleCapUsd) || 0,
@@ -467,6 +469,7 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
       totalTokens,
       totalSteps,
       memberCount: members.length,
+      maxMembers: MAX_FAMILY_MEMBERS,
       onlineCount,
       warnCapCount,
       overCapCount,
@@ -639,7 +642,8 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
   return {
     id: member.id,
     name: member.name,
-    color: member.color || '#38bdf8',
+    role: member.role === 'manager' ? 'manager' : 'member',
+    color: member.color || '#2383e2',
     period: win.period,
     online,
     lastSeenAt: member.last_seen_at || null,

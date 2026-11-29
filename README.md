@@ -12,7 +12,7 @@
 
 ## Why `agy-family`?
 
-Google One (AI Pro / AI Ultra) family groups do not provide a native per-member Antigravity usage dashboard or individual quota cap controls. When family members or carpool groups share a plan across **Antigravity Desktop IDE** and **`agy` CLI**:
+Google One (AI Pro / AI Ultra) family groups (1 family manager + up to 5 family members, 6 total) do not provide a native per-member Antigravity usage dashboard or individual quota cap controls. When family members share a plan across **Antigravity Desktop IDE** and **`agy` CLI**:
 - Nobody knows who is consuming shared AI Credits or heavy models, leading to unnecessary friction;
 - A runaway agent loop can silently exhaust shared capacity before anyone notices;
 - Most members use the **Desktop IDE** and will never hand over Google credentials, OAuth tokens, code, or chat transcripts.

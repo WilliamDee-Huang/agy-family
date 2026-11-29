@@ -1,6 +1,9 @@
 // Unified SQLite / Cloudflare D1 schema.
 // Identical SQL works on both Cloudflare D1 and Node.js built-in node:sqlite.
 
+// Google Family Group official seat limit: 1 family manager + up to 5 family members = 6 total.
+export const MAX_FAMILY_MEMBERS = 6;
+
 export const SCHEMA_STATEMENTS = Object.freeze([
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -10,7 +13,8 @@ export const SCHEMA_STATEMENTS = Object.freeze([
   `CREATE TABLE IF NOT EXISTS members (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    color TEXT NOT NULL DEFAULT '#38bdf8',
+    role TEXT NOT NULL DEFAULT 'member',
+    color TEXT NOT NULL DEFAULT '#2383e2',
     token_hash TEXT NOT NULL UNIQUE,
     daily_cap_usd REAL,
     weekly_cap_usd REAL,
@@ -96,5 +100,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export async function ensureSchema(db) {
   for (const sql of SCHEMA_STATEMENTS) {
     await db.run(sql);
+  }
+  // Idempotent column migration for existing SQLite / D1 databases created prior to family role support.
+  try {
+    await db.run("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
+  } catch {
+    // Column already exists.
   }
 }

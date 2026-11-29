@@ -1,6 +1,6 @@
-// Clean, zero-CDN, responsive Public Transparent Family Board + Complete Manager Console UI.
-// Supports dark/light theme toggle, zh-CN / EN bilingual toggle, member drill-down,
-// CSV settlement export, member onboarding guide, and full admin CRUD without inline onclick XSS hazards.
+// Notion-inspired workspace ledger & fair-use utility page for agy-family.
+// Pure white (#FFFFFF) daylight canvas + warm charcoal (#37352F) ink + warm stone (#F7F6F3) callouts,
+// authentic Notion #191919 dark mode, Database View underline tabs, crisp SVG chart, and Side Peek Manager Drawer.
 
 export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } = {}) {
   const safeTitle = String(boardTitle)
@@ -17,461 +17,1165 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 <title>${safeTitle} — agy-family</title>
 <style>
   :root {
-    --bg: #070b14;
-    --surface: #0f1626;
-    --surface-2: #151e33;
-    --border: #222e47;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --dim: #64748b;
-    --accent: #38bdf8;
-    --good: #34d399;
-    --warn: #fbbf24;
-    --danger: #f87171;
-    --violet: #a78bfa;
-    --bar-track: #1e293b;
-  }
-  [data-theme="light"] {
-    --bg: #f8fafc;
+    --bg: #ffffff;
     --surface: #ffffff;
-    --surface-2: #f1f5f9;
-    --border: #e2e8f0;
-    --text: #0f172a;
-    --muted: #475569;
-    --dim: #64748b;
-    --accent: #0284c7;
-    --good: #059669;
-    --warn: #d97706;
-    --danger: #dc2626;
-    --violet: #7c3aed;
-    --bar-track: #e2e8f0;
+    --callout: #f7f6f3;
+    --hover: rgba(55, 53, 47, 0.045);
+    --hover-strong: rgba(55, 53, 47, 0.08);
+    --border: rgba(55, 53, 47, 0.09);
+    --border-strong: rgba(55, 53, 47, 0.16);
+    --ink: #37352f;
+    --ink-2: rgba(55, 53, 47, 0.65);
+    --ink-3: rgba(55, 53, 47, 0.45);
+    --accent: #2383e2;
+    --accent-hover: #0077d4;
+    --blue-bg: #e7f3f8;
+    --blue-ink: #0b6e99;
+    --good: #448361;
+    --good-bg: #edf3ec;
+    --warn: #cb912f;
+    --warn-bg: #fbf3db;
+    --danger: #d44c47;
+    --danger-bg: #fdebeb;
+    --gray-bg: #f1f1ef;
+    --track: rgba(55, 53, 47, 0.085);
+    --peek-shadow: -8px 0 30px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.05);
+    --modal-shadow: 0 18px 48px rgba(15, 15, 15, 0.14), 0 0 0 1px rgba(15, 15, 15, 0.06);
   }
+  [data-theme="dark"] {
+    --bg: #191919;
+    --surface: #202020;
+    --callout: #252525;
+    --hover: rgba(255, 255, 255, 0.055);
+    --hover-strong: rgba(255, 255, 255, 0.09);
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --ink: rgba(255, 255, 255, 0.86);
+    --ink-2: rgba(255, 255, 255, 0.56);
+    --ink-3: rgba(255, 255, 255, 0.36);
+    --accent: #2383e2;
+    --accent-hover: #3b93ec;
+    --blue-bg: rgba(82, 156, 202, 0.2);
+    --blue-ink: #6db3df;
+    --good: #4dab9a;
+    --good-bg: rgba(77, 171, 154, 0.16);
+    --warn: #ffa344;
+    --warn-bg: rgba(255, 163, 68, 0.16);
+    --danger: #ff7369;
+    --danger-bg: rgba(255, 115, 105, 0.16);
+    --gray-bg: rgba(255, 255, 255, 0.07);
+    --track: rgba(255, 255, 255, 0.1);
+    --peek-shadow: -12px 0 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --modal-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
   body {
     background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", "Segoe UI", sans-serif;
+    color: var(--ink);
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
     font-size: 14px;
     line-height: 1.5;
     min-height: 100vh;
   }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  .mono { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
-  header {
+  button, input, select { font: inherit; color: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .num { font-variant-numeric: tabular-nums; }
+  .mono {
+    font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Notion 45px Top Breadcrumb Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: 45px;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
+  }
+  .topbar-inner {
+    width: 100%;
+    max-width: 1060px;
+    margin: 0 auto;
+    padding: 0 24px;
+    display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
-    padding-bottom: 18px;
+    gap: 12px;
+  }
+  .breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    color: var(--ink);
+    min-width: 0;
+  }
+  .crumb-app {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-2);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .crumb-sep { color: var(--ink-3); font-weight: 400; }
+  .crumb-page {
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  /* Notion Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--ink);
+    padding: 5px 10px;
+    border-radius: 5px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.1s ease, border-color 0.1s ease;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+  .btn-ghost {
+    border-color: transparent;
+    color: var(--ink-2);
+    padding: 4px 8px;
+  }
+  .btn-ghost:hover { background: var(--hover); color: var(--ink); }
+  .btn-sm { padding: 3px 8px; font-size: 12px; border-radius: 4px; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-danger {
+    color: var(--danger);
+    border-color: transparent;
+    background: transparent;
+  }
+  .btn-danger:hover { background: var(--danger-bg); }
+
+  /* Document Container — Pure Notion Page Rhythm */
+  .page {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 40px 28px 80px;
+  }
+
+  /* Page Title Block */
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    margin-bottom: 22px;
+  }
+  .page-title-group { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .page-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 7px;
+    background: var(--callout);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    color: var(--ink);
+  }
+  .page-h1 {
+    font-size: clamp(24px, 3vw, 31px);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+  .page-sub {
+    font-size: 13px;
+    color: var(--ink-3);
+    margin-top: 3px;
+  }
+
+  /* Notion Callout Banner */
+  .callout {
+    display: none;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: 6px;
+    background: var(--callout);
+    border: 1px solid var(--border);
+    margin-bottom: 22px;
+    font-size: 13px;
+    color: var(--ink);
+    line-height: 1.55;
+  }
+  .callout.show { display: flex; }
+  .callout.warn-box {
+    background: var(--danger-bg);
+    border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+  }
+  .callout-icon {
+    flex-shrink: 0;
+    margin-top: 2px;
+    width: 16px;
+    height: 16px;
+    color: var(--good);
+  }
+  .callout.warn-box .callout-icon { color: var(--danger); }
+  .callout-strong { font-weight: 600; }
+  .callout.warn-box .callout-strong { color: var(--danger); }
+
+  /* Hero Metric & Properties Strip (Flat on page, Notion-style) */
+  .summary-block {
+    padding: 20px 0 22px;
+    border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .logo {
-    width: 34px; height: 34px; border-radius: 10px;
-    background: linear-gradient(135deg, #0ea5e9, #6366f1);
-    display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px;
+  .summary-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    flex-wrap: wrap;
   }
-  h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
-  .subtitle { font-size: 12px; color: var(--muted); }
-  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .seg {
-    display: inline-flex; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 8px; padding: 2px;
+  .spend-label {
+    font-size: 12.5px;
+    color: var(--ink-3);
+    font-weight: 500;
   }
-  .seg button {
-    border: none; background: transparent; color: var(--muted); padding: 5px 10px;
-    border-radius: 6px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  .spend-hero-line {
+    display: flex;
+    align-items: baseline;
+    gap: 11px;
+    margin-top: 4px;
+    flex-wrap: wrap;
   }
-  .seg button.active { background: var(--accent); color: #04131f; }
-  [data-theme="light"] .seg button.active { color: #ffffff; }
-  .btn {
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    padding: 6px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  .spend-hero {
+    font-size: clamp(32px, 4.2vw, 42px);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.08;
+    color: var(--ink);
   }
-  .btn-sm { padding: 4px 8px; font-size: 11.5px; border-radius: 6px; }
-  .btn:hover { border-color: var(--accent); }
-  .btn-primary { background: var(--accent); border-color: var(--accent); color: #04131f; }
-  [data-theme="light"] .btn-primary { color: #fff; }
-  .btn-danger { border-color: rgba(248,113,113,0.45); color: var(--danger); }
-  .banner {
-    margin-top: 16px; padding: 12px 16px; border-radius: 10px;
-    border: 1px solid rgba(248, 113, 113, 0.45);
-    background: rgba(248, 113, 113, 0.08);
-    display: none; align-items: center; justify-content: space-between; gap: 12px;
+  .spend-cap-hint {
+    font-size: 13px;
+    color: var(--ink-3);
   }
-  .banner.show { display: flex; }
-  .banner.ok {
-    border-color: rgba(52, 211, 153, 0.35);
-    background: rgba(52, 211, 153, 0.07);
+
+  /* Notion Inline Properties Table */
+  .props-strip {
+    display: flex;
+    align-items: stretch;
+    gap: 28px;
+    flex-wrap: wrap;
   }
-  .kpis {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .prop-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .prop-k {
+    font-size: 12px;
+    color: var(--ink-3);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .prop-v {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink);
+    min-height: 24px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .prop-s { font-size: 11.5px; color: var(--ink-3); }
+
+  /* Proportional Share Bar inside Summary */
+  .ribbon-wrap { margin-top: 18px; }
+  .ribbon-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 4px;
+    background: var(--track);
+    display: flex;
+    overflow: hidden;
+    gap: 2px;
+  }
+  .ribbon-seg {
+    height: 100%;
+    min-width: 3px;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: opacity 0.12s ease;
+  }
+  .ribbon-seg:hover { opacity: 0.78; }
+  .ribbon-meta {
+    margin-top: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    margin-top: 18px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--ink-2);
   }
-  @media (max-width: 820px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .kpi {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    padding: 15px 16px;
+  .legend-list { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+  /* Notion Database View Tabs + Toolbar */
+  .db-section { margin-top: 28px; }
+  .db-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
   }
-  .kpi-label { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
-  .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
-  .kpi-sub { font-size: 12px; color: var(--dim); margin-top: 4px; }
-  .card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    margin-top: 16px; overflow: hidden;
+  .view-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
   }
-  .card-head {
-    padding: 14px 18px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  .view-tabs button {
+    border: none;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 8px 11px 9px;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    border-radius: 4px 4px 0 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.1s ease, color 0.1s ease;
   }
-  .card-title { font-size: 14.5px; font-weight: 700; }
-  .card-sub { font-size: 12px; color: var(--muted); }
-  .card-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; }
+  .view-tabs button:hover { background: var(--hover); color: var(--ink); }
+  .view-tabs button.active {
+    color: var(--ink);
+    font-weight: 600;
+    border-bottom-color: var(--ink);
+  }
+  .db-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 5px;
+  }
+  .rules-caption {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin: 10px 0 6px;
+  }
+
+  /* Notion Database Table */
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; min-width: 680px; border-collapse: collapse; }
   th {
-    text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600;
-    padding: 10px 16px; border-bottom: 1px solid var(--border); white-space: nowrap;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-3);
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
   }
+  th:first-child, td:first-child { padding-left: 6px; }
+  th:last-child, td:last-child { padding-right: 6px; }
+  th.r, td.r { text-align: right; }
   td {
-    padding: 13px 16px; border-bottom: 1px solid var(--border); vertical-align: middle;
+    padding: 12px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
   }
-  tr.member-row { cursor: pointer; transition: background 0.12s ease; }
-  tr.member-row:hover { background: var(--surface-2); }
-  tr.member-row.is-me { background: rgba(56, 189, 248, 0.08); box-shadow: inset 3px 0 0 var(--accent); }
-  tr.detail-row td { background: var(--surface-2); padding: 14px 18px; }
-  tr:last-child td { border-bottom: none; }
-  .member-cell { display: flex; align-items: center; gap: 10px; }
-  .avatar {
-    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  tr.member-row {
+    cursor: pointer;
+    transition: background 0.1s ease;
   }
-  .member-name { font-weight: 700; display: flex; align-items: center; gap: 6px; }
-  .chev { font-size: 10px; color: var(--dim); transition: transform 0.15s ease; }
-  .chev.open { transform: rotate(90deg); }
-  .heartbeat { font-size: 11.5px; color: var(--dim); display: flex; align-items: center; gap: 5px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-  .dot.on { background: var(--good); }
-  .dot.off { background: var(--dim); }
-  .bar-track {
-    width: 165px; height: 8px; border-radius: 99px; background: var(--bar-track);
-    overflow: hidden; position: relative;
+  tr.member-row:hover { background: var(--hover); }
+  tr.member-row.is-me {
+    background: color-mix(in srgb, var(--blue-bg) 42%, transparent);
+    box-shadow: inset 2px 0 0 var(--accent);
   }
-  .bar-fill { height: 100%; border-radius: 99px; transition: width 0.25s ease; }
-  .bar-fill.ok { background: var(--good); }
-  .bar-fill.warn { background: var(--warn); }
-  .bar-fill.over { background: var(--danger); }
-  .pill {
-    display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600;
-    border: 1px solid var(--border); color: var(--muted); margin-right: 4px; margin-bottom: 2px;
+  tr.member-row.is-me:hover { background: color-mix(in srgb, var(--blue-bg) 62%, transparent); }
+  tr.detail-row td {
+    background: var(--callout);
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border);
   }
-  .pill.ok { color: var(--good); border-color: rgba(52,211,153,0.35); background: rgba(52,211,153,0.08); }
-  .pill.warn { color: var(--warn); border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.1); }
-  .pill.over { color: var(--danger); border-color: rgba(248,113,113,0.45); background: rgba(248,113,113,0.12); }
-  .pill.est { color: var(--violet); border-color: rgba(167,139,250,0.4); background: rgba(167,139,250,0.1); }
-  .detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  @media (max-width: 820px) { .detail-grid { grid-template-columns: 1fr; } }
-  .detail-box {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+
+  .member-cell { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+  .toggle-tri {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--ink-3);
+    transition: transform 0.14s ease, background 0.1s ease;
+    flex-shrink: 0;
   }
-  .detail-box h4 { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
-  .mini-bars { display: flex; align-items: flex-end; gap: 3px; height: 58px; margin-top: 6px; }
-  .mini-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; height: 100%; justify-content: flex-end; }
-  .mini-bar { width: 100%; min-height: 2px; border-radius: 3px 3px 1px 1px; background: var(--accent); }
-  .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; margin-top: 16px; }
-  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
-  .chart {
-    padding: 16px 18px 14px; display: flex; align-items: flex-end; gap: 4px; height: 148px;
+  tr.member-row:hover .toggle-tri { background: var(--hover-strong); color: var(--ink); }
+  .toggle-tri.open { transform: rotate(90deg); color: var(--ink); }
+  .member-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+  .member-name { font-weight: 550; font-size: 14px; color: var(--ink); white-space: nowrap; }
+  .member-sub {
+    font-size: 12px;
+    color: var(--ink-3);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 1px;
+    white-space: nowrap;
   }
-  .col-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
-  .col-bar {
-    width: 100%; min-height: 3px; border-radius: 4px 4px 2px 2px;
-    background: var(--accent); opacity: 0.85; transition: height 0.25s ease;
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .live-dot.on { background: var(--good); }
+  .live-dot.off { background: var(--ink-3); opacity: 0.45; }
+
+  /* Notion Select Tags (4px soft pastel, zero border) */
+  .ntag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
-  .col-lbl { font-size: 10px; color: var(--dim); }
-  .models-list { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
-  .model-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
-  .privacy-foot {
-    margin-top: 22px; padding: 14px 18px; border-radius: 10px;
-    background: var(--surface-2); border: 1px solid var(--border);
-    font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  .ntag-blue { background: var(--blue-bg); color: var(--blue-ink); }
+  .ntag-good { background: var(--good-bg); color: var(--good); }
+  .ntag-warn { background: var(--warn-bg); color: var(--warn); }
+  .ntag-over { background: var(--danger-bg); color: var(--danger); }
+  .ntag-gray { background: var(--gray-bg); color: var(--ink-2); }
+
+  /* Inline Cap Meter (Notion Database Progress Bar style) */
+  .meter-box { min-width: 170px; }
+  .meter-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 5px;
+    white-space: nowrap;
   }
-  /* Drawer & Modals */
+  .meter-pct { font-weight: 600; color: var(--ink); }
+  .meter-pct.warn { color: var(--warn); }
+  .meter-pct.over { color: var(--danger); }
+  .meter-cap { color: var(--ink-3); }
+  .meter-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--track);
+    overflow: hidden;
+  }
+  .meter-fill { height: 100%; border-radius: 999px; transition: width 0.22s ease; }
+  .meter-fill.ok { background: var(--good); }
+  .meter-fill.warn { background: var(--warn); }
+  .meter-fill.over { background: var(--danger); }
+
+  .spend-cell { font-size: 14.5px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+  .sub-cell { font-size: 12px; color: var(--ink-3); margin-top: 1px; white-space: nowrap; }
+
+  /* Toggle-Block Member Detail */
+  .detail-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.1fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 800px) { .detail-grid { grid-template-columns: 1fr; } }
+  .detail-col {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 13px 15px;
+  }
+  .detail-col h4 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    margin-bottom: 10px;
+  }
+  .mini-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    height: 74px;
+    padding-top: 6px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mini-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+    justify-content: flex-end;
+  }
+  .mini-bar { width: 100%; max-width: 16px; min-height: 3px; border-radius: 2px 2px 1px 1px; }
+  .mini-lbl { font-size: 10.5px; color: var(--ink-3); }
+
+  /* Two-Column Bottom Document Section */
+  .insights-grid {
+    margin-top: 32px;
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    gap: 28px;
+    align-items: stretch;
+  }
+  .insights-grid > div {
+    display: flex;
+    flex-direction: column;
+  }
+  @media (max-width: 820px) { .insights-grid { grid-template-columns: 1fr; gap: 22px; } }
+  .doc-block-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .doc-h2 {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+  }
+  .doc-hint { font-size: 12px; color: var(--ink-3); }
+  .inset-box {
+    flex: 1;
+    background: var(--callout);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .svg-wrap { position: relative; width: 100%; }
+  .svg-chart { width: 100%; height: auto; aspect-ratio: 600 / 168; display: block; overflow: visible; }
+  .h-bar-rect { transition: fill-opacity 0.12s ease; }
+  .h-bar-g:hover .h-bar-rect { fill-opacity: 1; }
+  .chart-tip {
+    position: absolute;
+    top: -4px;
+    right: 0;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 4px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.1s ease;
+  }
+  .chart-tip.show { opacity: 1; }
+  .model-list { display: flex; flex-direction: column; gap: 13px; width: 100%; }
+  .model-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    margin-bottom: 5px;
+  }
+  .model-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  /* Empty State Callout */
+  .empty-box {
+    margin: 22px 0;
+    padding: 22px 24px;
+    border-radius: 8px;
+    background: var(--callout);
+  }
+  .empty-box h3 { font-size: 15.5px; font-weight: 650; margin-bottom: 10px; }
+  .empty-steps {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 13px;
+    color: var(--ink-2);
+    margin-bottom: 15px;
+  }
+
+  /* Quiet Notion Footer */
+  .foot {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  /* Notion Side Peek Drawer & Dialog Modal */
   .overlay {
-    position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
-    display: none; justify-content: flex-end; z-index: 40;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 15, 15, 0.25);
+    display: none;
+    justify-content: flex-end;
+    z-index: 40;
   }
   .overlay.open { display: flex; }
-  .overlay.center { justify-content: center; align-items: center; padding: 16px; }
-  .drawer {
-    width: min(560px, 100vw); height: 100%; background: var(--surface);
-    border-left: 1px solid var(--border); padding: 20px 22px; overflow-y: auto;
+  .overlay.center { justify-content: center; align-items: center; padding: 20px; background: rgba(15, 15, 15, 0.36); }
+  .peek {
+    width: min(520px, 100vw);
+    height: 100%;
+    background: var(--surface);
+    box-shadow: var(--peek-shadow);
+    display: flex;
+    flex-direction: column;
   }
+  .peek-topbar {
+    height: 45px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .peek-left { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; }
+  .peek-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 4px 18px 0;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .peek-tabs button {
+    border: none;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 8px 10px 9px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    border-radius: 4px 4px 0 0;
+  }
+  .peek-tabs button:hover { background: var(--hover); color: var(--ink); }
+  .peek-tabs button.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+  .peek-body { padding: 20px 22px 36px; overflow-y: auto; flex: 1; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
   .modal-card {
-    width: min(540px, 100%); max-height: 90vh; overflow-y: auto;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px;
+    width: min(520px, 100%);
+    max-height: 86vh;
+    overflow-y: auto;
+    background: var(--surface);
+    border-radius: 8px;
+    box-shadow: var(--modal-shadow);
+    padding: 20px 22px;
   }
-  .drawer h2, .modal-card h2 {
-    font-size: 17px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
   }
-  .section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
-  .section h3 { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }
+  .modal-head h2 { font-size: 15.5px; font-weight: 650; }
+
+  .sec-h { font-size: 13px; font-weight: 600; color: var(--ink); margin: 18px 0 10px; }
+  .sec-h:first-child { margin-top: 0; }
   .field { margin-bottom: 10px; }
-  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .field label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; font-weight: 500; }
   .field input, .field select {
-    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--bg); color: var(--text); font-size: 13px;
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--callout);
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .field input:focus, .field select:focus {
+    background: var(--bg);
+    border-color: var(--accent);
+    outline: none;
   }
   .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .color-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--callout);
+  }
+  .color-dots { display: flex; align-items: center; gap: 7px; }
+  .color-dot {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid rgba(55, 53, 47, 0.14);
+    cursor: pointer;
+    padding: 0;
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
+  }
+  .color-dot:hover { transform: scale(1.1); }
+  .color-dot.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink-2); }
+  .color-sep { width: 1px; height: 14px; background: var(--border-strong); flex-shrink: 0; }
+  .color-custom {
+    position: relative;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    flex-shrink: 0;
+  }
+  .color-custom input[type="color"] {
+    position: absolute;
+    inset: -6px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+  }
   .invite-box {
-    margin-top: 10px; padding: 10px 12px; border-radius: 8px;
-    background: var(--bg); border: 1px solid var(--accent);
-    word-break: break-all; font-size: 12px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 6px;
+    background: var(--callout);
+    border: 1px solid var(--border-strong);
+    word-break: break-all;
+    font-size: 12px;
   }
   .member-admin-card {
-    border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px;
-    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 2px;
   }
+  .member-admin-card:last-child { border-bottom: none; }
   .member-admin-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .member-edit-form {
-    margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); display: none;
+    margin-top: 10px;
+    padding: 12px;
+    border-radius: 6px;
+    background: var(--callout);
+    display: none;
   }
   .member-edit-form.open { display: block; }
-  .log-list { display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow-y: auto; }
+  .log-list { display: flex; flex-direction: column; gap: 6px; }
   .log-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 7px 10px; border-radius: 7px; background: var(--surface-2); font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    background: var(--callout);
+    font-size: 12.5px;
   }
-  .step-box {
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 14px; margin-bottom: 10px; font-size: 13px;
+  .guide-card {
+    background: var(--callout);
+    border-radius: 6px;
+    padding: 13px 15px;
+    margin-bottom: 10px;
+    font-size: 13px;
   }
   .code-block {
-    margin-top: 6px; padding: 8px 10px; border-radius: 7px; background: var(--bg);
-    border: 1px solid var(--border); font-size: 11.5px; overflow-x: auto; white-space: pre;
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-radius: 5px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    overflow-x: auto;
+    white-space: pre;
   }
-  .empty { padding: 34px 18px; text-align: center; color: var(--muted); }
   .gate {
-    max-width: 400px; margin: 90px auto; padding: 24px; border-radius: 12px;
-    background: var(--surface); border: 1px solid var(--border);
+    max-width: 380px;
+    margin: 90px auto;
+    padding: 24px;
+    border-radius: 8px;
+    background: var(--callout);
+    border: 1px solid var(--border);
+  }
+  .msg-line { font-size: 12.5px; margin-top: 8px; min-height: 18px; }
+
+  @media (max-width: 640px) {
+    .topbar-inner { padding: 0 14px; }
+    .page { padding: 24px 16px 56px; }
+    .props-strip { gap: 16px; }
   }
 </style>
 </head>
 <body>
-<div class="wrap" id="app">
-  <header>
-    <div class="brand">
-      <div class="logo">AF</div>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="breadcrumb">
+      <span class="crumb-app">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M8 15.5V10.5M12 15.5V8.5M16 15.5V12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>agy-family</span>
+      </span>
+      <span class="crumb-sep">/</span>
+      <span class="crumb-page" id="crumbTitle">${safeTitle}</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn btn-ghost" id="guideBtn" data-i18n="guideBtn">加入指南</button>
+      <button class="btn btn-ghost" id="langBtn">EN</button>
+      <button class="btn btn-ghost" id="themeBtn" aria-label="Toggle theme" style="padding:5px 7px"></button>
+      <button class="btn btn-sm" id="adminBtn" data-i18n="admin" style="margin-left:4px">家庭组管理</button>
+    </div>
+  </div>
+</header>
+
+<main class="page" id="app">
+  <!-- Notion Document Title -->
+  <div class="page-head">
+    <div class="page-title-group">
+      <div class="page-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <rect x="4" y="3.5" width="16" height="17" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M8 9.5H16M8 13.5H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M8 17H11.5" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
       <div>
-        <h1 id="boardTitle">${safeTitle}</h1>
-        <div class="subtitle" id="boardSub">零隐私透明用量看板 · 桌面 IDE + CLI 双端同步</div>
+        <h1 class="page-h1" id="boardTitle">${safeTitle}</h1>
+        <div class="page-sub" id="updatedLine"></div>
       </div>
     </div>
-    <div class="controls">
-      <div class="seg" id="periodTabs">
+  </div>
+
+  <!-- Notion Callout Strip for Shared Credits Reconciliation -->
+  <div class="callout" id="reconcileBanner"></div>
+
+  <!-- Flat Document Summary & Properties -->
+  <section class="summary-block">
+    <div class="summary-row">
+      <div>
+        <div class="spend-label" id="heroEyebrow" data-i18n="heroSpend">今日家庭组等值消耗</div>
+        <div class="spend-hero-line">
+          <div class="spend-hero num" id="heroTotalUsd">$0.00</div>
+          <div class="spend-cap-hint num" id="heroCapContext"></div>
+        </div>
+      </div>
+      <div class="props-strip" id="heroStats"></div>
+    </div>
+
+    <div class="ribbon-wrap">
+      <div class="ribbon-track" id="shareRibbon"></div>
+      <div class="ribbon-meta">
+        <div class="legend-list" id="shareLegend"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Notion Database View Tabs + Clean Table -->
+  <section class="db-section">
+    <div class="db-toolbar">
+      <div class="view-tabs" id="periodTabs">
         <button data-p="today" class="active" data-i18n="today">今日</button>
         <button data-p="7d" data-i18n="week">近 7 天</button>
         <button data-p="cycle" data-i18n="cycle">本周期</button>
         <button data-p="30d" data-i18n="days30">30 天</button>
       </div>
-      <button class="btn" id="guideBtn" data-i18n="guideBtn">如何上车</button>
-      <button class="btn" id="langBtn">EN</button>
-      <button class="btn" id="themeBtn">☀/☾</button>
-      <button class="btn" id="adminBtn" data-i18n="admin">车主管理</button>
-    </div>
-  </header>
-
-  <div class="banner" id="reconcileBanner"></div>
-
-  <div class="kpis" id="kpiGrid"></div>
-
-  <div class="card">
-    <div class="card-head">
-      <div>
-        <div class="card-title" data-i18n="leaderboard">成员公平用量榜</div>
-        <div class="card-sub" id="rulesLine"></div>
-      </div>
-      <div class="card-actions">
-        <button class="btn btn-sm" id="exportCsvBtn" data-i18n="exportCsv">导出 CSV</button>
-        <div class="card-sub mono" id="updatedLine"></div>
+      <div class="db-tools">
+        <button class="btn btn-ghost btn-sm" id="exportCsvBtn">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5V10M8 10L5 7.2M8 10L11 7.2M2.5 11.5V12.8C2.5 13.2 2.8 13.5 3.2 13.5H12.8C13.2 13.5 13.5 13.2 13.5 12.8V11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="exportCsv">导出 CSV</span>
+        </button>
       </div>
     </div>
+    <div class="rules-caption" id="rulesLine"></div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th data-i18n="colMember">成员 / 同步状态</th>
-            <th data-i18n="colUsd">等值消耗</th>
-            <th data-i18n="colCap">约定上限进度</th>
-            <th data-i18n="colTokens">Tokens / 轮次</th>
-            <th data-i18n="colMix">端 / 常用模型</th>
+            <th data-i18n="colMember">成员</th>
+            <th data-i18n="colCap">约定上限</th>
+            <th class="r" data-i18n="colUsd">等值消耗</th>
+            <th class="r" data-i18n="colTokens">Tokens / 轮次</th>
+            <th data-i18n="colMix">主要模型与端</th>
           </tr>
         </thead>
         <tbody id="memberRows"></tbody>
       </table>
     </div>
-  </div>
+  </section>
 
-  <div class="grid-2">
-    <div class="card" style="margin-top:0">
-      <div class="card-head">
-        <div class="card-title" data-i18n="hourlyTitle">最近 24 小时全车活跃曲线</div>
-        <div class="card-sub" data-i18n="hourlySub">方便大家自然错峰</div>
+  <!-- Two-Column Document Insights -->
+  <section class="insights-grid">
+    <div>
+      <div class="doc-block-head">
+        <h2 class="doc-h2" data-i18n="hourlyTitle">最近 24 小时活跃节律</h2>
+        <span class="doc-hint" data-i18n="hourlySub">观察高峰，自然错峰</span>
       </div>
-      <div class="chart" id="hourlyChart"></div>
-    </div>
-    <div class="card" style="margin-top:0">
-      <div class="card-head">
-        <div class="card-title" data-i18n="modelTitle">模型消耗结构</div>
-        <div class="card-sub" data-i18n="modelSub">按等值 API 单价归一化</div>
+      <div class="inset-box">
+        <div class="svg-wrap">
+          <div class="chart-tip num" id="chartTip"></div>
+          <svg class="svg-chart" id="hourlyChart" viewBox="0 0 600 168"></svg>
+        </div>
       </div>
-      <div class="models-list" id="modelList"></div>
     </div>
-  </div>
+    <div>
+      <div class="doc-block-head">
+        <h2 class="doc-h2" data-i18n="modelTitle">模型消耗构成</h2>
+        <span class="doc-hint" data-i18n="modelSub">参考 API 单价归一化</span>
+      </div>
+      <div class="inset-box">
+        <div class="model-list" id="modelList"></div>
+      </div>
+    </div>
+  </section>
 
-  <div class="privacy-foot">
-    <span data-i18n="privacyNote">隐私声明：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.1 · MIT Open Source</span>
-  </div>
-</div>
+  <footer class="foot">
+    <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
+    <span class="num">agy-family v0.2.1 · MIT</span>
+  </footer>
+</main>
 
 <!-- Onboarding Guide Modal -->
 <div class="overlay center" id="guideOverlay">
   <div class="modal-card">
-    <h2>
-      <span data-i18n="guideTitle">车友 30 秒上车指南（零隐私泄露）</span>
-      <button class="btn btn-sm" id="closeGuide">✕</button>
-    </h2>
+    <div class="modal-head">
+      <h2 data-i18n="guideTitle">30 秒加入家庭组（零隐私泄露）</h2>
+      <button class="btn btn-sm btn-ghost" id="closeGuide">✕</button>
+    </div>
     <div id="guideBody"></div>
   </div>
 </div>
 
-<!-- Admin Drawer -->
+<!-- Notion Side Peek Manager Drawer -->
 <div class="overlay" id="adminOverlay">
-  <div class="drawer">
-    <h2>
-      <span data-i18n="adminPanel">车主管理后台</span>
-      <div style="display:flex;gap:6px">
-        <button class="btn btn-sm" id="adminLockBtn" style="display:none" data-i18n="lock">锁定</button>
-        <button class="btn btn-sm" id="closeAdmin">✕</button>
+  <div class="peek">
+    <div class="peek-topbar">
+      <div class="peek-left">
+        <button class="btn btn-sm btn-ghost" id="closeAdmin" title="Close" style="font-size:15px;padding:2px 6px">»</button>
+        <span data-i18n="adminPanel">家庭组管理</span>
       </div>
-    </h2>
-    <div id="adminAuthBox">
+      <button class="btn btn-sm btn-ghost" id="adminLockBtn" style="display:none" data-i18n="lock">锁定</button>
+    </div>
+
+    <div id="adminAuthBox" class="peek-body">
       <div class="field">
-        <label data-i18n="adminKeyLbl">输入管理员密钥 (AGY_FAMILY_ADMIN_KEY)</label>
+        <label data-i18n="adminKeyLbl">输入家庭组管理员密钥 (AGY_FAMILY_ADMIN_KEY)</label>
         <input type="password" id="adminKeyInput" placeholder="Admin Key" />
       </div>
       <button class="btn btn-primary" id="adminLoginBtn" data-i18n="unlock">解锁后台</button>
-      <div id="adminAuthErr" style="color:var(--danger);font-size:12px;margin-top:8px;"></div>
+      <div id="adminAuthErr" class="msg-line" style="color:var(--danger)"></div>
     </div>
 
-    <div id="adminContent" style="display:none">
-      <div class="section" style="margin-top:0;padding-top:0;border-top:none;">
-        <h3 data-i18n="addMember">新增成员车位（生成专属邀请码）</h3>
-        <div class="row-2">
-          <div class="field"><label data-i18n="name">昵称</label><input id="newMemberName" placeholder="如：小明" /></div>
-          <div class="field"><label data-i18n="color">标识色</label><input id="newMemberColor" type="color" value="#38bdf8" style="height:35px;padding:3px;" /></div>
-        </div>
-        <div class="row-3">
-          <div class="field"><label data-i18n="dailyCap">日上限 ($)</label><input id="newDailyCap" type="number" step="0.5" placeholder="默认" /></div>
-          <div class="field"><label data-i18n="weeklyCap">周上限 ($)</label><input id="newWeeklyCap" type="number" step="1" placeholder="默认" /></div>
-          <div class="field"><label data-i18n="cycleCap">周期上限 ($)</label><input id="newCycleCap" type="number" step="5" placeholder="默认" /></div>
-        </div>
-        <button class="btn btn-primary" id="createMemberBtn" data-i18n="genInvite">创建成员并生成邀请码</button>
-        <div id="newInviteOut" style="display:none" class="invite-box mono"></div>
+    <div id="adminContent" style="display:none;flex:1;flex-direction:column;min-height:0;">
+      <div class="peek-tabs" id="adminTabs">
+        <button data-tab="members" class="active" data-i18n="tabMembers">成员</button>
+        <button data-tab="credits" data-i18n="tabCredits">共享池对账</button>
+        <button data-tab="rules" data-i18n="tabRules">规则与通知</button>
+        <button data-tab="audit" data-i18n="tabAudit">防篡改审计</button>
       </div>
 
-      <div class="section">
-        <h3 data-i18n="memberList">已登记成员</h3>
-        <div id="adminMemberList"></div>
-      </div>
-
-      <div class="section">
-        <h3 data-i18n="creditsTitle">共享 AI Credits 水位记录（对账防偷跑）</h3>
-        <div class="row-2">
-          <div class="field"><label data-i18n="creditsBal">当前共享 Credits 余额</label><input id="creditsBalance" type="number" step="1" placeholder="如：12500" /></div>
-          <div class="field"><label data-i18n="creditsNote">备注</label><input id="creditsNote" placeholder="如：周日晚核对" /></div>
-        </div>
-        <button class="btn" id="recordCreditsBtn" data-i18n="recordCredits">记录当前水位</button>
-        <div id="creditsMsg" style="font-size:12px;margin-top:6px;color:var(--good)"></div>
-        <div id="adminSnapshotsList" class="log-list" style="margin-top:10px;"></div>
-      </div>
-
-      <div class="section">
-        <h3 data-i18n="rulesTitle">车队约定规则 &amp; 群告警 Webhook</h3>
-        <div class="field"><label data-i18n="boardNameLbl">看板标题</label><input id="setBoardTitle" /></div>
-        <div class="row-3">
-          <div class="field"><label data-i18n="defDaily">默认日上限 ($)</label><input id="setDefDaily" type="number" step="0.5" /></div>
-          <div class="field"><label data-i18n="defWeekly">默认周上限 ($)</label><input id="setDefWeekly" type="number" step="1" /></div>
-          <div class="field"><label data-i18n="defCycle">默认周期上限 ($)</label><input id="setDefCycle" type="number" step="5" /></div>
-        </div>
-        <div class="row-3">
-          <div class="field"><label data-i18n="resetDay">周期重置日 (1-28)</label><input id="setResetDay" type="number" min="1" max="28" /></div>
-          <div class="field"><label data-i18n="warnPct">预警比例 (%)</label><input id="setWarnPct" type="number" min="10" max="100" /></div>
-          <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" type="number" min="1" max="720" /></div>
-        </div>
-        <div class="row-2">
+      <div class="peek-body">
+        <!-- Tab 1: Members -->
+        <div class="tab-pane active" id="pane-members">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px">
+            <div class="sec-h" data-i18n="addMember" style="margin:0">添加家庭成员</div>
+            <span id="memberSeatsHint" class="num" style="font-size:12px;color:var(--ink-3)"></span>
+          </div>
+          <div class="row-2">
+            <div class="field"><label data-i18n="name">成员姓名 / 昵称</label><input id="newMemberName" placeholder="如：小明" /></div>
+            <div class="field">
+              <label data-i18n="roleLbl">家庭组角色</label>
+              <select id="newMemberRole">
+                <option value="member" data-i18n="roleMember">家庭成员</option>
+                <option value="manager" data-i18n="roleManager">家庭组管理员</option>
+              </select>
+            </div>
+          </div>
           <div class="field">
-            <label data-i18n="tzLbl">统计时区</label>
-            <select id="setTimezone">
-              <option value="480">UTC+8 (北京 / 新加坡 / 香港)</option>
-              <option value="540">UTC+9 (东京 / 首尔)</option>
-              <option value="0">UTC+0 (伦敦 / UTC)</option>
-              <option value="-300">UTC-5 (美东 EST)</option>
-              <option value="-480">UTC-8 (美西 PST)</option>
-              <option value="60">UTC+1 (中欧 CET)</option>
-            </select>
+            <label data-i18n="color">标识色</label>
+            <div class="color-row">
+              <div class="color-dots" id="colorPresets">
+                <button type="button" class="color-dot active" data-pick-color="#2383e2" style="background:#2383e2" aria-label="Notion Blue"></button>
+                <button type="button" class="color-dot" data-pick-color="#448361" style="background:#448361" aria-label="Notion Green"></button>
+                <button type="button" class="color-dot" data-pick-color="#d9730d" style="background:#d9730d" aria-label="Notion Orange"></button>
+                <button type="button" class="color-dot" data-pick-color="#9065b0" style="background:#9065b0" aria-label="Notion Purple"></button>
+                <button type="button" class="color-dot" data-pick-color="#c14c8a" style="background:#c14c8a" aria-label="Notion Pink"></button>
+                <button type="button" class="color-dot" data-pick-color="#787774" style="background:#787774" aria-label="Notion Gray"></button>
+              </div>
+              <span class="color-sep"></span>
+              <span class="color-custom" title="Custom color"><input id="newMemberColor" type="color" value="#2383e2" /></span>
+            </div>
           </div>
-          <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" type="number" min="1" step="1" /></div>
+          <div class="row-3">
+            <div class="field"><label data-i18n="dailyCap">日上限 ($)</label><input id="newDailyCap" type="number" step="0.5" placeholder="继承默认" /></div>
+            <div class="field"><label data-i18n="weeklyCap">周上限 ($)</label><input id="newWeeklyCap" type="number" step="1" placeholder="继承默认" /></div>
+            <div class="field"><label data-i18n="cycleCap">周期上限 ($)</label><input id="newCycleCap" type="number" step="5" placeholder="继承默认" /></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="createMemberBtn" data-i18n="genInvite">创建成员并生成邀请码</button>
+            <span id="createMemberErr" style="font-size:12px;color:var(--danger)"></span>
+          </div>
+          <div id="newInviteOut" style="display:none" class="invite-box mono"></div>
+
+          <div class="sec-h" data-i18n="memberList">家庭组成员</div>
+          <div id="adminMemberList"></div>
         </div>
-        <div class="field">
-          <label data-i18n="viewKeyLbl">看板查看密码 (留空则公开，新邀请码自动携带)</label>
-          <input id="setViewKey" placeholder="留空不加密" />
+
+        <!-- Tab 2: Credits Reconciliation -->
+        <div class="tab-pane" id="pane-credits">
+          <div class="sec-h" data-i18n="creditsTitle">登记共享 AI Credits 当前余额</div>
+          <div class="row-2">
+            <div class="field"><label data-i18n="creditsBal">剩余 Credits</label><input id="creditsBalance" type="number" step="1" placeholder="如：12500" /></div>
+            <div class="field"><label data-i18n="creditsNote">备注</label><input id="creditsNote" placeholder="如：周日晚核对" /></div>
+          </div>
+          <button class="btn btn-primary" id="recordCreditsBtn" data-i18n="recordCredits">记录当前水位</button>
+          <div id="creditsMsg" class="msg-line" style="color:var(--good)"></div>
+
+          <div class="sec-h" data-i18n="creditsHistory">历史水位记录</div>
+          <div id="adminSnapshotsList" class="log-list"></div>
         </div>
-        <div class="row-2">
+
+        <!-- Tab 3: Rules & Notifications -->
+        <div class="tab-pane" id="pane-rules">
+          <div class="sec-h" data-i18n="rulesTitle">家庭组共享额度与看板设置</div>
+          <div style="font-size:12px;color:var(--ink-2);background:var(--callout);border:1px solid var(--border);border-radius:6px;padding:9px 11px;margin-bottom:12px;line-height:1.55" data-i18n="rulesNote">
+            遵循 Google 家庭组规则：最多 6 位成员（1 位家庭组管理员 + 最多 5 位家庭成员）按月度账单周期共享同一 AI Credits 池。成员个人上限留空则继承此处默认，填 0 为不限。
+          </div>
+          <div class="field"><label data-i18n="boardNameLbl">看板名称</label><input id="setBoardTitle" /></div>
+          <div class="row-3">
+            <div class="field"><label data-i18n="defDaily">默认日上限 ($)</label><input id="setDefDaily" type="number" step="0.5" /></div>
+            <div class="field"><label data-i18n="defWeekly">默认周上限 ($)</label><input id="setDefWeekly" type="number" step="1" /></div>
+            <div class="field"><label data-i18n="defCycle">默认周期上限 ($)</label><input id="setDefCycle" type="number" step="5" /></div>
+          </div>
+          <div class="row-3">
+            <div class="field"><label data-i18n="resetDay">周期重置日</label><input id="setResetDay" type="number" min="1" max="28" /></div>
+            <div class="field"><label data-i18n="warnPct">预警比例 (%)</label><input id="setWarnPct" type="number" min="10" max="100" /></div>
+            <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" type="number" min="1" max="720" /></div>
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label data-i18n="tzLbl">统计时区</label>
+              <select id="setTimezone">
+                <option value="480">UTC+8 (北京 / 新加坡 / 香港)</option>
+                <option value="540">UTC+9 (东京 / 首尔)</option>
+                <option value="0">UTC+0 (伦敦 / UTC)</option>
+                <option value="-300">UTC-5 (美东 EST)</option>
+                <option value="-480">UTC-8 (美西 PST)</option>
+                <option value="60">UTC+1 (中欧 CET)</option>
+              </select>
+            </div>
+            <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" type="number" min="1" step="1" /></div>
+          </div>
           <div class="field">
-            <label data-i18n="webhookTypeLbl">Webhook 类型</label>
-            <select id="setWebhookType">
-              <option value="auto">Auto (自动识别)</option>
-              <option value="feishu">飞书 / Lark</option>
-              <option value="dingtalk">钉钉</option>
-              <option value="wecom">企业微信</option>
-              <option value="telegram">Telegram</option>
-              <option value="discord">Discord</option>
-              <option value="generic">Generic JSON</option>
-            </select>
+            <label data-i18n="viewKeyLbl">看板查看密码（留空则公开，新邀请码自动携带）</label>
+            <input id="setViewKey" placeholder="留空不加密" />
           </div>
-          <div class="field"><label>Webhook URL</label><input id="setWebhookUrl" placeholder="https://..." /></div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="save">保存配置</button>
-          <button class="btn" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
-        </div>
-        <div id="settingsMsg" style="font-size:12px;margin-top:8px;color:var(--good)"></div>
-      </div>
 
-      <div class="section">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-          <h3 data-i18n="integrityTitle" style="margin-bottom:0">防篡改审计 &amp; 离线巡检</h3>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" id="checkOfflineBtn" data-i18n="checkOffline">立即检查离线</button>
-            <button class="btn btn-sm btn-danger" id="clearIntegrityBtn" data-i18n="clearIntegrity">清空记录</button>
+          <div class="sec-h" data-i18n="notifySubhead">群通知（Webhook）</div>
+          <div class="row-2">
+            <div class="field">
+              <label data-i18n="webhookTypeLbl">平台</label>
+              <select id="setWebhookType">
+                <option value="auto">自动识别</option>
+                <option value="feishu">飞书 / Lark</option>
+                <option value="dingtalk">钉钉</option>
+                <option value="wecom">企业微信</option>
+                <option value="telegram">Telegram</option>
+                <option value="discord">Discord</option>
+                <option value="generic">Generic JSON</option>
+              </select>
+            </div>
+            <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" placeholder="https://..." /></div>
           </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+            <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="save">保存配置</button>
+            <button class="btn" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
+          </div>
+          <div id="settingsMsg" class="msg-line" style="color:var(--good)"></div>
         </div>
-        <div id="offlineCheckMsg" style="font-size:12px;margin-bottom:8px;color:var(--accent)"></div>
-        <div id="adminIntegrityList" class="log-list"></div>
-      </div>
 
-      <div class="section">
-        <h3 data-i18n="alertsTitle">近期告警流水</h3>
-        <div id="adminAlertsList" class="log-list"></div>
+        <!-- Tab 4: Integrity Audit & Alerts -->
+        <div class="tab-pane" id="pane-audit">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+            <div class="sec-h" data-i18n="integrityTitle" style="margin:0">防篡改审计与离线巡检</div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" id="checkOfflineBtn" data-i18n="checkOffline">立即检查离线</button>
+              <button class="btn btn-sm btn-danger" id="clearIntegrityBtn" data-i18n="clearIntegrity">清空记录</button>
+            </div>
+          </div>
+          <div id="offlineCheckMsg" class="msg-line" style="margin-top:0;margin-bottom:8px;color:var(--accent)"></div>
+          <div id="adminIntegrityList" class="log-list"></div>
+
+          <div class="sec-h" data-i18n="alertsTitle">近期通知记录</div>
+          <div id="adminAlertsList" class="log-list"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -480,75 +1184,86 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 <script>
 const I18N = {
   zh: {
-    sub: '零隐私透明用量看板 · 桌面 IDE + CLI 双端同步',
-    today: '今日', week: '近 7 天', cycle: '本周期', days30: '30 天', admin: '车主管理', guideBtn: '如何上车',
-    exportCsv: '导出 CSV', lock: '锁定',
-    leaderboard: '成员公平用量榜', colMember: '成员 / 同步状态', colUsd: '等值消耗',
-    colCap: '约定上限进度', colTokens: 'Tokens / 轮次', colMix: '端 / 常用模型',
-    hourlyTitle: '最近 24 小时全车活跃曲线', hourlySub: '方便大家自然错峰',
-    modelTitle: '模型消耗结构', modelSub: '按等值 API 单价归一化',
-    privacyNote: '隐私声明：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、路径或 Google 凭据。',
-    kpiTotal: '全车等值消耗', kpiOnline: '采集端在线', kpiCaps: '约定上限状态', kpiCredits: '共享池水位',
-    ok: '正常', warn: '逼近上限', over: '已超约定', online: '同步正常', offline: '离线',
-    never: '尚未上报', emptyMembers: '还没有登记车位成员。车主可点击右上角「车主管理」创建成员并分发邀请码。',
-    adminPanel: '车主管理后台', adminKeyLbl: '输入管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁后台',
-    addMember: '新增成员车位（生成专属邀请码）', name: '昵称', color: '标识色',
+    today: '今日', week: '近 7 天', cycle: '本周期', days30: '30 天',
+    guideBtn: '加入指南', admin: '家庭组管理', exportCsv: '导出 CSV', lock: '锁定',
+    heroSpend: '家庭组等值消耗',
+    colMember: '家庭成员', colCap: '约定上限', colUsd: '等值消耗', colTokens: 'Tokens / 轮次', colMix: '主要模型与端',
+    hourlyTitle: '最近 24 小时活跃节律', hourlySub: '观察高峰，自然错峰',
+    modelTitle: '模型消耗构成', modelSub: '参考 API 单价归一化',
+    privacyNote: '隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。',
+    ok: '正常', warn: '逼近上限', over: '已超约定', online: '在线', offline: '离线', never: '尚未同步',
+    adminPanel: '家庭组管理', adminKeyLbl: '输入家庭组管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁后台',
+    tabMembers: '家庭成员', tabCredits: '共享池对账', tabRules: '规则与通知', tabAudit: '防篡改审计',
+    addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '家庭组管理员',
+    roleManagerShort: '管理员', color: '标识色',
     dailyCap: '日上限 ($)', weeklyCap: '周上限 ($)', cycleCap: '周期上限 ($)',
-    genInvite: '创建成员并生成邀请码', memberList: '已登记成员',
-    creditsTitle: '共享 AI Credits 水位记录（对账防偷跑）', creditsBal: '当前共享 Credits 余额', creditsNote: '备注',
-    recordCredits: '记录当前水位', rulesTitle: '车队约定规则 & 群告警 Webhook',
-    boardNameLbl: '看板标题', defDaily: '默认日上限 ($)', defWeekly: '默认周上限 ($)', defCycle: '默认周期上限 ($)',
-    resetDay: '周期重置日 (1-28)', warnPct: '预警比例 (%)', offlineHrs: '离线判定 (h)',
-    tzLbl: '统计时区', creditsRateLbl: 'Credits / $1 换算率', viewKeyLbl: '看板查看密码 (留空则公开，新邀请码自动携带)',
-    webhookTypeLbl: 'Webhook 类型', integrityTitle: '防篡改审计 & 离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录', alertsTitle: '近期告警流水',
+    genInvite: '创建成员并生成邀请码', memberList: '家庭组成员',
+    creditsTitle: '登记家庭组共享 AI Credits 余额', creditsBal: '剩余 Credits', creditsNote: '备注',
+    recordCredits: '记录当前水位', creditsHistory: '历史水位记录',
+    rulesTitle: '家庭组共享额度与看板设置',
+    rulesNote: '遵循 Google 家庭组规则：最多 6 位成员（1 位家庭组管理员 + 最多 5 位家庭成员）按月度账单周期共享同一 AI Credits 池。成员个人上限留空则继承此处默认，填 0 为不限。',
+    boardNameLbl: '家庭组看板名称',
+    defDaily: '默认日上限 ($)', defWeekly: '默认周上限 ($)', defCycle: '默认周期上限 ($)',
+    resetDay: '月度重置日', warnPct: '预警比例 (%)', offlineHrs: '离线判定 (h)',
+    tzLbl: '统计时区', creditsRateLbl: 'Credits / $1 换算率',
+    viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
+    notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
+    integrityTitle: '防篡改审计与离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录',
+    alertsTitle: '近期通知记录',
     save: '保存配置', testWebhook: '发送测试通知', edit: '编辑', pause: '停用', resume: '恢复',
-    rotate: '重置码', del: '移除', saveMember: '保存修改', cancel: '取消',
-    copyInvite: '复制邀请码', copied: '已复制！', pausedTag: '已停用',
-    guideTitle: '车友 30 秒上车指南（零隐私泄露）',
+    rotate: '重置码', del: '移除', saveMember: '保存', cancel: '取消',
+    copyInvite: '复制邀请码', copied: '已复制', pausedTag: '已停用',
+    guideTitle: '30 秒加入家庭组（零隐私泄露）',
   },
   en: {
-    sub: 'Zero-privacy-leak fair-use board · Desktop IDE + CLI sync',
-    today: 'Today', week: '7 Days', cycle: 'Cycle', days30: '30d', admin: 'Manager', guideBtn: 'How to Join',
-    exportCsv: 'Export CSV', lock: 'Lock',
-    leaderboard: 'Fair-Use Member Leaderboard', colMember: 'Member / Sync', colUsd: 'Est. API Spend',
-    colCap: 'Agreed Cap Progress', colTokens: 'Tokens / Steps', colMix: 'Client / Top Models',
-    hourlyTitle: 'Last 24h Family Activity', hourlySub: 'Helps members stagger peak usage',
-    modelTitle: 'Model Mix', modelSub: 'Normalized by reference API rates',
-    privacyNote: 'Privacy guarantee: clients read only numeric SQLite metadata — zero prompts, code, paths, or Google tokens leave your device.',
-    kpiTotal: 'Family Est. Spend', kpiOnline: 'Clients Online', kpiCaps: 'Cap Guardrails', kpiCredits: 'Shared Credits',
-    ok: 'OK', warn: 'Near Cap', over: 'Over Cap', online: 'Synced', offline: 'Offline',
-    never: 'No sync yet', emptyMembers: 'No members yet. Click Manager above to add slots and share invite codes.',
-    adminPanel: 'Family Manager Console', adminKeyLbl: 'Admin Key (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock',
-    addMember: 'Add Member Slot (Generate Invite)', name: 'Name', color: 'Color',
-    dailyCap: 'Daily Cap ($)', weeklyCap: 'Weekly Cap ($)', cycleCap: 'Cycle Cap ($)',
-    genInvite: 'Create & Generate Invite', memberList: 'Members',
-    creditsTitle: 'Shared AI Credits Snapshot (Reconciliation)', creditsBal: 'Current AI Credits Balance', creditsNote: 'Note',
-    recordCredits: 'Record Snapshot', rulesTitle: 'Fair-Use Caps & Webhook Alerts',
-    boardNameLbl: 'Board Title', defDaily: 'Default Daily ($)', defWeekly: 'Default Weekly ($)', defCycle: 'Default Cycle ($)',
-    resetDay: 'Cycle Reset Day (1-28)', warnPct: 'Warn %', offlineHrs: 'Offline Hours',
-    tzLbl: 'Timezone', creditsRateLbl: 'Credits per $1', viewKeyLbl: 'Board View Key (optional; auto-embedded in new invites)',
-    webhookTypeLbl: 'Webhook Type', integrityTitle: 'Integrity Audit & Offline Check', checkOffline: 'Check Offline Now', clearIntegrity: 'Clear Log', alertsTitle: 'Recent Alert Log',
-    save: 'Save Settings', testWebhook: 'Test Webhook', edit: 'Edit', pause: 'Pause', resume: 'Resume',
+    today: 'Today', week: '7 days', cycle: 'Cycle', days30: '30 days',
+    guideBtn: 'How to join', admin: 'Manage family', exportCsv: 'Export CSV', lock: 'Lock',
+    heroSpend: 'Family group estimated spend',
+    colMember: 'Family member', colCap: 'Agreed cap', colUsd: 'Est. spend', colTokens: 'Tokens / steps', colMix: 'Primary model & client',
+    hourlyTitle: '24-hour activity rhythm', hourlySub: 'Spot peak windows to stagger usage',
+    modelTitle: 'Model cost mix', modelSub: 'Normalized by reference API rates',
+    privacyNote: 'Privacy guarantee: clients read only numeric SQLite stats — zero prompts, code, paths, or Google tokens leave your device.',
+    ok: 'Healthy', warn: 'Near cap', over: 'Over cap', online: 'Online', offline: 'Offline', never: 'No sync yet',
+    adminPanel: 'Family group manager', adminKeyLbl: 'Family manager key (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock',
+    tabMembers: 'Members', tabCredits: 'Credits', tabRules: 'Rules', tabAudit: 'Audit',
+    addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Family manager',
+    roleManagerShort: 'Manager', color: 'Color',
+    dailyCap: 'Daily ($)', weeklyCap: 'Weekly ($)', cycleCap: 'Cycle ($)',
+    genInvite: 'Add member & generate invite', memberList: 'Family members',
+    creditsTitle: 'Record shared AI Credits balance', creditsBal: 'Current balance', creditsNote: 'Note',
+    recordCredits: 'Record balance', creditsHistory: 'Balance history',
+    rulesTitle: 'Family group limits & settings',
+    rulesNote: 'Follows Google Family Group rules: up to 6 people (1 family manager + up to 5 family members) sharing one monthly AI Credits pool. Leave any per-member cap blank to inherit defaults, or enter 0 for no limit.',
+    boardNameLbl: 'Board title',
+    defDaily: 'Default daily ($)', defWeekly: 'Default weekly ($)', defCycle: 'Default cycle ($)',
+    resetDay: 'Billing reset day', warnPct: 'Warn %', offlineHrs: 'Offline hours',
+    tzLbl: 'Timezone', creditsRateLbl: 'Credits per $1',
+    viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
+    notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
+    integrityTitle: 'Integrity audit & offline check', checkOffline: 'Check offline now', clearIntegrity: 'Clear log',
+    alertsTitle: 'Recent alerts',
+    save: 'Save changes', testWebhook: 'Send test alert', edit: 'Edit', pause: 'Pause', resume: 'Resume',
     rotate: 'Rotate', del: 'Remove', saveMember: 'Save', cancel: 'Cancel',
-    copyInvite: 'Copy Invite', copied: 'Copied!', pausedTag: 'Paused',
-    guideTitle: '30-Second Member Onboarding (Zero Privacy Leak)',
+    copyInvite: 'Copy invite', copied: 'Copied', pausedTag: 'Paused',
+    guideTitle: 'Join family group in 30 seconds',
   },
 };
 
 let lang = localStorage.getItem('agf_lang') || (navigator.language?.startsWith('zh') ? 'zh' : 'en');
-let theme = localStorage.getItem('agf_theme') || 'dark';
+let theme = localStorage.getItem('agf_theme') || 'light';
 let period = 'today';
 let adminKey = sessionStorage.getItem('agf_admin_key') || '';
 let expandedMemberId = null;
 let latestInviteUri = '';
 let adminMembersCache = [];
+let lastBoardMembers = {};
+const NOTION_MODEL_COLORS = ['#2383e2', '#448361', '#d9730d', '#9065b0', '#c14c8a', '#787774'];
 
 const searchParams = new URLSearchParams(location.search);
 const searchKey = searchParams.get('key');
 let urlKey = searchKey || localStorage.getItem('agf_view_key') || '';
 if (searchKey) {
   localStorage.setItem('agf_view_key', searchKey);
-  // Immediately scrub ?key= from the address bar so screenshots / history / Referer never leak the view key
   searchParams.delete('key');
   const nextQs = searchParams.toString();
   try {
@@ -564,7 +1279,17 @@ function viewHeaders() {
   return urlKey ? { 'X-View-Key': urlKey } : {};
 }
 
-document.documentElement.dataset.theme = theme;
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  const tb = document.getElementById('themeBtn');
+  if (tb) {
+    tb.innerHTML = theme === 'dark'
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8V5M12 19V21.2M4.8 4.8L6.4 6.4M17.6 17.6L19.2 19.2M2.8 12H5M19 12H21.2M4.8 19.2L6.4 17.6M17.6 6.4L19.2 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8A8.5 8.5 0 1 0 20.2 14.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+  }
+}
+applyTheme();
+
 const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
 const esc = (s) => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const fmtUsd = (n) => '$' + (Number(n) || 0).toFixed(2);
@@ -604,7 +1329,6 @@ async function copyText(str) {
 
 function applyI18n() {
   document.getElementById('langBtn').textContent = lang === 'zh' ? 'EN' : '中文';
-  document.getElementById('boardSub').textContent = t('sub');
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const k = el.getAttribute('data-i18n');
     if (I18N[lang][k]) el.textContent = I18N[lang][k];
@@ -617,26 +1341,26 @@ function renderGuideBody() {
   if (!el) return;
   if (lang === 'zh') {
     el.innerHTML =
-      '<div class="step-box"><strong>方式一：Antigravity 桌面版 IDE 扩展（推荐 · 零命令行）</strong>' +
-      '<ol style="margin:6px 0 0 18px;color:var(--muted)">' +
+      '<div class="guide-card"><strong>桌面版 IDE 扩展（推荐，无需命令行）</strong>' +
+      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.75">' +
       '<li>从 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> 下载最新 <code>agy-family-*.vsix</code>；</li>' +
-      '<li>在 Antigravity IDE / VS Code 中运行 <code>Extensions: Install from VSIX...</code>（或拖入扩展面板）；</li>' +
-      '<li>点击右下角状态栏 <strong>Join agy-family</strong>，粘贴车主发来的 <code>agyfam://join?d=...</code> 邀请码即可！</li>' +
+      '<li>在 Antigravity IDE 或 VS Code 运行 <code>Extensions: Install from VSIX...</code>；</li>' +
+      '<li>点击家庭组管理员发来的「一键拉起 IDE 链接」，或点右下角状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
       '</ol></div>' +
-      '<div class="step-box"><strong>方式二：纯 CLI 车友（支持本地先审计再上车）</strong>' +
-      '<div class="code-block mono"># 1. 零网络请求，先预览本机将要上报的脱敏 JSON\\nnode packages/cli/bin/agy-family.mjs sync --dry-run\\n\\n# 2. 粘贴邀请码加入并开启后台同步\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
-      '<div style="font-size:12px;color:var(--muted)">🔒 隐私承诺：扩展内置 WASM SQLite 仅只读解析数值统计（小时桶、模型、Token 计数），绝不接触 Prompt、回复、代码路径或 Google 账号凭据；IDE 内随时可点「查看最近上报 JSON」逐字节核验。</div>';
+      '<div class="guide-card"><strong>命令行同步（可先本地零网络审计报文）</strong>' +
+      '<div class="code-block mono">node packages/cli/bin/agy-family.mjs sync --dry-run\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
+      '<div style="font-size:12px;color:var(--ink-3)">扩展仅以只读模式读取本机 SQLite 数值统计，随时可在 IDE 内点击「查看最近一次上报的原始 JSON」逐字节核验。</div>';
   } else {
     el.innerHTML =
-      '<div class="step-box"><strong>Option 1: Antigravity Desktop IDE Extension (Recommended · Zero CLI)</strong>' +
-      '<ol style="margin:6px 0 0 18px;color:var(--muted)">' +
+      '<div class="guide-card"><strong>Desktop IDE Extension (Recommended, zero CLI)</strong>' +
+      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.75">' +
       '<li>Download the latest <code>agy-family-*.vsix</code> from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a>;</li>' +
-      '<li>Install it via <code>Extensions: Install from VSIX...</code> in Antigravity IDE or VS Code;</li>' +
-      '<li>Click <strong>Join agy-family</strong> in the bottom-right status bar and paste your <code>agyfam://join?d=...</code> invite code.</li>' +
+      '<li>Install via <code>Extensions: Install from VSIX...</code> in Antigravity IDE or VS Code;</li>' +
+      '<li>Click your manager&#39;s 1-click IDE link, or click the status bar and paste your <code>agyfam://join?d=...</code> invite code.</li>' +
       '</ol></div>' +
-      '<div class="step-box"><strong>Option 2: Lightweight CLI</strong>' +
-      '<div class="code-block mono"># 1. Audit exact sanitized JSON locally (zero network)\\nnode packages/cli/bin/agy-family.mjs sync --dry-run\\n\\n# 2. Join with your invite code & sync\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
-      '<div style="font-size:12px;color:var(--muted)">🔒 Privacy guarantee: only read-only numeric SQLite step metadata is scanned. Prompts, replies, file paths, and Google credentials never leave your device.</div>';
+      '<div class="guide-card"><strong>CLI Sync (Preview sanitized payload locally first)</strong>' +
+      '<div class="code-block mono">node packages/cli/bin/agy-family.mjs sync --dry-run\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
+      '<div style="font-size:12px;color:var(--ink-3)">Only numeric SQLite step metadata is scanned read-only. Inspect the exact raw JSON payload anytime inside your IDE.</div>';
   }
 }
 
@@ -646,11 +1370,11 @@ async function fetchBoard() {
   if (res.status === 401 || res.status === 429) {
     const errJson = await res.json().catch(() => ({}));
     document.getElementById('app').innerHTML =
-      '<div class="gate"><h2>' + esc(lang === 'zh' ? '需要车队查看码' : 'Board View Key Required') +
-      '</h2><p style="color:var(--muted);margin:8px 0 14px">' +
+      '<div class="gate"><h2 style="font-size:16.5px;font-weight:650">' + esc(lang === 'zh' ? '需要家庭组查看密码' : 'Family group view key required') +
+      '</h2><p style="color:var(--ink-2);font-size:13px;margin:8px 0 14px">' +
       esc(res.status === 429 ? (errJson.error || 'Too many attempts, please retry shortly.') : (lang === 'zh' ? '该家庭组看板已开启查看密码保护。' : 'This board is protected by a shared view key.')) +
       '</p><div class="field"><input id="vk" type="password" placeholder="View Key" /></div>' +
-      '<button class="btn btn-primary" id="vkSubmit">OK</button></div>';
+      '<button class="btn btn-primary" id="vkSubmit">' + esc(lang === 'zh' ? '进入看板' : 'Continue') + '</button></div>';
     document.getElementById('vkSubmit').addEventListener('click', () => {
       const v = document.getElementById('vk').value.trim();
       localStorage.setItem('agf_view_key', v);
@@ -665,10 +1389,74 @@ async function fetchBoard() {
   }
 }
 
+function renderHourlySvg(hourly, offsetMin) {
+  const svg = document.getElementById('hourlyChart');
+  const tip = document.getElementById('chartTip');
+  const list = hourly || [];
+  if (!list.length) {
+    svg.innerHTML = '';
+    return;
+  }
+  const W = 600;
+  const H = 168;
+  const padL = 36;
+  const padR = 8;
+  const padT = 16;
+  const padB = 24;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const rawMax = Math.max(0.1, ...list.map((h) => h.usd));
+  const stepUnit = rawMax <= 0.5 ? 0.1 : rawMax <= 2 ? 0.5 : rawMax <= 10 ? 1 : rawMax <= 50 ? 5 : 10;
+  const maxUsd = Math.ceil(rawMax / stepUnit) * stepUnit;
+  const offsetMs = (offsetMin || 0) * 60000;
+  const slotW = plotW / list.length;
+  const barW = Math.max(6, slotW - 5);
+
+  const parts = [];
+  [0, 0.5, 1].forEach((ratio) => {
+    const y = padT + plotH * (1 - ratio);
+    const val = maxUsd * ratio;
+    const lbl = val === 0 ? '$0' : val >= 10 ? '$' + Math.round(val) : '$' + (Number.isInteger(val) ? val : val.toFixed(1));
+    parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + (ratio === 0 ? 'var(--border-strong)' : 'var(--border)') + '" stroke-width="1" ' + (ratio > 0 ? 'stroke-dasharray="2 3"' : '') + '/>');
+    parts.push('<text x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="var(--ink-3)">' + esc(lbl) + '</text>');
+  });
+
+  list.forEach((h, i) => {
+    const x = padL + i * slotW + (slotW - barW) / 2;
+    const bh = h.usd > 0 ? Math.max(4, (h.usd / maxUsd) * plotH) : 2;
+    const y = padT + plotH - bh;
+    const hr = String(new Date(h.hourMs + offsetMs).getUTCHours()).padStart(2, '0');
+    const fill = h.usd > 0 ? 'var(--accent)' : 'var(--track)';
+    const opacity = h.usd > 0 ? '0.8' : '1';
+    parts.push(
+      '<g class="h-bar-g" data-hr="' + hr + '" data-usd="' + h.usd + '" data-tok="' + h.tokens + '" data-steps="' + h.steps + '">' +
+        '<rect x="' + (padL + i * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:pointer"/>' +
+        '<rect class="h-bar-rect" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2.5" fill="' + fill + '" fill-opacity="' + opacity + '"/>' +
+      '</g>'
+    );
+    if (i % 4 === 0 || i === list.length - 1) {
+      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10.5" fill="var(--ink-3)">' + hr + ':00</text>');
+    }
+  });
+
+  svg.innerHTML = parts.join('');
+  svg.onmousemove = (e) => {
+    const g = e.target.closest('.h-bar-g');
+    if (!g) return;
+    const hr = g.getAttribute('data-hr');
+    const usd = Number(g.getAttribute('data-usd') || 0);
+    const tok = Number(g.getAttribute('data-tok') || 0);
+    const st = Number(g.getAttribute('data-steps') || 0);
+    tip.textContent = hr + ':00 · ' + fmtUsd(usd) + ' (' + fmtTok(tok) + ' tok, ' + st + (lang === 'zh' ? ' 轮)' : ' steps)');
+    tip.classList.add('show');
+  };
+  svg.onmouseleave = () => tip.classList.remove('show');
+}
+
 async function loadMemberDetail(memberId) {
   const box = document.getElementById('detail-cell-' + memberId);
   if (!box) return;
-  box.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '加载成员明细中...' : 'Loading member details...') + '</div>';
+  box.innerHTML = '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '加载明细中...' : 'Loading details...') + '</div>';
   const qs = new URLSearchParams({ period });
   try {
     const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders() });
@@ -676,142 +1464,217 @@ async function loadMemberDetail(memberId) {
     const d = await res.json();
     const caps = d.caps || {};
     const capItem = (lbl, used, cap, pct, st) =>
-      '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px"><span>' + esc(lbl) + '</span><span class="mono">' + fmtUsd(used) + ' / ' + fmtUsd(cap) + ' (' + pct + '%)</span></div>' +
-      '<div class="bar-track" style="width:100%;height:6px;margin-top:4px"><div class="bar-fill ' + esc(st) + '" style="width:' + Math.min(100, pct || 0) + '%"></div></div></div>';
+      '<div style="margin-bottom:10px">' +
+        '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px">' +
+          '<span style="color:var(--ink-2)">' + esc(lbl) + '</span>' +
+          '<span class="num"><strong style="color:var(--ink)">' + fmtUsd(used) + '</strong> <span style="color:var(--ink-3)">/ ' + fmtUsd(cap) + ' (' + pct + '%)</span></span>' +
+        '</div>' +
+        '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + Math.min(100, pct || 0) + '%"></div></div>' +
+      '</div>';
 
+    const mColor = (lastBoardMembers[memberId] && lastBoardMembers[memberId].color) || 'var(--accent)';
     const maxD = Math.max(0.01, ...(d.daily7d || []).map((x) => x.usd));
     const bars7d = (d.daily7d || []).map((x) =>
-      '<div class="mini-bar-col" title="' + esc(x.label) + ' · ' + fmtUsd(x.usd) + '"><div class="mini-bar" style="height:' + Math.max(4, Math.round((x.usd / maxD) * 100)) + '%;opacity:' + (x.usd > 0 ? '0.9' : '0.18') + '"></div><span style="font-size:9.5px;color:var(--dim)" class="mono">' + esc(x.label.slice(3)) + '</span></div>'
+      '<div class="mini-col" title="' + esc(x.label) + ' · ' + fmtUsd(x.usd) + '">' +
+        '<div class="mini-bar" style="height:' + (x.usd > 0 ? Math.max(8, Math.round((x.usd / maxD) * 100)) : 4) + '%;background:' + (x.usd > 0 ? esc(mColor) : 'var(--track)') + ';opacity:' + (x.usd > 0 ? '0.85' : '1') + '"></div>' +
+        '<span class="mini-lbl num">' + esc(x.label.slice(3)) + '</span>' +
+      '</div>'
     ).join('');
 
     const modRows = (d.modelBreakdown || []).length
-      ? d.modelBreakdown.slice(0, 6).map((m) =>
-          '<div class="model-row" style="font-size:12px;margin-bottom:5px"><span>' + esc(m.model) + (m.isEstimated ? ' <span class="pill est">est.</span>' : '') + '</span><span class="mono">' + fmtUsd(m.usd) + ' (' + m.sharePct + '%)</span></div>'
+      ? d.modelBreakdown.slice(0, 6).map((m, i) =>
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;margin-bottom:7px">' +
+            '<span class="model-name" style="font-size:12.5px"><span class="dot" style="width:6px;height:6px;background:' + NOTION_MODEL_COLORS[i % NOTION_MODEL_COLORS.length] + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray">est.</span>' : '') + '</span>' +
+            '<span class="num" style="color:var(--ink-2)">' + fmtUsd(m.usd) + ' (' + m.sharePct + '%)</span>' +
+          '</div>'
         ).join('')
-      : '<div style="font-size:12px;color:var(--dim)">' + (lang === 'zh' ? '该窗口暂无模型消耗' : 'No models in this window') + '</div>';
+      : '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '该窗口暂无记录' : 'No usage in this window') + '</div>';
 
     box.innerHTML =
       '<div class="detail-grid">' +
-        '<div class="detail-box"><h4>' + (lang === 'zh' ? '三档约定上限进度' : 'Agreed Cap Guardrails') + '</h4>' +
+        '<div class="detail-col"><h4>' + (lang === 'zh' ? '三档约定上限' : 'Cap guardrails') + '</h4>' +
           capItem(lang === 'zh' ? '今日' : 'Daily', caps.dailyUsedUsd, caps.dailyCapUsd, caps.dailyPct, caps.dailyStatus) +
-          capItem(lang === 'zh' ? '近 7 天' : '7 Days', caps.weeklyUsedUsd, caps.weeklyCapUsd, caps.weeklyPct, caps.weeklyStatus) +
+          capItem(lang === 'zh' ? '近 7 天' : '7 days', caps.weeklyUsedUsd, caps.weeklyCapUsd, caps.weeklyPct, caps.weeklyStatus) +
           capItem(lang === 'zh' ? '本周期' : 'Cycle', caps.cycleUsedUsd, caps.cycleCapUsd, caps.cyclePct, caps.cycleStatus) +
         '</div>' +
-        '<div class="detail-box"><h4>' + (lang === 'zh' ? '近 7 天每日走势' : '7-Day Daily Trend') + '</h4>' +
+        '<div class="detail-col"><h4>' + (lang === 'zh' ? '近 7 天每日消耗' : '7-day daily trend') + '</h4>' +
           '<div class="mini-bars">' + bars7d + '</div>' +
-          '<div style="font-size:11.5px;color:var(--dim);margin-top:8px" class="mono">IDE ' + fmtUsd(d.sources?.desktopUsd) + ' · CLI ' + fmtUsd(d.sources?.cliUsd) + ' · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' devices') + '</div>' +
+          '<div style="font-size:12px;color:var(--ink-3);margin-top:9px" class="num">' + (lang === 'zh' ? '桌面 ' : 'IDE ') + fmtUsd(d.sources?.desktopUsd) + ' / CLI ' + fmtUsd(d.sources?.cliUsd) + ' / ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' devices') + '</div>' +
         '</div>' +
-        '<div class="detail-box"><h4>' + (lang === 'zh' ? '模型消耗明细' : 'Model Breakdown') + '</h4>' + modRows + '</div>' +
+        '<div class="detail-col"><h4>' + (lang === 'zh' ? '模型消耗明细' : 'Model breakdown') + '</h4>' + modRows + '</div>' +
       '</div>';
   } catch (e) {
-    box.innerHTML = '<div style="font-size:12px;color:var(--danger)">' + esc(e.message) + '</div>';
+    box.innerHTML = '<div style="font-size:12.5px;color:var(--danger)">' + esc(e.message) + '</div>';
   }
 }
 
 function renderBoard(d) {
-  document.getElementById('boardTitle').textContent = d.boardTitle || 'Antigravity Family Board';
-  document.title = (d.boardTitle || 'Antigravity Family Board') + ' — agy-family';
-  document.getElementById('updatedLine').textContent = (lang === 'zh' ? '更新于 ' : 'Updated ') + new Date(d.generatedAt).toLocaleTimeString();
+  const title = d.boardTitle || 'Antigravity Family Board';
+  document.getElementById('boardTitle').textContent = title;
+  document.getElementById('crumbTitle').textContent = title;
+  document.title = title + ' — agy-family';
+  document.getElementById('updatedLine').textContent =
+    (lang === 'zh' ? '桌面 IDE 与 CLI 实时只读同步 · 更新于 ' : 'Read-only Desktop IDE & CLI sync · Updated ') +
+    new Date(d.generatedAt).toLocaleTimeString();
+
+  const periodNames = {
+    today: lang === 'zh' ? '今日家庭组等值消耗' : 'Today&#39;s family group spend',
+    '7d': lang === 'zh' ? '近 7 天家庭组等值消耗' : 'Last 7 days family group spend',
+    cycle: lang === 'zh' ? '本周期家庭组等值消耗' : 'Current cycle family group spend',
+    '30d': lang === 'zh' ? '近 30 天家庭组等值消耗' : 'Last 30 days family group spend',
+  };
+  document.getElementById('heroEyebrow').innerHTML = periodNames[d.period] || t('heroSpend');
+
+  const maxSeats = d.rules.maxMembers || 6;
   document.getElementById('rulesLine').textContent =
     lang === 'zh'
-      ? '默认约定上限：日 ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' · 周 ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' · 周期 ' + fmtUsd(d.rules.defaultCycleCapUsd) + '（每月 ' + d.rules.cycleResetDay + ' 日重置 · ' + d.rules.warnPct + '% 预警 · 点击行查看明细）'
-      : 'Default caps: Daily ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' · Weekly ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' · Cycle ' + fmtUsd(d.rules.defaultCycleCapUsd) + ' (resets day ' + d.rules.cycleResetDay + ', warn @ ' + d.rules.warnPct + '% · click row for details)';
+      ? 'Google 家庭组（上限 ' + maxSeats + ' 人）· 默认上限：日 ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' / 周 ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' / 周期 ' + fmtUsd(d.rules.defaultCycleCapUsd) + '（每月 ' + d.rules.cycleResetDay + ' 日重置，点击成员行展开详情）'
+      : 'Google Family Group (up to ' + maxSeats + ') · Default caps: ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' daily, ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' weekly, ' + fmtUsd(d.rules.defaultCycleCapUsd) + ' cycle (resets day ' + d.rules.cycleResetDay + '; click any row to inspect)';
 
-  // Reconciliation banner
+  // Notion Callout Banner for Shared Credits Reconciliation
   const rec = d.creditsReconciliation || {};
   const banner = document.getElementById('reconcileBanner');
+  const okSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2L7.1 10.1L11 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const warnSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4V9.5M8 11.4V11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
   if (rec.unattributedWarning) {
-    banner.className = 'banner show';
+    banner.className = 'callout show warn-box';
     const offlineNames = (rec.offlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
     const zeroOnlineNames = (rec.zeroReportedOnlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
-    banner.innerHTML =
-      '<div><strong>' + (lang === 'zh' ? '⚠ 共享 AI Credits 对账异常（检测到未归因消耗）' : '⚠ Unattributed Shared Credits Drop Detected') + '</strong><div style="font-size:12px;color:var(--muted);margin-top:3px">' +
+    banner.innerHTML = warnSvg +
+      '<div><div class="callout-strong">' + (lang === 'zh' ? '共享 AI Credits 对账异常（检测到未归因消耗）' : 'Unattributed shared Credits drop detected') + '</div><div>' +
       (lang === 'zh'
-        ? '两次水位记录间共享池减少 ' + rec.deltaCredits + ' Credits（约 ' + fmtUsd(rec.expectedUsdFromDrop) + '），但同窗口全员仅上报 ' + fmtUsd(rec.reportedUsd) + '。期间离线：' + esc(offlineNames) + ' · 在线但 0 上报：' + esc(zeroOnlineNames)
-        : 'Shared pool dropped by ' + rec.deltaCredits + ' credits (~' + fmtUsd(rec.expectedUsdFromDrop) + ') while members reported only ' + fmtUsd(rec.reportedUsd) + '. Offline: ' + esc(offlineNames) + ' · Online with $0 reported: ' + esc(zeroOnlineNames)) +
+        ? '共享池减少 ' + rec.deltaCredits + ' Credits（约 ' + fmtUsd(rec.expectedUsdFromDrop) + '），同窗口全员仅上报 ' + fmtUsd(rec.reportedUsd) + '。期间离线：' + esc(offlineNames) + '；在线但 0 上报：' + esc(zeroOnlineNames)
+        : 'Shared pool dropped ' + rec.deltaCredits + ' credits (~' + fmtUsd(rec.expectedUsdFromDrop) + ') vs ' + fmtUsd(rec.reportedUsd) + ' reported. Offline: ' + esc(offlineNames) + '; online with $0: ' + esc(zeroOnlineNames)) +
       '</div></div>';
   } else if (rec.hasSnapshots && rec.previous) {
-    banner.className = 'banner show ok';
-    banner.innerHTML =
-      '<div style="font-size:12.5px"><strong>✓ ' + (lang === 'zh' ? '共享池对账正常' : 'Shared Pool Reconciled') + '</strong> · ' +
+    banner.className = 'callout show';
+    banner.innerHTML = okSvg +
+      '<div><span class="callout-strong">' + (lang === 'zh' ? '共享池已对账' : 'Shared pool reconciled') + '</span> · ' +
       (lang === 'zh'
-        ? '当前余额 ' + rec.latest.balance + ' Credits（较上次变化 ' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + '，同窗口全员上报 ' + fmtUsd(rec.reportedUsd) + '）'
-        : 'Balance ' + rec.latest.balance + ' credits (delta ' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + ', reported ' + fmtUsd(rec.reportedUsd) + ')') +
+        ? '当前余额 <strong class="num">' + rec.latest.balance + '</strong> Credits（较上次 ' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + '，同窗口全员上报 ' + fmtUsd(rec.reportedUsd) + '）'
+        : 'Balance <strong class="num">' + rec.latest.balance + '</strong> credits (delta ' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + ', reported ' + fmtUsd(rec.reportedUsd) + ')') +
       '</div>';
   } else {
-    banner.className = 'banner';
+    banner.className = 'callout';
   }
 
-  // KPIs
+  // Hero Summary & Inline Notion Properties
   const s = d.summary;
-  const kpiCapColor = s.overCapCount > 0 ? 'var(--danger)' : s.warnCapCount > 0 ? 'var(--warn)' : 'var(--good)';
-  document.getElementById('kpiGrid').innerHTML = [
-    {
-      l: t('kpiTotal'), v: fmtUsd(s.totalUsd),
-      sub: fmtTok(s.totalTokens) + ' tok · ' + s.totalSteps + (lang === 'zh' ? ' 轮' : ' steps'),
-    },
-    {
-      l: t('kpiOnline'), v: s.onlineCount + ' / ' + s.memberCount,
-      sub: lang === 'zh' ? '近 ' + d.rules.offlineAlertHours + 'h 内有同步' : 'synced within ' + d.rules.offlineAlertHours + 'h',
-    },
-    {
-      l: t('kpiCaps'),
-      v: s.overCapCount > 0 ? (lang === 'zh' ? s.overCapCount + ' 人超限' : s.overCapCount + ' over') : s.warnCapCount > 0 ? (lang === 'zh' ? s.warnCapCount + ' 人预警' : s.warnCapCount + ' near') : (lang === 'zh' ? '全部合规' : 'All healthy'),
-      color: kpiCapColor,
-      sub: lang === 'zh' ? '合计约定上限 ' + fmtUsd(s.totalCapUsd) : 'combined cap ' + fmtUsd(s.totalCapUsd),
-    },
-    {
-      l: t('kpiCredits'),
-      v: rec.latest ? String(rec.latest.balance) : '—',
-      sub: rec.latest ? (rec.latest.note || fmtAgo(rec.latest.recorded_at)) : (lang === 'zh' ? '可在后台记录余额对账' : 'record in Manager console'),
-    },
-  ].map((k) =>
-    '<div class="kpi"><div class="kpi-label">' + esc(k.l) + '</div><div class="kpi-val mono"' + (k.color ? ' style="color:' + k.color + '"' : '') + '>' + esc(k.v) + '</div><div class="kpi-sub">' + esc(k.sub) + '</div></div>'
-  ).join('');
+  document.getElementById('heroTotalUsd').textContent = fmtUsd(s.totalUsd);
+  document.getElementById('heroCapContext').textContent = s.totalCapUsd > 0
+    ? (lang === 'zh' ? '/ 合计上限 ' + fmtUsd(s.totalCapUsd) : 'of ' + fmtUsd(s.totalCapUsd) + ' combined cap')
+    : '';
 
-  // Members table
+  const capTagCls = s.overCapCount > 0 ? 'ntag-over' : s.warnCapCount > 0 ? 'ntag-warn' : 'ntag-good';
+  const capSummary = s.overCapCount > 0
+    ? (lang === 'zh' ? s.overCapCount + ' 人超限' : s.overCapCount + ' over')
+    : s.warnCapCount > 0
+      ? (lang === 'zh' ? s.warnCapCount + ' 人预警' : s.warnCapCount + ' near')
+      : (lang === 'zh' ? '全部合规' : 'All healthy');
+
+  document.getElementById('heroStats').innerHTML =
+    '<div class="prop-cell">' +
+      '<span class="prop-k">' + esc(lang === 'zh' ? '上限状态' : 'Status') + '</span>' +
+      '<span class="prop-v"><span class="ntag ' + capTagCls + '">' + esc(capSummary) + '</span></span>' +
+      '<span class="prop-s num">' + fmtTok(s.totalTokens) + ' tok / ' + s.totalSteps + (lang === 'zh' ? ' 轮' : ' steps') + '</span>' +
+    '</div>' +
+    '<div class="prop-cell">' +
+      '<span class="prop-k">' + esc(lang === 'zh' ? '在线成员' : 'Online') + '</span>' +
+      '<span class="prop-v num">' + s.onlineCount + ' / ' + s.memberCount + '</span>' +
+      '<span class="prop-s">' + esc(lang === 'zh' ? d.rules.offlineAlertHours + 'h 内同步' : 'within ' + d.rules.offlineAlertHours + 'h') + '</span>' +
+    '</div>' +
+    '<div class="prop-cell">' +
+      '<span class="prop-k">' + esc(lang === 'zh' ? '共享 Credits' : 'Shared Credits') + '</span>' +
+      '<span class="prop-v num">' + (rec.latest ? esc(String(rec.latest.balance)) : '—') + '</span>' +
+      '<span class="prop-s">' + esc(rec.latest ? (rec.latest.note || fmtAgo(rec.latest.recorded_at)) : (lang === 'zh' ? '后台可登记对账' : 'log in Manager')) + '</span>' +
+    '</div>';
+
+  // Proportional Share Ribbon
+  const ribbon = document.getElementById('shareRibbon');
+  const legend = document.getElementById('shareLegend');
+  const activeSpenders = (d.members || []).filter((m) => m.usedUsd > 0);
+  if (!activeSpenders.length) {
+    ribbon.innerHTML = '';
+    legend.innerHTML = '<span style="color:var(--ink-3)">' + (lang === 'zh' ? '当前窗口暂无消耗分布' : 'No spend recorded in this window yet') + '</span>';
+  } else {
+    ribbon.innerHTML = activeSpenders.map((m) =>
+      '<div class="ribbon-seg" data-jump-member="' + esc(m.id) + '" style="width:' + Math.max(1.5, m.sharePct) + '%;background:' + esc(m.color) + '" title="' + esc(m.name) + ' · ' + fmtUsd(m.usedUsd) + ' (' + m.sharePct + '%)"></div>'
+    ).join('');
+    legend.innerHTML = activeSpenders.slice(0, 6).map((m) =>
+      '<span class="legend-item"><span class="dot" style="background:' + esc(m.color) + '"></span><span>' + esc(m.name) + '</span><span class="num" style="color:var(--ink-3)">' + m.sharePct + '%</span></span>'
+    ).join('');
+  }
+
+  // Cache member metadata for expanded detail styling
+  lastBoardMembers = {};
+  (d.members || []).forEach((m) => { lastBoardMembers[m.id] = m; });
+
+  // Notion Database Member Table
   const tbody = document.getElementById('memberRows');
   if (!d.members || d.members.length === 0) {
     tbody.innerHTML =
-      '<tr><td colspan="5" class="empty">' +
-      '<div style="max-width:540px;margin:0 auto;text-align:left">' +
-        '<div style="font-size:15px;font-weight:700;color:var(--text);margin-bottom:8px">' +
-          esc(lang === 'zh' ? '欢迎使用 agy-family · 3 步完成车队建房' : 'Welcome to agy-family · 3-Step Family Setup') +
-        '</div>' +
-        '<div style="font-size:12.5px;color:var(--muted);line-height:1.7">' +
-          (lang === 'zh'
-            ? '1. 点击下方按钮解锁「车主管理」后台（输入 AGY_FAMILY_ADMIN_KEY）；<br/>2. 创建成员车位并复制专属邀请码（或一键唤起 IDE 链接）发给车友；<br/>3. 车友安装扩展后 30 秒上车，看板即刻自动开始公平统计与限额守护。'
-            : '1. Unlock the Manager Console below with AGY_FAMILY_ADMIN_KEY;<br/>2. Add member slots and send each member their invite code or 1-click IDE link;<br/>3. Members sync automatically every 3 minutes with zero privacy leakage.') +
-        '</div>' +
-        '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' +
-          '<button class="btn btn-primary" id="emptyOpenAdminBtn">' + esc(lang === 'zh' ? '解锁车主管理，创建第一位成员' : 'Open Manager Console') + '</button>' +
+      '<tr><td colspan="5" style="border-bottom:none;padding:0">' +
+      '<div class="empty-box">' +
+        '<h3>' + esc(lang === 'zh' ? '3 步开启你的 Google 家庭组透明账本' : 'Set up your Google Family Group board in 3 steps') + '</h3>' +
+        '<ol class="empty-steps">' +
+          '<li>1. ' + esc(lang === 'zh' ? '点下方按钮解锁「家庭组管理」（输入 AGY_FAMILY_ADMIN_KEY）' : 'Unlock Family Group Manager below using AGY_FAMILY_ADMIN_KEY') + '</li>' +
+          '<li>2. ' + esc(lang === 'zh' ? '添加家庭成员（最多 6 人：1 位管理员 + 5 位成员），复制专属邀请码或一键拉起 IDE 链接' : 'Add up to 6 family members (1 manager + 5 members) and share each invite code or 1-click IDE link') + '</li>' +
+          '<li>3. ' + esc(lang === 'zh' ? '家庭成员安装扩展后 30 秒上线，本地仅上报脱敏数值统计' : 'Members join in 30 seconds — only numeric stats ever leave their device') + '</li>' +
+        '</ol>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="btn btn-primary" id="emptyOpenAdminBtn">' + esc(lang === 'zh' ? '打开家庭组管理，添加成员' : 'Open Family Manager') + '</button>' +
           '<button class="btn" id="emptyOpenGuideBtn">' + esc(t('guideBtn')) + '</button>' +
         '</div>' +
       '</div></td></tr>';
     document.getElementById('emptyOpenAdminBtn')?.addEventListener('click', () => document.getElementById('adminBtn').click());
     document.getElementById('emptyOpenGuideBtn')?.addEventListener('click', () => document.getElementById('guideBtn').click());
   } else {
+    const triSvg = '<svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1.8L7.8 5L3 8.2V1.8Z"/></svg>';
     tbody.innerHTML = d.members.map((m) => {
       const barW = Math.min(100, m.capPct || 0);
-      const statusText = t(m.capStatus);
       const isExpanded = expandedMemberId === m.id;
       const isMe = Boolean(myMemberId && m.id === myMemberId);
-      const srcPills = [];
-      if (m.sources.desktopUsd > 0) srcPills.push('<span class="pill">IDE ' + fmtUsd(m.sources.desktopUsd) + '</span>');
-      if (m.sources.cliUsd > 0) srcPills.push('<span class="pill">CLI ' + fmtUsd(m.sources.cliUsd) + '</span>');
-      const modelPills = (m.topModels || []).slice(0, 2).map((x) =>
-        '<span class="pill' + (x.isEstimated ? ' est' : '') + '">' + esc(x.model) + (x.isEstimated ? ' est.' : '') + '</span>'
-      ).join('');
-      const meBadge = isMe ? ' <span class="pill ok">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
-      const integrityBadge = m.integrityFlags7d > 0
-        ? ' <span class="pill over" title="' + esc(lang === 'zh' ? '近 7 天检测到上报回退或本地库异常减少，服务端已保留高水位' : 'Rollback or local DB shrink detected in last 7d; high-water mark preserved') + '">' + (lang === 'zh' ? '⚠ 异常 ' : '⚠ Audit ') + m.integrityFlags7d + '</span>'
+      const roleTag = m.role === 'manager' ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '';
+      const meTag = isMe ? '<span class="ntag ntag-blue">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
+      const statusTag = m.capStatus === 'over'
+        ? '<span class="ntag ntag-over">' + esc(t('over')) + '</span>'
+        : m.capStatus === 'warn'
+          ? '<span class="ntag ntag-warn">' + esc(t('warn')) + '</span>'
+          : '';
+      const integrityTag = m.integrityFlags7d > 0
+        ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到上报回退或本地库减少，服务端已保留高水位' : 'Rollback or DB shrink detected in last 7d; high-water preserved') + '">' + (lang === 'zh' ? '审计异常 ' : 'Audit ') + m.integrityFlags7d + '</span>'
         : '';
+
+      const primaryModel = m.topModels && m.topModels[0]
+        ? esc(m.topModels[0].model) + (m.topModels[0].isEstimated ? ' <span class="ntag ntag-gray">est.</span>' : '')
+        : '<span style="color:var(--ink-3)">—</span>';
+      const clientParts = [];
+      if (m.sources.desktopUsd > 0) clientParts.push((lang === 'zh' ? '桌面 ' : 'IDE ') + fmtUsd(m.sources.desktopUsd));
+      if (m.sources.cliUsd > 0) clientParts.push('CLI ' + fmtUsd(m.sources.cliUsd));
+      const fallbackClient = m.lastClientKind === 'extension'
+        ? (lang === 'zh' ? '桌面扩展' : 'Desktop IDE')
+        : m.lastClientKind === 'cli'
+          ? 'CLI'
+          : '—';
+      const clientSub = clientParts.length ? clientParts.join(' / ') : fallbackClient;
+
       let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + '" data-member-id="' + esc(m.id) + '">' +
-        '<td><div class="member-cell"><span class="avatar" style="background:' + esc(m.color) + '"></span><div><div class="member-name"><span class="chev' + (isExpanded ? ' open' : '') + '">▶</span>' + esc(m.name) + meBadge + integrityBadge + '</div><div class="heartbeat"><span class="dot ' + (m.online ? 'on' : 'off') + '"></span>' + esc(m.online ? t('online') : t('offline')) + ' · ' + esc(fmtAgo(m.lastSeenAt)) + '</div></div></div></td>' +
-        '<td class="mono"><strong>' + fmtUsd(m.usedUsd) + '</strong><div style="font-size:11.5px;color:var(--dim)">' + m.sharePct + '% ' + (lang === 'zh' ? '占比' : 'share') + '</div></td>' +
-        '<td><div style="display:flex;align-items:center;gap:8px"><div class="bar-track"><div class="bar-fill ' + esc(m.capStatus) + '" style="width:' + barW + '%"></div></div><span class="pill ' + esc(m.capStatus) + '">' + esc(statusText) + '</span></div><div class="mono" style="font-size:11.5px;color:var(--dim);margin-top:4px">' + (m.capUsd > 0 ? m.capPct + '% · ' + fmtUsd(m.usedUsd) + ' / ' + fmtUsd(m.capUsd) : '—') + '</div></td>' +
-        '<td class="mono">' + fmtTok(m.usedTokens) + '<div style="font-size:11.5px;color:var(--dim)">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.deviceCount > 1 ? ' · ' + m.deviceCount + (lang === 'zh' ? ' 台设备' : ' devices') : '') + '</div></td>' +
-        '<td>' + srcPills.join('') + modelPills + '</td>' +
+        '<td><div class="member-cell">' +
+          '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
+          '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
+          '<div>' +
+            '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + statusTag + integrityTag + '</div>' +
+            '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span></div>' +
+          '</div>' +
+        '</div></td>' +
+        '<td><div class="meter-box">' +
+          '<div class="meter-top"><span class="meter-pct num ' + esc(m.capStatus) + '">' + (m.capUsd > 0 ? m.capPct + '%' : '—') + '</span><span class="meter-cap num">' + (m.capUsd > 0 ? fmtUsd(m.usedUsd) + ' / ' + fmtUsd(m.capUsd) : (lang === 'zh' ? '未设上限' : 'No cap')) + '</span></div>' +
+          '<div class="meter-track"><div class="meter-fill ' + esc(m.capStatus) + '" style="width:' + barW + '%"></div></div>' +
+        '</div></td>' +
+        '<td class="r"><div class="spend-cell num">' + fmtUsd(m.usedUsd) + '</div><div class="sub-cell num">' + m.sharePct + '% ' + (lang === 'zh' ? '占比' : 'share') + '</div></td>' +
+        '<td class="r"><div class="num" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell num">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.deviceCount > 1 ? ' / ' + m.deviceCount + (lang === 'zh' ? ' 设备' : ' dev') : '') + '</div></td>' +
+        '<td><div style="font-size:13.5px;font-weight:500">' + primaryModel + '</div><div class="sub-cell num">' + esc(clientSub) + '</div></td>' +
       '</tr>';
       if (isExpanded) {
         rowHtml += '<tr class="detail-row"><td colspan="5" id="detail-cell-' + esc(m.id) + '"></td></tr>';
@@ -820,24 +1683,24 @@ function renderBoard(d) {
     }).join('');
   }
 
-  // 24h chart
-  const maxUsd = Math.max(0.01, ...(d.hourly || []).map((h) => h.usd));
-  const offsetMs = (d.rules.timezoneOffsetMin || 0) * 60000;
-  document.getElementById('hourlyChart').innerHTML = (d.hourly || []).map((h, idx) => {
-    const pct = Math.max(3, Math.round((h.usd / maxUsd) * 100));
-    const hr = new Date(h.hourMs + offsetMs).getUTCHours();
-    const lbl = idx % 3 === 0 ? String(hr).padStart(2, '0') : '';
-    return '<div class="col-wrap" title="' + String(hr).padStart(2, '0') + ':00 · ' + fmtUsd(h.usd) + ' · ' + fmtTok(h.tokens) + ' tok"><div class="col-bar" style="height:' + pct + '%;opacity:' + (h.usd > 0 ? '0.9' : '0.18') + '"></div><div class="col-lbl mono">' + lbl + '</div></div>';
-  }).join('');
+  // Real SVG 24h Rhythm Chart
+  renderHourlySvg(d.hourly, d.rules.timezoneOffsetMin);
 
-  // Model breakdown
+  // Model Mix Breakdown (Notion Chart categorical palette)
   const ml = document.getElementById('modelList');
   if (!d.modelBreakdown || d.modelBreakdown.length === 0) {
-    ml.innerHTML = '<div style="color:var(--dim);font-size:12.5px">' + (lang === 'zh' ? '当前时间窗口暂无模型记录' : 'No model usage in this window yet') + '</div>';
+    ml.innerHTML = '<div style="color:var(--ink-3);font-size:13px">' + (lang === 'zh' ? '当前窗口暂无模型消耗记录' : 'No model usage in this window yet') + '</div>';
   } else {
-    ml.innerHTML = d.modelBreakdown.slice(0, 6).map((m) =>
-      '<div><div class="model-row"><span>' + esc(m.model) + (m.isEstimated ? ' <span class="pill est">est.</span>' : '') + '</span><span class="mono">' + fmtUsd(m.usd) + ' <span style="color:var(--dim)">(' + m.sharePct + '%)</span></span></div><div class="bar-track" style="width:100%;margin-top:5px;height:6px"><div class="bar-fill ok" style="width:' + Math.min(100, m.sharePct) + '%;background:var(--accent)"></div></div></div>'
-    ).join('');
+    ml.innerHTML = d.modelBreakdown.slice(0, 6).map((m, i) => {
+      const c = NOTION_MODEL_COLORS[i % NOTION_MODEL_COLORS.length];
+      return '<div>' +
+        '<div class="model-row">' +
+          '<span class="model-name"><span class="dot" style="width:7px;height:7px;background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray">est.</span>' : '') + '</span>' +
+          '<span class="num" style="color:var(--ink-2);font-size:12.5px"><strong style="color:var(--ink)">' + fmtUsd(m.usd) + '</strong> (' + m.sharePct + '%)</span>' +
+        '</div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + Math.min(100, m.sharePct) + '%;background:' + c + ';opacity:0.85"></div></div>' +
+      '</div>';
+    }).join('');
   }
 }
 
@@ -860,12 +1723,12 @@ function showInvite(uri, name) {
   const box = document.getElementById('newInviteOut');
   box.style.display = 'block';
   box.innerHTML =
-    '<div style="margin-bottom:6px;color:var(--accent)"><strong>' + esc(name) + '</strong> — ' +
-    (lang === 'zh' ? '专属邀请码（仅显示一次，发给车友粘贴到扩展或点一键链接即可）' : 'Invite code (shown once — send to member)') + '</div>' +
-    '<div id="inviteUriText">' + esc(uri) + '</div>' +
-    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+    '<div style="margin-bottom:6px;color:var(--ink);font-family:inherit;font-weight:600">' + esc(name) + ' — ' +
+    (lang === 'zh' ? '专属邀请码（仅显示一次）' : 'Personal invite (shown once)') + '</div>' +
+    '<div id="inviteUriText" style="color:var(--ink-2)">' + esc(uri) + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
       '<button class="btn btn-sm btn-primary" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
-      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制一键拉起 IDE 链接' : 'Copy 1-Click IDE Link') + '</button>' +
+      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制一键拉起 IDE 链接' : 'Copy 1-click IDE link') + '</button>' +
     '</div>';
   document.getElementById('copyInviteBtn').addEventListener('click', async (ev) => {
     try {
@@ -888,8 +1751,8 @@ function showInvite(uri, name) {
 async function loadAdmin() {
   const data = await adminReq('/api/admin/overview');
   document.getElementById('adminAuthBox').style.display = 'none';
-  document.getElementById('adminContent').style.display = 'block';
-  document.getElementById('adminLockBtn').style.display = 'inline-block';
+  document.getElementById('adminContent').style.display = 'flex';
+  document.getElementById('adminLockBtn').style.display = 'inline-flex';
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
   document.getElementById('setDefDaily').value = data.settings.defaultDailyCapUsd ?? 10;
@@ -913,38 +1776,59 @@ async function loadAdmin() {
   document.getElementById('setWebhookUrl').value = data.settings.webhookUrl || '';
 
   adminMembersCache = data.members || [];
+  const maxMembers = data.maxMembers || 6;
+  const seatsHint = document.getElementById('memberSeatsHint');
+  if (seatsHint) {
+    seatsHint.textContent = lang === 'zh'
+      ? adminMembersCache.length + ' / ' + maxMembers + ' 位（Google 家庭组上限）'
+      : adminMembersCache.length + ' / ' + maxMembers + ' (Google Family limit)';
+  }
+  const createBtn = document.getElementById('createMemberBtn');
+  if (createBtn) createBtn.disabled = adminMembersCache.length >= maxMembers;
+  const hasManager = adminMembersCache.some((m) => m.role === 'manager');
+  const newRoleSel = document.getElementById('newMemberRole');
+  if (newRoleSel && !hasManager) newRoleSel.value = 'manager';
+  else if (newRoleSel) newRoleSel.value = 'member';
+
   const list = document.getElementById('adminMemberList');
   if (!adminMembersCache.length) {
-    list.innerHTML = '<div style="color:var(--dim);font-size:12px">' + (lang === 'zh' ? '暂无成员' : 'No members') + '</div>';
+    list.innerHTML = '<div style="color:var(--ink-3);font-size:12.5px">' + (lang === 'zh' ? '暂无家庭成员' : 'No family members yet') + '</div>';
   } else {
     list.innerHTML = adminMembersCache.map((m) => {
       const paused = !m.active;
+      const isMgr = m.role === 'manager';
       const capHint = [
-        m.daily_cap_usd != null ? 'D:$' + m.daily_cap_usd : '',
-        m.weekly_cap_usd != null ? 'W:$' + m.weekly_cap_usd : '',
-        m.cycle_cap_usd != null ? 'C:$' + m.cycle_cap_usd : '',
-      ].filter(Boolean).join(' · ');
+        m.daily_cap_usd != null ? 'D $' + m.daily_cap_usd : '',
+        m.weekly_cap_usd != null ? 'W $' + m.weekly_cap_usd : '',
+        m.cycle_cap_usd != null ? 'C $' + m.cycle_cap_usd : '',
+      ].filter(Boolean).join(' / ');
       return '<div class="member-admin-card" data-mid="' + esc(m.id) + '">' +
         '<div class="member-admin-row">' +
-          '<div><span class="avatar" style="background:' + esc(m.color) + ';display:inline-block;margin-right:7px"></span><strong>' + esc(m.name) + '</strong>' +
-          (paused ? ' <span class="pill warn">' + esc(t('pausedTag')) + '</span>' : '') +
-          '<div style="font-size:11px;color:var(--dim)" class="mono">' + esc(fmtAgo(m.last_seen_at)) + (capHint ? ' · ' + esc(capHint) : '') + '</div></div>' +
-          '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
-            '<button class="btn btn-sm" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
-            '<button class="btn btn-sm" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
-            '<button class="btn btn-sm" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
+          '<div style="display:flex;align-items:center;gap:9px">' +
+            '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
+            '<div><strong style="font-weight:600">' + esc(m.name) + '</strong>' +
+              (isMgr ? ' <span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
+              (paused ? ' <span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
+              '<div style="font-size:11.5px;color:var(--ink-3)" class="num">' + esc(fmtAgo(m.last_seen_at)) + (capHint ? ' · ' + esc(capHint) : '') + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:3px;flex-wrap:wrap">' +
+            '<button class="btn btn-sm btn-ghost" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
+            '<button class="btn btn-sm btn-ghost" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
+            '<button class="btn btn-sm btn-ghost" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
             '<button class="btn btn-sm btn-danger" data-act="delete" data-id="' + esc(m.id) + '">' + esc(t('del')) + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="member-edit-form" id="edit-form-' + esc(m.id) + '">' +
-          '<div class="row-2">' +
+          '<div class="row-3">' +
             '<div class="field"><label>' + esc(t('name')) + '</label><input data-f="name" value="' + esc(m.name) + '" /></div>' +
-            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#38bdf8') + '" style="height:35px;padding:3px;" /></div>' +
+            '<div class="field"><label>' + esc(t('roleLbl')) + '</label><select data-f="role"><option value="member"' + (!isMgr ? ' selected' : '') + '>' + esc(t('roleMember')) + '</option><option value="manager"' + (isMgr ? ' selected' : '') + '>' + esc(t('roleManager')) + '</option></select></div>' +
+            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#2383e2') + '" style="height:34px;padding:3px;" /></div>' +
           '</div>' +
           '<div class="row-3">' +
-            '<div class="field"><label>' + esc(t('dailyCap')) + '</label><input data-f="daily" type="number" step="0.5" placeholder="默认" value="' + (m.daily_cap_usd ?? '') + '" /></div>' +
-            '<div class="field"><label>' + esc(t('weeklyCap')) + '</label><input data-f="weekly" type="number" step="1" placeholder="默认" value="' + (m.weekly_cap_usd ?? '') + '" /></div>' +
-            '<div class="field"><label>' + esc(t('cycleCap')) + '</label><input data-f="cycle" type="number" step="5" placeholder="默认" value="' + (m.cycle_cap_usd ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('dailyCap')) + '</label><input data-f="daily" type="number" step="0.5" placeholder="继承默认" value="' + (m.daily_cap_usd ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('weeklyCap')) + '</label><input data-f="weekly" type="number" step="1" placeholder="继承默认" value="' + (m.weekly_cap_usd ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('cycleCap')) + '</label><input data-f="cycle" type="number" step="5" placeholder="继承默认" value="' + (m.cycle_cap_usd ?? '') + '" /></div>' +
           '</div>' +
           '<div style="display:flex;gap:6px">' +
             '<button class="btn btn-sm btn-primary" data-act="save-edit" data-id="' + esc(m.id) + '">' + esc(t('saveMember')) + '</button>' +
@@ -955,45 +1839,88 @@ async function loadAdmin() {
     }).join('');
   }
 
-  // Render credits snapshots history
+  // Credits snapshots
   const snaps = data.snapshots || [];
   const snapEl = document.getElementById('adminSnapshotsList');
   if (!snaps.length) {
-    snapEl.innerHTML = '<div style="font-size:12px;color:var(--dim)">' + (lang === 'zh' ? '暂无水位记录' : 'No snapshots recorded yet') + '</div>';
+    snapEl.innerHTML = '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '暂无水位记录' : 'No snapshots yet') + '</div>';
   } else {
-    snapEl.innerHTML = snaps.slice(0, 8).map((s) =>
-      '<div class="log-row"><div><strong class="mono">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' · ' + esc(s.note) : '') +
-      '<div style="font-size:11px;color:var(--dim)">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
+    snapEl.innerHTML = snaps.slice(0, 10).map((s) =>
+      '<div class="log-row"><div><strong class="num">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' — ' + esc(s.note) : '') +
+      '<div style="font-size:11px;color:var(--ink-3)">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
       '<button class="btn btn-sm btn-danger" data-del-snap="' + esc(s.id) + '">✕</button></div>'
     ).join('');
   }
 
-  // Render integrity audit events
+  // Integrity events
   const intEvents = data.integrityEvents || [];
   const intEl = document.getElementById('adminIntegrityList');
+  const intKindLabel = (k) => {
+    const map = lang === 'zh'
+      ? { 'odometer.shrink': '本地库回退', 'bucket.rollback': '数据回退', 'ghost.online': '幽灵在线' }
+      : { 'odometer.shrink': 'DB shrink', 'bucket.rollback': 'Rollback', 'ghost.online': 'Ghost online' };
+    return map[k] || k;
+  };
   if (!intEvents.length) {
-    intEl.innerHTML = '<div style="font-size:12px;color:var(--good)">' + (lang === 'zh' ? '✓ 暂无回退或删库异常记录（服务端高水位锁保护中）' : '✓ No rollback or DB-shrink anomalies (high-water lock active)') + '</div>';
+    intEl.innerHTML = '<div style="font-size:12.5px;color:var(--good)">' + (lang === 'zh' ? '暂无异常记录，服务端高水位单调锁运行中。' : 'No integrity anomalies detected. High-water lock active.') + '</div>';
   } else {
-    intEl.innerHTML = intEvents.slice(0, 12).map((ev) =>
-      '<div class="log-row"><div><span class="pill ' + (ev.severity === 'high' ? 'over' : 'warn') + '">' + esc(ev.kind) + '</span> ' + esc(ev.summary) +
-      '<div style="font-size:11px;color:var(--dim)" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
+    intEl.innerHTML = intEvents.slice(0, 15).map((ev) =>
+      '<div class="log-row"><div><span class="ntag ' + (ev.severity === 'high' ? 'ntag-over' : 'ntag-warn') + '" title="' + esc(ev.kind) + '">' + esc(intKindLabel(ev.kind)) + '</span> ' + esc(ev.summary) +
+      '<div style="font-size:11px;color:var(--ink-3);margin-top:3px">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
       '<button class="btn btn-sm btn-danger" data-del-int="' + esc(ev.id) + '">✕</button></div>'
     ).join('');
   }
 
-  // Render recent alert log
+  // Alert log
   const alerts = data.alerts || [];
   const alertEl = document.getElementById('adminAlertsList');
   if (!alerts.length) {
-    alertEl.innerHTML = '<div style="font-size:12px;color:var(--dim)">' + (lang === 'zh' ? '暂无告警记录' : 'No alerts fired yet') + '</div>';
+    alertEl.innerHTML = '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '暂无通知记录' : 'No alerts sent yet') + '</div>';
   } else {
-    alertEl.innerHTML = alerts.slice(0, 10).map((a) =>
-      '<div class="log-row"><div><div style="font-weight:600">' + esc(a.summary) + '</div><div style="font-size:11px;color:var(--dim)" class="mono">' + esc(a.kind) + ' · ' + esc(new Date(a.sent_at).toLocaleString()) + '</div></div></div>'
+    alertEl.innerHTML = alerts.slice(0, 12).map((a) =>
+      '<div class="log-row"><div><div style="font-weight:500">' + esc(a.summary) + '</div><div style="font-size:11px;color:var(--ink-3);margin-top:2px">' + esc(a.kind) + ' · ' + esc(new Date(a.sent_at).toLocaleString()) + '</div></div></div>'
     ).join('');
   }
 }
 
-// Event delegation for leaderboard row drill-down
+// Color preset dots for new member
+function syncColorPresetRing(hex) {
+  const norm = String(hex || '').toLowerCase();
+  document.querySelectorAll('#colorPresets button[data-pick-color]').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-pick-color').toLowerCase() === norm);
+  });
+}
+document.getElementById('colorPresets').addEventListener('click', (e) => {
+  const dot = e.target.closest('button[data-pick-color]');
+  if (!dot) return;
+  const c = dot.getAttribute('data-pick-color');
+  document.getElementById('newMemberColor').value = c;
+  syncColorPresetRing(c);
+});
+document.getElementById('newMemberColor').addEventListener('input', (e) => {
+  syncColorPresetRing(e.target.value);
+});
+
+// Side Peek tab switching
+document.getElementById('adminTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tab]');
+  if (!btn) return;
+  const tab = btn.getAttribute('data-tab');
+  document.querySelectorAll('#adminTabs button').forEach((b) => b.classList.toggle('active', b === btn));
+  document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'pane-' + tab));
+});
+
+// Click ribbon segment to expand member row
+document.getElementById('shareRibbon').addEventListener('click', (e) => {
+  const seg = e.target.closest('.ribbon-seg');
+  if (!seg) return;
+  const id = seg.getAttribute('data-jump-member');
+  if (!id) return;
+  expandedMemberId = expandedMemberId === id ? null : id;
+  fetchBoard();
+});
+
+// Leaderboard row drill-down
 document.getElementById('memberRows').addEventListener('click', (e) => {
   const row = e.target.closest('tr.member-row');
   if (!row) return;
@@ -1003,7 +1930,7 @@ document.getElementById('memberRows').addEventListener('click', (e) => {
   fetchBoard();
 });
 
-// Event delegation for admin member actions
+// Admin member actions
 document.getElementById('adminMemberList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
@@ -1012,13 +1939,11 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   if (!id) return;
 
   if (act === 'edit') {
-    const form = document.getElementById('edit-form-' + id);
-    if (form) form.classList.toggle('open');
+    document.getElementById('edit-form-' + id)?.classList.toggle('open');
     return;
   }
   if (act === 'cancel-edit') {
-    const form = document.getElementById('edit-form-' + id);
-    if (form) form.classList.remove('open');
+    document.getElementById('edit-form-' + id)?.classList.remove('open');
     return;
   }
   if (act === 'save-edit') {
@@ -1030,6 +1955,7 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
       method: 'PATCH',
       body: JSON.stringify({
         name: val('name').trim(),
+        role: val('role'),
         color: val('color'),
         dailyCapUsd: numOrNull('daily'),
         weeklyCapUsd: numOrNull('weekly'),
@@ -1056,7 +1982,7 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
     return;
   }
   if (act === 'delete') {
-    if (!confirm(lang === 'zh' ? '确认移除该成员并清空其统计数据？' : 'Remove this member and their usage buckets?')) return;
+    if (!confirm(lang === 'zh' ? '确认移除该成员并清空其统计数据？' : 'Remove this member and their usage records?')) return;
     await adminReq('/api/admin/members/' + encodeURIComponent(id), { method: 'DELETE' });
     if (expandedMemberId === id) expandedMemberId = null;
     await loadAdmin();
@@ -1064,18 +1990,16 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   }
 });
 
-// Delete mistyped credits snapshot
 document.getElementById('adminSnapshotsList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-del-snap]');
   if (!btn) return;
   const id = btn.getAttribute('data-del-snap');
-  if (!confirm(lang === 'zh' ? '删除这条水位记录？' : 'Delete this credits snapshot?')) return;
+  if (!confirm(lang === 'zh' ? '删除这条水位记录？' : 'Delete this snapshot?')) return;
   await adminReq('/api/admin/credits/' + encodeURIComponent(id), { method: 'DELETE' });
   await loadAdmin();
   await fetchBoard();
 });
 
-// Dismiss single integrity event
 document.getElementById('adminIntegrityList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-del-int]');
   if (!btn) return;
@@ -1097,18 +2021,18 @@ document.getElementById('checkOfflineBtn').addEventListener('click', async () =>
   const msg = document.getElementById('offlineCheckMsg');
   if (!res.offlineCount) {
     msg.style.color = 'var(--good)';
-    msg.textContent = lang === 'zh' ? '✓ 全员在线（均在 ' + res.thresholdHours + 'h 阈值内）' : '✓ All members online within ' + res.thresholdHours + 'h';
+    msg.textContent = lang === 'zh' ? '全员在线（均在 ' + res.thresholdHours + 'h 阈值内）' : 'All members online within ' + res.thresholdHours + 'h';
   } else {
     msg.style.color = 'var(--warn)';
     const names = (res.offlineMembers || []).map((m) => m.name + '(' + m.offlineHours + 'h)').join('、');
     msg.textContent = lang === 'zh'
-      ? '⚠ 发现 ' + res.offlineCount + ' 人离线：' + names + (res.alertedMembers?.length ? '（已触发提醒）' : '（今日已提醒过）')
-      : '⚠ ' + res.offlineCount + ' offline: ' + names;
+      ? '发现 ' + res.offlineCount + ' 人离线：' + names + (res.alertedMembers?.length ? '（已发送提醒）' : '（今日已提醒过）')
+      : res.offlineCount + ' offline: ' + names;
   }
   await loadAdmin();
 });
 
-// Top controls wiring
+// View tabs & top bar wiring
 document.querySelectorAll('#periodTabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#periodTabs button').forEach((b) => b.classList.remove('active'));
@@ -1117,6 +2041,7 @@ document.querySelectorAll('#periodTabs button').forEach((btn) => {
     fetchBoard();
   });
 });
+
 document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   const qs = new URLSearchParams({ period });
   try {
@@ -1133,6 +2058,7 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
     URL.revokeObjectURL(objUrl);
   } catch {}
 });
+
 document.getElementById('guideBtn').addEventListener('click', () => {
   renderGuideBody();
   document.getElementById('guideOverlay').classList.add('open');
@@ -1143,6 +2069,7 @@ document.getElementById('closeGuide').addEventListener('click', () => {
 document.getElementById('guideOverlay').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) document.getElementById('guideOverlay').classList.remove('open');
 });
+
 document.getElementById('langBtn').addEventListener('click', () => {
   lang = lang === 'zh' ? 'en' : 'zh';
   localStorage.setItem('agf_lang', lang);
@@ -1152,7 +2079,7 @@ document.getElementById('langBtn').addEventListener('click', () => {
 document.getElementById('themeBtn').addEventListener('click', () => {
   theme = theme === 'dark' ? 'light' : 'dark';
   localStorage.setItem('agf_theme', theme);
-  document.documentElement.dataset.theme = theme;
+  applyTheme();
 });
 document.getElementById('adminBtn').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.add('open');
@@ -1160,6 +2087,9 @@ document.getElementById('adminBtn').addEventListener('click', () => {
 });
 document.getElementById('closeAdmin').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.remove('open');
+});
+document.getElementById('adminOverlay').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) document.getElementById('adminOverlay').classList.remove('open');
 });
 document.getElementById('adminLockBtn').addEventListener('click', () => {
   adminKey = '';
@@ -1185,22 +2115,29 @@ document.getElementById('adminKeyInput').addEventListener('keydown', (e) => {
 });
 document.getElementById('createMemberBtn').addEventListener('click', async () => {
   const name = document.getElementById('newMemberName').value.trim();
+  const errEl = document.getElementById('createMemberErr');
+  if (errEl) errEl.textContent = '';
   if (!name) return;
   const numOrNull = (id) => { const v = document.getElementById(id).value; return v === '' ? null : Number(v); };
-  const res = await adminReq('/api/admin/members', {
-    method: 'POST',
-    body: JSON.stringify({
-      name,
-      color: document.getElementById('newMemberColor').value,
-      dailyCapUsd: numOrNull('newDailyCap'),
-      weeklyCapUsd: numOrNull('newWeeklyCap'),
-      cycleCapUsd: numOrNull('newCycleCap'),
-    }),
-  });
-  document.getElementById('newMemberName').value = '';
-  showInvite(res.inviteUri, res.member.name);
-  await loadAdmin();
-  await fetchBoard();
+  try {
+    const res = await adminReq('/api/admin/members', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        role: document.getElementById('newMemberRole').value,
+        color: document.getElementById('newMemberColor').value,
+        dailyCapUsd: numOrNull('newDailyCap'),
+        weeklyCapUsd: numOrNull('newWeeklyCap'),
+        cycleCapUsd: numOrNull('newCycleCap'),
+      }),
+    });
+    document.getElementById('newMemberName').value = '';
+    showInvite(res.inviteUri, res.member.name);
+    await loadAdmin();
+    await fetchBoard();
+  } catch (e) {
+    if (errEl) errEl.textContent = e.message;
+  }
 });
 document.getElementById('recordCreditsBtn').addEventListener('click', async () => {
   const balance = Number(document.getElementById('creditsBalance').value);
@@ -1209,39 +2146,48 @@ document.getElementById('recordCreditsBtn').addEventListener('click', async () =
   await adminReq('/api/admin/credits', { method: 'POST', body: JSON.stringify({ balance, note }) });
   document.getElementById('creditsBalance').value = '';
   document.getElementById('creditsNote').value = '';
-  document.getElementById('creditsMsg').textContent = lang === 'zh' ? '✓ 已记录并完成对账' : '✓ Snapshot recorded';
+  document.getElementById('creditsMsg').textContent = lang === 'zh' ? '已记录并完成对账' : 'Snapshot recorded';
   await loadAdmin();
   await fetchBoard();
 });
 document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
   const nextViewKey = document.getElementById('setViewKey').value.trim();
-  await adminReq('/api/admin/settings', {
-    method: 'PATCH',
-    body: JSON.stringify({
-      boardTitle: document.getElementById('setBoardTitle').value.trim(),
-      defaultDailyCapUsd: Number(document.getElementById('setDefDaily').value),
-      defaultWeeklyCapUsd: Number(document.getElementById('setDefWeekly').value),
-      defaultCycleCapUsd: Number(document.getElementById('setDefCycle').value),
-      cycleResetDay: Number(document.getElementById('setResetDay').value),
-      warnPct: Number(document.getElementById('setWarnPct').value),
-      offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
-      timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
-      creditsPerUsd: Number(document.getElementById('setCreditsPerUsd').value),
-      boardViewKey: nextViewKey,
-      webhookType: document.getElementById('setWebhookType').value,
-      webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
-    }),
-  });
-  if (nextViewKey) {
-    urlKey = nextViewKey;
-    localStorage.setItem('agf_view_key', nextViewKey);
+  const msg = document.getElementById('settingsMsg');
+  try {
+    await adminReq('/api/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        boardTitle: document.getElementById('setBoardTitle').value.trim(),
+        defaultDailyCapUsd: Number(document.getElementById('setDefDaily').value),
+        defaultWeeklyCapUsd: Number(document.getElementById('setDefWeekly').value),
+        defaultCycleCapUsd: Number(document.getElementById('setDefCycle').value),
+        cycleResetDay: Number(document.getElementById('setResetDay').value),
+        warnPct: Number(document.getElementById('setWarnPct').value),
+        offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
+        timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
+        creditsPerUsd: Number(document.getElementById('setCreditsPerUsd').value),
+        boardViewKey: nextViewKey,
+        webhookType: document.getElementById('setWebhookType').value,
+        webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
+      }),
+    });
+    if (nextViewKey) {
+      urlKey = nextViewKey;
+      localStorage.setItem('agf_view_key', nextViewKey);
+    }
+    msg.style.color = 'var(--good)';
+    msg.textContent = lang === 'zh' ? '已保存' : 'Saved';
+    await fetchBoard();
+  } catch (e) {
+    msg.style.color = 'var(--danger)';
+    msg.textContent = e.message;
   }
-  document.getElementById('settingsMsg').textContent = lang === 'zh' ? '✓ 已保存' : '✓ Saved';
-  await fetchBoard();
 });
 document.getElementById('testWebhookBtn').addEventListener('click', async () => {
   const res = await adminReq('/api/admin/webhook-test', { method: 'POST' });
-  document.getElementById('settingsMsg').textContent = res.sent ? '✓ Webhook OK' : ('✗ ' + (res.error || res.reason || 'Failed'));
+  const msg = document.getElementById('settingsMsg');
+  msg.style.color = res.sent ? 'var(--good)' : 'var(--danger)';
+  msg.textContent = res.sent ? (lang === 'zh' ? '测试通知已发送' : 'Test alert sent') : (res.error || res.reason || 'Failed');
 });
 
 applyI18n();

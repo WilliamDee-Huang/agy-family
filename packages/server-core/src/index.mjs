@@ -4,7 +4,7 @@
 import { encodeInviteUri } from '../../core/src/invite.mjs';
 import { estimateUsageUsd } from '../../core/src/pricing.mjs';
 import { randomId, randomToken, sha256Hex, timingSafeEqualStr } from './crypto.mjs';
-import { ensureSchema } from './schema.mjs';
+import { ensureSchema, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import {
   buildBoardCsv,
   buildBoardPayload,
@@ -667,7 +667,7 @@ export function createApp({
         if (request.method === 'GET' && path === '/api/admin/overview') {
           const settings = await loadSettings(db, envDefaults);
           const members = await db.all(
-            'SELECT id, name, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY created_at ASC',
+            'SELECT id, name, role, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = \'manager\' THEN 0 ELSE 1 END, created_at ASC',
           );
           const snapshots = await db.all(
             'SELECT id, balance, note, recorded_at FROM credit_snapshots ORDER BY recorded_at DESC LIMIT 20',
@@ -683,14 +683,26 @@ export function createApp({
           } catch {
             integrityEvents = [];
           }
-          return adminJsonRes({ settings, members, snapshots, alerts, integrityEvents });
+          return adminJsonRes({ settings, members, maxMembers: MAX_FAMILY_MEMBERS, snapshots, alerts, integrityEvents });
         }
 
         if (request.method === 'POST' && path === '/api/admin/members') {
+          const countRow = await db.get('SELECT COUNT(*) AS cnt FROM members');
+          if ((Number(countRow?.cnt) || 0) >= MAX_FAMILY_MEMBERS) {
+            return adminJsonRes(
+              {
+                error: `Google 家庭组最多支持 ${MAX_FAMILY_MEMBERS} 位成员（1 位家庭组管理员 + 5 位家庭成员）。`,
+                maxMembers: MAX_FAMILY_MEMBERS,
+              },
+              400,
+            );
+          }
+
           const body = await readJsonBody(request);
           const name = String(body.name || '').trim().slice(0, 40);
           if (!name) return adminJsonRes({ error: 'Member name is required.' }, 400);
-          const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#38bdf8';
+          const role = body.role === 'manager' ? 'manager' : 'member';
+          const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#2383e2';
           const dailyCap = body.dailyCapUsd === null || body.dailyCapUsd === undefined ? null : Math.max(0, Number(body.dailyCapUsd));
           const weeklyCap = body.weeklyCapUsd === null || body.weeklyCapUsd === undefined ? null : Math.max(0, Number(body.weeklyCapUsd));
           const cycleCap = body.cycleCapUsd === null || body.cycleCapUsd === undefined ? null : Math.max(0, Number(body.cycleCapUsd));
@@ -699,11 +711,20 @@ export function createApp({
           const token = randomToken('agf');
           const tokenHash = await sha256Hex(token);
 
-          await db.run(
-            `INSERT INTO members (id, name, color, token_hash, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-            [id, name, color, tokenHash, dailyCap, weeklyCap, cycleCap, now],
-          );
+          const stmts = [];
+          // Google Family Group rule: only one family manager per group.
+          if (role === 'manager') {
+            stmts.push({
+              sql: "UPDATE members SET role = 'member' WHERE role = 'manager'",
+              params: [],
+            });
+          }
+          stmts.push({
+            sql: `INSERT INTO members (id, name, role, color, token_hash, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            params: [id, name, role, color, tokenHash, dailyCap, weeklyCap, cycleCap, now],
+          });
+          await runBatchedWrites(db, stmts);
 
           const settings = await loadSettings(db, envDefaults);
           const origin = inferPublicOrigin(request, publicBaseUrl);
@@ -718,7 +739,7 @@ export function createApp({
           return adminJsonRes(
             {
               ok: true,
-              member: { id, name, color, dailyCapUsd: dailyCap, weeklyCapUsd: weeklyCap, cycleCapUsd: cycleCap },
+              member: { id, name, role, color, dailyCapUsd: dailyCap, weeklyCapUsd: weeklyCap, cycleCapUsd: cycleCap },
               token,
               inviteUri,
             },
@@ -756,6 +777,14 @@ export function createApp({
             if (!existing) return adminJsonRes({ error: 'Member not found.' }, 404);
             const body = await readJsonBody(request);
             const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 40) || existing.name : existing.name;
+            const nextRole =
+              body.role !== undefined
+                ? body.role === 'manager'
+                  ? 'manager'
+                  : 'member'
+                : existing.role === 'manager'
+                  ? 'manager'
+                  : 'member';
             const nextColor =
               body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.color)) ? body.color : existing.color;
             const nextDaily = body.dailyCapUsd === undefined ? existing.daily_cap_usd : body.dailyCapUsd === null ? null : Math.max(0, Number(body.dailyCapUsd));
@@ -763,11 +792,19 @@ export function createApp({
             const nextCycle = body.cycleCapUsd === undefined ? existing.cycle_cap_usd : body.cycleCapUsd === null ? null : Math.max(0, Number(body.cycleCapUsd));
             const nextActive = body.active === undefined ? existing.active : body.active ? 1 : 0;
 
-            await db.run(
-              'UPDATE members SET name = ?, color = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
-              [nextName, nextColor, nextDaily, nextWeekly, nextCycle, nextActive, id],
-            );
-            return adminJsonRes({ ok: true, id, name: nextName, active: Boolean(nextActive) });
+            const stmts = [];
+            if (nextRole === 'manager') {
+              stmts.push({
+                sql: "UPDATE members SET role = 'member' WHERE role = 'manager' AND id != ?",
+                params: [id],
+              });
+            }
+            stmts.push({
+              sql: 'UPDATE members SET name = ?, role = ?, color = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
+              params: [nextName, nextRole, nextColor, nextDaily, nextWeekly, nextCycle, nextActive, id],
+            });
+            await runBatchedWrites(db, stmts);
+            return adminJsonRes({ ok: true, id, name: nextName, role: nextRole, active: Boolean(nextActive) });
           }
 
           if (request.method === 'DELETE') {

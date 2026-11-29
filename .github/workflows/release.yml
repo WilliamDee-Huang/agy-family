@@ -52,3 +52,17 @@ jobs:
               --title "agy-family ${TAG}" \
               --generate-notes
           fi
+
+      - name: Publish to Open VSX Registry (Antigravity / Cursor / VSCodium, optional)
+        if: ${{ secrets.OVSX_PAT != '' }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          npx --yes ovsx publish "$VSIX_FILE" -p "$OVSX_PAT"
+
+      - name: Publish to VS Code Marketplace (optional)
+        if: ${{ secrets.VSCE_PAT != '' }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          npx --yes @vscode/vsce publish --packagePath "$VSIX_FILE" -p "$VSCE_PAT"

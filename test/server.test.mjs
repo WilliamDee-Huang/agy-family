@@ -507,6 +507,54 @@ test('security hardening: CSP/Referrer headers, strict admin CORS, brute-force 4
   db.close();
 });
 
+test('Google Family Group rules: single family manager role, 6-member cap, and official terminology', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const app = createApp({ db, adminKey: 'fam-mgr-key', publicBaseUrl: 'https://family.example.com' });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://family.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'fam-mgr-key' };
+
+  // Create 1 family manager + 5 family members (6 total)
+  const m1 = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice', role: 'manager' } })).json();
+  assert.equal(m1.member.role, 'manager');
+  for (let i = 2; i <= 6; i++) {
+    const res = await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: `Member-${i}` } });
+    assert.equal(res.status, 201);
+  }
+
+  // 7th member is rejected by Google Family Group 6-member rule
+  const seventh = await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Overflow-7' } });
+  assert.equal(seventh.status, 400);
+
+  // Promoting another member to family manager demotes the previous manager (only 1 manager allowed)
+  const ov1 = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ov1.maxMembers, 6);
+  const m2 = ov1.members.find((x) => x.name === 'Member-2');
+  const promoteRes = await req(`/api/admin/members/${m2.id}`, { method: 'PATCH', headers: adminHeaders, body: { role: 'manager' } });
+  assert.equal(promoteRes.status, 200);
+
+  const board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.rules.maxMembers, 6);
+  assert.equal(board.summary.maxMembers, 6);
+  const managers = board.members.filter((x) => x.role === 'manager');
+  assert.equal(managers.length, 1);
+  assert.equal(managers[0].name, 'Member-2');
+
+  // Verify dashboard uses official Google Family Group wording (no carpool slang)
+  const html = await (await req('/')).text();
+  assert.ok(html.includes('家庭组管理'));
+  assert.ok(!html.includes('车主管理'));
+  assert.ok(!html.includes('新增成员车位'));
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {
