@@ -10,21 +10,39 @@ export const BUILTIN_RATES = Object.freeze([
   Object.freeze({ id: 'gemini-4-argon', pattern: /argon/i, label: 'Gemini 4 Argon', input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite: 2.0 }),
   Object.freeze({ id: 'gemini-4-hydrogen', pattern: /hydrogen/i, label: 'Gemini 4 Hydrogen', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 }),
   Object.freeze({ id: 'gemini-3.8-flash', pattern: /3\.8.*flash/i, label: 'Gemini 3.8 Flash', input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 }),
+  Object.freeze({ id: 'gemini-3-pro', pattern: /gemini[- ]?3.*pro/i, label: 'Gemini 3 Pro', input: 2.0, output: 12.0, cacheRead: 0.2, cacheWrite: 2.0 }),
   Object.freeze({ id: 'gemini-2.5-pro', pattern: /pro/i, label: 'Gemini Pro', input: 1.25, output: 10.0, cacheRead: 0.125, cacheWrite: 1.25 }),
   Object.freeze({ id: 'gemini-2.5-flash', pattern: /flash/i, label: 'Gemini Flash', input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 }),
+  Object.freeze({ id: 'gpt-oss', pattern: /gpt/i, label: 'GPT', input: 1.5, output: 6.0, cacheRead: 0.15, cacheWrite: 1.5 }),
 ]);
 
-export function lookupRates(modelName) {
+// Conservative mid-tier fallback rate so newly released or unmapped model enums
+// (e.g. Model #1532) never silently price at $0.00 on the family leaderboard.
+export const FALLBACK_UNKNOWN_RATE = Object.freeze({
+  id: 'unknown-fallback',
+  label: 'Unknown (Est.)',
+  input: 2.0,
+  output: 10.0,
+  cacheRead: 0.1,
+  cacheWrite: 2.0,
+  isFallback: true,
+});
+
+export function lookupRates(modelName, { fallback = false } = {}) {
   const raw = String(modelName || '').trim();
-  if (!raw) return null;
+  if (!raw) return fallback ? FALLBACK_UNKNOWN_RATE : null;
   for (const rate of BUILTIN_RATES) {
     if (rate.pattern.test(raw)) return rate;
   }
-  return null;
+  return fallback ? FALLBACK_UNKNOWN_RATE : null;
 }
 
-export function estimateUsageUsd({ model, input = 0, output = 0, cacheRead = 0, cacheWrite = 0 }) {
-  const rates = lookupRates(model);
+export function isKnownModelRate(modelName) {
+  return lookupRates(modelName, { fallback: false }) !== null;
+}
+
+export function estimateUsageUsd({ model, input = 0, output = 0, cacheRead = 0, cacheWrite = 0, fallback = true }) {
+  const rates = lookupRates(model, { fallback });
   if (!rates) return 0;
   const usd =
     (Math.max(0, Number(input) || 0) * rates.input +

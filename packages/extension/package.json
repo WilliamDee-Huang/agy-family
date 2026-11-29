@@ -2,7 +2,7 @@
   "name": "agy-family",
   "displayName": "Antigravity Family Usage Board (agy-family)",
   "description": "Zero-privacy-leak fair-use usage sync and agreed budget guardrail for Google One / Antigravity family groups. Reads only numeric SQLite stats — never prompts, code, or credentials.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "agy-family",
   "license": "MIT",
   "repository": {
@@ -41,6 +41,10 @@
       {
         "command": "agy-family.syncNow",
         "title": "agy-family: Sync Usage Now"
+      },
+      {
+        "command": "agy-family.fullSync",
+        "title": "agy-family: Force Full Re-Sync (31 Days)"
       },
       {
         "command": "agy-family.openDashboard",
@@ -82,7 +86,7 @@
   },
   "scripts": {
     "build": "node esbuild.mjs",
-    "package": "node esbuild.mjs && npx --yes @vscode/vsce package --no-dependencies -o ../../agy-family-0.1.0.vsix"
+    "package": "node esbuild.mjs && npx --yes @vscode/vsce package --no-dependencies -o ../../agy-family-0.2.0.vsix"
   },
   "dependencies": {
     "sql.js": "^1.13.0"

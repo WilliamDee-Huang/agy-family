@@ -2,10 +2,11 @@
 // Supports both Node.js built-in `node:sqlite` and a pluggable WASM reader (e.g. `sql.js`)
 // so the VS Code / Antigravity Desktop Extension runs identically across macOS, Windows, and Linux.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseStepUsageMetadata } from './protobuf.mjs';
+import { readSqliteFileWithWal } from './wal.mjs';
 
 export function defaultConversationRoots(home = homedir()) {
   return [
@@ -48,7 +49,7 @@ export function createSqlJsReader(SQL) {
     readStepMetadata(filePath) {
       let db;
       try {
-        const bytes = readFileSync(filePath);
+        const bytes = readSqliteFileWithWal(filePath);
         db = new SQL.Database(bytes);
         const res = db.exec('SELECT metadata FROM steps WHERE step_type = 15 AND status = 3');
         if (!Array.isArray(res) || res.length === 0) return [];
@@ -114,8 +115,28 @@ export async function scanLocalUsage({
         continue;
       }
 
+      let walMtimeMs = 0;
+      let walSize = 0;
+      const walPath = `${fullPath}-wal`;
+      try {
+        if (existsSync(walPath)) {
+          const wStat = statSync(walPath);
+          walMtimeMs = wStat.mtimeMs;
+          walSize = wStat.size;
+        }
+      } catch {
+        // Ignore transient WAL stat errors.
+      }
+
       const cached = prevCache[fullPath];
-      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && Array.isArray(cached.entries)) {
+      if (
+        cached &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size &&
+        (cached.walMtimeMs ?? 0) === walMtimeMs &&
+        (cached.walSize ?? 0) === walSize &&
+        Array.isArray(cached.entries)
+      ) {
         nextCache[fullPath] = cached;
         cachedDbs += 1;
         for (const item of cached.entries) entries.push(item);
@@ -123,18 +144,27 @@ export async function scanLocalUsage({
       }
 
       const dbEntries = [];
+      let readOk = false;
       try {
         const blobs = activeReader.readStepMetadata(fullPath);
         scannedDbs += 1;
+        readOk = true;
         for (const blob of blobs) {
           const parsed = parseStepUsageMetadata(blob, { source });
           if (parsed) dbEntries.push(parsed);
         }
       } catch {
-        // Skip locked, partial, or non-conversation DB files safely.
+        // Skip locked, partial, or non-conversation DB files safely; keep prior cached entries if any.
+        if (cached && Array.isArray(cached.entries)) {
+          nextCache[fullPath] = cached;
+          for (const item of cached.entries) entries.push(item);
+          continue;
+        }
       }
 
-      nextCache[fullPath] = { mtimeMs: stat.mtimeMs, size: stat.size, entries: dbEntries };
+      if (readOk) {
+        nextCache[fullPath] = { mtimeMs: stat.mtimeMs, size: stat.size, walMtimeMs, walSize, entries: dbEntries };
+      }
       for (const item of dbEntries) entries.push(item);
     }
   }

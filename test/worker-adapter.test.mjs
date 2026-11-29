@@ -3,14 +3,24 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerEntry, { createD1Adapter } from '../packages/worker/src/index.mjs';
 
-// Realistic Cloudflare D1 binding shim backed by node:sqlite
+// Realistic Cloudflare D1 binding shim backed by node:sqlite (including d1.batch() + query counters)
 function createMockD1Binding() {
   const sqlite = new DatabaseSync(':memory:');
+  const stats = { ddlCount: 0, batchCalls: 0 };
+
   return {
+    stats,
     close: () => sqlite.close(),
     prepare(sql) {
       let bound = [];
+      const execRun = () => {
+        if (/^\s*CREATE\s+(TABLE|INDEX)/i.test(sql)) stats.ddlCount += 1;
+        const ps = sqlite.prepare(sql);
+        const info = bound.length > 0 ? ps.run(...bound) : ps.run();
+        return { success: true, meta: { changes: info.changes } };
+      };
       const stmt = {
+        _execRun: execRun,
         bind(...params) {
           bound = params;
           return stmt;
@@ -25,17 +35,28 @@ function createMockD1Binding() {
           return (bound.length > 0 ? ps.get(...bound) : ps.get()) ?? null;
         },
         async run() {
-          const ps = sqlite.prepare(sql);
-          const info = bound.length > 0 ? ps.run(...bound) : ps.run();
-          return { success: true, meta: { changes: info.changes } };
+          return execRun();
         },
       };
       return stmt;
     },
+    async batch(stmts) {
+      stats.batchCalls += 1;
+      const out = [];
+      sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        for (const s of stmts) out.push(s._execRun());
+        sqlite.exec('COMMIT');
+        return out;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
   };
 }
 
-test('Cloudflare Worker D1 adapter runs full schema, member creation, sync, and board queries identically', async () => {
+test('Cloudflare Worker D1 adapter runs schema once per isolate, batches sync writes, and serves board identically', async () => {
   const mockD1 = createMockD1Binding();
   try {
     const env = {
@@ -47,7 +68,10 @@ test('Cloudflare Worker D1 adapter runs full schema, member creation, sync, and 
     const healthRes = await workerEntry.fetch(new Request('https://demo.workers.dev/health'), env);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
+    assert.equal(health.version, '0.2.0');
     assert.equal(health.runtime, 'cloudflare-workers');
+    const ddlAfterFirstReq = mockD1.stats.ddlCount;
+    assert.ok(ddlAfterFirstReq >= 5);
 
     const createRes = await workerEntry.fetch(
       new Request('https://demo.workers.dev/api/admin/members', {
@@ -67,7 +91,7 @@ test('Cloudflare Worker D1 adapter runs full schema, member creation, sync, and 
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
         body: JSON.stringify({
           deviceId: 'cf_dev_1',
-          client: { kind: 'extension', version: '0.1.0' },
+          client: { kind: 'extension', version: '0.2.0' },
           buckets: [
             {
               hourMs: Math.floor(Date.now() / 3_600_000) * 3_600_000,
@@ -86,12 +110,16 @@ test('Cloudflare Worker D1 adapter runs full schema, member creation, sync, and 
     const synced = await syncRes.json();
     assert.equal(synced.ok, true);
     assert.equal(synced.member.dailyUsedUsd, 2.25);
+    assert.ok(mockD1.stats.batchCalls >= 1, 'Expected Worker sync to use native D1 batch()');
 
     const boardRes = await workerEntry.fetch(new Request('https://demo.workers.dev/api/board?period=today'), env);
     const board = await boardRes.json();
     assert.equal(board.boardTitle, 'Worker Test Family');
     assert.equal(board.summary.totalUsd, 2.25);
     assert.equal(board.members.length, 1);
+
+    // Schema migration MUST have been cached per isolate across all 4 requests!
+    assert.equal(mockD1.stats.ddlCount, ddlAfterFirstReq);
 
     assert.throws(() => createD1Adapter(null));
   } finally {

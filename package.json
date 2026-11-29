@@ -1,6 +1,6 @@
 {
   "name": "agy-family",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Zero-privacy-leak transparent usage dashboard and fair-use budget guardrail for Google One / Antigravity family groups (Desktop IDE extension + CLI + Cloudflare Workers/D1 + Docker).",
   "license": "MIT",

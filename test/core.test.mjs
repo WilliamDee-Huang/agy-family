@@ -12,6 +12,7 @@ import {
   deriveAnonymousDeviceId,
   encodeInviteUri,
   estimateUsageUsd,
+  isKnownModelRate,
   parseStepUsageMetadata,
 } from '../packages/core/src/index.mjs';
 
@@ -216,4 +217,152 @@ test('createSqlJsReader parses real SQLite DBs via WASM sql.js identically to no
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }
+});
+
+test('SQLite WAL mode: live uncheckpointed WAL frames invalidate scan cache and are read by both node:sqlite and WASM sql.js', async () => {
+  const fakeHome = join(tmpdir(), `agy-family-wal-${Date.now()}`);
+  const desktopDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
+  mkdirSync(desktopDir, { recursive: true });
+  const now = Date.UTC(2026, 10, 29, 10, 30, 0);
+  const dbPath = join(desktopDir, 'live-wal-conv.db');
+  const writerDb = new DatabaseSync(dbPath);
+
+  try {
+    writerDb.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;');
+    writerDb.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    const ins = writerDb.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)');
+    ins.run(15, 3, makeStepMetadata({ tsMs: now - 600_000, modelEnum: 1535, input: 100_000, output: 10_000, cacheRead: 0 }));
+    writerDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+
+    // Scan 1 (baseline after checkpoint)
+    const first = await buildSyncPayload({ deviceId: 'wal_dev', home: fakeHome, now });
+    assert.equal(first.payload.buckets.length, 1);
+    assert.equal(first.payload.buckets[0].steps, 1);
+    assert.equal(first.payload.buckets[0].inputTokens, 100_000);
+
+    // Insert a second step WITHOUT checkpointing -> lives ONLY in live-wal-conv.db-wal!
+    ins.run(15, 3, makeStepMetadata({ tsMs: now - 120_000, modelEnum: 1535, input: 50_000, output: 5_000, cacheRead: 0 }));
+
+    // Scan 2 with node:sqlite + previous fileCache MUST invalidate via -wal stat and see 2 steps
+    const second = await buildSyncPayload({
+      deviceId: 'wal_dev',
+      home: fakeHome,
+      fileCache: first.scan.nextCache,
+      now,
+    });
+    assert.equal(second.scan.scannedDbs, 1);
+    assert.equal(second.payload.buckets[0].steps, 2);
+    assert.equal(second.payload.buckets[0].inputTokens, 150_000);
+
+    // Scan 3 via WASM sql.js (pure-JS WAL frame merger) MUST ALSO see the live uncheckpointed 2nd step!
+    let initSqlJs;
+    try {
+      ({ default: initSqlJs } = await import('../packages/extension/node_modules/sql.js/dist/sql-wasm.js'));
+    } catch {
+      return;
+    }
+    const { readFileSync } = await import('node:fs');
+    const wasmBinary = readFileSync(new URL('../packages/extension/node_modules/sql.js/dist/sql-wasm.wasm', import.meta.url));
+    const SQL = await initSqlJs({ wasmBinary });
+    const wasmReader = createSqlJsReader(SQL);
+
+    const third = await buildSyncPayload({
+      deviceId: 'wal_dev',
+      clientKind: 'extension',
+      home: fakeHome,
+      reader: wasmReader,
+      now,
+    });
+    assert.equal(third.scan.reader, 'sql.js');
+    assert.equal(third.payload.buckets.length, 1);
+    assert.equal(third.payload.buckets[0].steps, 2);
+    assert.equal(third.payload.buckets[0].inputTokens, 150_000);
+    assert.equal(third.payload.buckets[0].outputTokens, 15_000);
+  } finally {
+    try {
+      writerDb.close();
+    } catch {}
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('delta sync skips unchanged buckets and transmits only modified buckets until fullSync is requested', async () => {
+  const fakeHome = join(tmpdir(), `agy-family-delta-${Date.now()}`);
+  const desktopDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
+  mkdirSync(desktopDir, { recursive: true });
+  const now = Date.UTC(2026, 10, 29, 10, 30, 0);
+  const dbPath = join(desktopDir, 'delta-conv.db');
+  const db = new DatabaseSync(dbPath);
+
+  try {
+    db.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    const ins = db.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)');
+    ins.run(15, 3, makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 8, 10, 0), modelEnum: 1535, input: 100_000, output: 10_000, cacheRead: 0 }));
+    ins.run(15, 3, makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 9, 10, 0), modelEnum: 1530, input: 100_000, output: 10_000, cacheRead: 0 }));
+
+    // 1. Initial full sync sends both buckets
+    const s1 = await buildSyncPayload({ deviceId: 'delta_dev', home: fakeHome, now });
+    assert.equal(s1.payload.syncMode, 'full');
+    assert.equal(s1.payload.buckets.length, 2);
+
+    // 2. Delta sync with unchanged data sends 0 buckets (lightweight heartbeat)
+    const s2 = await buildSyncPayload({
+      deviceId: 'delta_dev',
+      home: fakeHome,
+      fileCache: s1.scan.nextCache,
+      syncedHashes: s1.nextSyncedHashes,
+      now,
+    });
+    assert.equal(s2.payload.syncMode, 'delta');
+    assert.equal(s2.payload.buckets.length, 0);
+    assert.equal(s2.stats.deltaSaved, 2);
+
+    // 3. Adding a step in hour 09:xx sends ONLY that 1 dirty bucket
+    ins.run(15, 3, makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 9, 40, 0), modelEnum: 1530, input: 50_000, output: 5_000, cacheRead: 0 }));
+    const s3 = await buildSyncPayload({
+      deviceId: 'delta_dev',
+      home: fakeHome,
+      syncedHashes: s2.nextSyncedHashes,
+      now,
+    });
+    assert.equal(s3.payload.syncMode, 'delta');
+    assert.equal(s3.payload.buckets.length, 1);
+    assert.equal(s3.payload.buckets[0].model, 'Gemini 4 Hydrogen');
+    assert.equal(s3.payload.buckets[0].steps, 2);
+
+    // 4. fullSync: true sends all 2 buckets regardless of syncedHashes
+    const s4 = await buildSyncPayload({
+      deviceId: 'delta_dev',
+      home: fakeHome,
+      syncedHashes: s3.nextSyncedHashes,
+      fullSync: true,
+      now,
+    });
+    assert.equal(s4.payload.syncMode, 'full');
+    assert.equal(s4.payload.buckets.length, 2);
+  } finally {
+    try {
+      db.close();
+    } catch {}
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('unknown model enums receive conservative fallback pricing and invite URI carries optional viewKey', () => {
+  assert.equal(isKnownModelRate('Gemini 4 Neon'), true);
+  assert.equal(isKnownModelRate('Model #1532'), false);
+  const est = estimateUsageUsd({ model: 'Model #1532', input: 500_000, output: 100_000, cacheRead: 0 });
+  assert.equal(est, 2.0);
+  assert.equal(estimateUsageUsd({ model: 'Model #1532', input: 500_000, fallback: false }), 0);
+
+  const uriWithKey = encodeInviteUri({
+    url: 'https://pool.example.com',
+    token: 'agf_tok',
+    memberName: '小红',
+    boardTitle: '拼车看板',
+    viewKey: 'secret-view-2026',
+  });
+  const decoded = decodeInviteInput(uriWithKey);
+  assert.equal(decoded.viewKey, 'secret-view-2026');
+  assert.equal(decoded.memberName, '小红');
 });

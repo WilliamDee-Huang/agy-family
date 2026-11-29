@@ -1,5 +1,6 @@
-// Clean, zero-CDN, responsive Public Transparent Family Board + Admin Drawer UI.
-// Supports dark/light theme toggle, zh-CN / EN bilingual toggle, zero external assets.
+// Clean, zero-CDN, responsive Public Transparent Family Board + Complete Manager Console UI.
+// Supports dark/light theme toggle, zh-CN / EN bilingual toggle, member drill-down,
+// CSV settlement export, member onboarding guide, and full admin CRUD without inline onclick XSS hazards.
 
 export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } = {}) {
   const safeTitle = String(boardTitle)
@@ -54,6 +55,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     line-height: 1.5;
     min-height: 100vh;
   }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
   .mono { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
   .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
   header {
@@ -79,15 +82,16 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     border-radius: 8px; padding: 2px;
   }
   .seg button {
-    border: none; background: transparent; color: var(--muted); padding: 5px 11px;
+    border: none; background: transparent; color: var(--muted); padding: 5px 10px;
     border-radius: 6px; font-size: 12.5px; font-weight: 600; cursor: pointer;
   }
   .seg button.active { background: var(--accent); color: #04131f; }
   [data-theme="light"] .seg button.active { color: #ffffff; }
   .btn {
     border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    padding: 6px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
   }
+  .btn-sm { padding: 4px 8px; font-size: 11.5px; border-radius: 6px; }
   .btn:hover { border-color: var(--accent); }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: #04131f; }
   [data-theme="light"] .btn-primary { color: #fff; }
@@ -127,6 +131,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   }
   .card-title { font-size: 14.5px; font-weight: 700; }
   .card-sub { font-size: 12px; color: var(--muted); }
+  .card-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
   th {
@@ -136,18 +141,23 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   td {
     padding: 13px 16px; border-bottom: 1px solid var(--border); vertical-align: middle;
   }
+  tr.member-row { cursor: pointer; transition: background 0.12s ease; }
+  tr.member-row:hover { background: var(--surface-2); }
+  tr.detail-row td { background: var(--surface-2); padding: 14px 18px; }
   tr:last-child td { border-bottom: none; }
   .member-cell { display: flex; align-items: center; gap: 10px; }
   .avatar {
     width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
   }
-  .member-name { font-weight: 700; }
+  .member-name { font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .chev { font-size: 10px; color: var(--dim); transition: transform 0.15s ease; }
+  .chev.open { transform: rotate(90deg); }
   .heartbeat { font-size: 11.5px; color: var(--dim); display: flex; align-items: center; gap: 5px; }
   .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .dot.on { background: var(--good); }
   .dot.off { background: var(--dim); }
   .bar-track {
-    width: 170px; height: 8px; border-radius: 99px; background: var(--bar-track);
+    width: 165px; height: 8px; border-radius: 99px; background: var(--bar-track);
     overflow: hidden; position: relative;
   }
   .bar-fill { height: 100%; border-radius: 99px; transition: width 0.25s ease; }
@@ -156,11 +166,21 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   .bar-fill.over { background: var(--danger); }
   .pill {
     display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600;
-    border: 1px solid var(--border); color: var(--muted); margin-right: 4px;
+    border: 1px solid var(--border); color: var(--muted); margin-right: 4px; margin-bottom: 2px;
   }
   .pill.ok { color: var(--good); border-color: rgba(52,211,153,0.35); background: rgba(52,211,153,0.08); }
   .pill.warn { color: var(--warn); border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.1); }
   .pill.over { color: var(--danger); border-color: rgba(248,113,113,0.45); background: rgba(248,113,113,0.12); }
+  .pill.est { color: var(--violet); border-color: rgba(167,139,250,0.4); background: rgba(167,139,250,0.1); }
+  .detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 820px) { .detail-grid { grid-template-columns: 1fr; } }
+  .detail-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+  }
+  .detail-box h4 { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+  .mini-bars { display: flex; align-items: flex-end; gap: 3px; height: 58px; margin-top: 6px; }
+  .mini-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; height: 100%; justify-content: flex-end; }
+  .mini-bar { width: 100%; min-height: 2px; border-radius: 3px 3px 1px 1px; background: var(--accent); }
   .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; margin-top: 16px; }
   @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
   .chart {
@@ -179,19 +199,26 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     background: var(--surface-2); border: 1px solid var(--border);
     font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
   }
-  /* Drawer / Modal */
+  /* Drawer & Modals */
   .overlay {
     position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
     display: none; justify-content: flex-end; z-index: 40;
   }
   .overlay.open { display: flex; }
+  .overlay.center { justify-content: center; align-items: center; padding: 16px; }
   .drawer {
-    width: min(520px, 100vw); height: 100%; background: var(--surface);
+    width: min(560px, 100vw); height: 100%; background: var(--surface);
     border-left: 1px solid var(--border); padding: 20px 22px; overflow-y: auto;
   }
-  .drawer h2 { font-size: 17px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .modal-card {
+    width: min(540px, 100%); max-height: 90vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px;
+  }
+  .drawer h2, .modal-card h2 {
+    font-size: 17px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
   .section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
-  .section h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }
+  .section h3 { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }
   .field { margin-bottom: 10px; }
   .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
   .field input, .field select {
@@ -205,9 +232,29 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     background: var(--bg); border: 1px solid var(--accent);
     word-break: break-all; font-size: 12px;
   }
+  .member-admin-card {
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px;
+    background: var(--surface);
+  }
   .member-admin-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .member-edit-form {
+    margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); display: none;
+  }
+  .member-edit-form.open { display: block; }
+  .log-list { display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow-y: auto; }
+  .log-row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px;
+    padding: 7px 10px; border-radius: 7px; background: var(--surface-2); font-size: 12px;
+  }
+  .step-box {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 10px; font-size: 13px;
+  }
+  .code-block {
+    margin-top: 6px; padding: 8px 10px; border-radius: 7px; background: var(--bg);
+    border: 1px solid var(--border); font-size: 11.5px; overflow-x: auto; white-space: pre;
   }
   .empty { padding: 34px 18px; text-align: center; color: var(--muted); }
   .gate {
@@ -231,7 +278,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
         <button data-p="today" class="active" data-i18n="today">今日</button>
         <button data-p="7d" data-i18n="week">近 7 天</button>
         <button data-p="cycle" data-i18n="cycle">本周期</button>
+        <button data-p="30d" data-i18n="days30">30 天</button>
       </div>
+      <button class="btn" id="guideBtn" data-i18n="guideBtn">如何上车</button>
       <button class="btn" id="langBtn">EN</button>
       <button class="btn" id="themeBtn">☀/☾</button>
       <button class="btn" id="adminBtn" data-i18n="admin">车主管理</button>
@@ -248,7 +297,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
         <div class="card-title" data-i18n="leaderboard">成员公平用量榜</div>
         <div class="card-sub" id="rulesLine"></div>
       </div>
-      <div class="card-sub mono" id="updatedLine"></div>
+      <div class="card-actions">
+        <button class="btn btn-sm" id="exportCsvBtn" data-i18n="exportCsv">导出 CSV</button>
+        <div class="card-sub mono" id="updatedLine"></div>
+      </div>
     </div>
     <div class="table-wrap">
       <table>
@@ -285,7 +337,18 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <div class="privacy-foot">
     <span data-i18n="privacyNote">隐私声明：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、路径或 Google 凭据。</span>
-    <span class="mono">agy-family · MIT Open Source</span>
+    <span class="mono">agy-family v0.2.0 · MIT Open Source</span>
+  </div>
+</div>
+
+<!-- Onboarding Guide Modal -->
+<div class="overlay center" id="guideOverlay">
+  <div class="modal-card">
+    <h2>
+      <span data-i18n="guideTitle">车友 30 秒上车指南（零隐私泄露）</span>
+      <button class="btn btn-sm" id="closeGuide">✕</button>
+    </h2>
+    <div id="guideBody"></div>
   </div>
 </div>
 
@@ -294,7 +357,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   <div class="drawer">
     <h2>
       <span data-i18n="adminPanel">车主管理后台</span>
-      <button class="btn" id="closeAdmin">✕</button>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm" id="adminLockBtn" style="display:none" data-i18n="lock">锁定</button>
+        <button class="btn btn-sm" id="closeAdmin">✕</button>
+      </div>
     </h2>
     <div id="adminAuthBox">
       <div class="field">
@@ -334,6 +400,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
         </div>
         <button class="btn" id="recordCreditsBtn" data-i18n="recordCredits">记录当前水位</button>
         <div id="creditsMsg" style="font-size:12px;margin-top:6px;color:var(--good)"></div>
+        <div id="adminSnapshotsList" class="log-list" style="margin-top:10px;"></div>
       </div>
 
       <div class="section">
@@ -349,12 +416,49 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
           <div class="field"><label data-i18n="warnPct">预警比例 (%)</label><input id="setWarnPct" type="number" min="10" max="100" /></div>
           <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" type="number" min="1" max="720" /></div>
         </div>
-        <div class="field"><label>Webhook URL (飞书 / 钉钉 / Telegram / Discord / 企微)</label><input id="setWebhookUrl" placeholder="https://..." /></div>
+        <div class="row-2">
+          <div class="field">
+            <label data-i18n="tzLbl">统计时区</label>
+            <select id="setTimezone">
+              <option value="480">UTC+8 (北京 / 新加坡 / 香港)</option>
+              <option value="540">UTC+9 (东京 / 首尔)</option>
+              <option value="0">UTC+0 (伦敦 / UTC)</option>
+              <option value="-300">UTC-5 (美东 EST)</option>
+              <option value="-480">UTC-8 (美西 PST)</option>
+              <option value="60">UTC+1 (中欧 CET)</option>
+            </select>
+          </div>
+          <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" type="number" min="1" step="1" /></div>
+        </div>
+        <div class="field">
+          <label data-i18n="viewKeyLbl">看板查看密码 (留空则公开，新邀请码自动携带)</label>
+          <input id="setViewKey" placeholder="留空不加密" />
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label data-i18n="webhookTypeLbl">Webhook 类型</label>
+            <select id="setWebhookType">
+              <option value="auto">Auto (自动识别)</option>
+              <option value="feishu">飞书 / Lark</option>
+              <option value="dingtalk">钉钉</option>
+              <option value="wecom">企业微信</option>
+              <option value="telegram">Telegram</option>
+              <option value="discord">Discord</option>
+              <option value="generic">Generic JSON</option>
+            </select>
+          </div>
+          <div class="field"><label>Webhook URL</label><input id="setWebhookUrl" placeholder="https://..." /></div>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="save">保存配置</button>
           <button class="btn" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
         </div>
         <div id="settingsMsg" style="font-size:12px;margin-top:8px;color:var(--good)"></div>
+      </div>
+
+      <div class="section">
+        <h3 data-i18n="alertsTitle">近期告警流水</h3>
+        <div id="adminAlertsList" class="log-list"></div>
       </div>
     </div>
   </div>
@@ -364,7 +468,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 const I18N = {
   zh: {
     sub: '零隐私透明用量看板 · 桌面 IDE + CLI 双端同步',
-    today: '今日', week: '近 7 天', cycle: '本周期', admin: '车主管理',
+    today: '今日', week: '近 7 天', cycle: '本周期', days30: '30 天', admin: '车主管理', guideBtn: '如何上车',
+    exportCsv: '导出 CSV', lock: '锁定',
     leaderboard: '成员公平用量榜', colMember: '成员 / 同步状态', colUsd: '等值消耗',
     colCap: '约定上限进度', colTokens: 'Tokens / 轮次', colMix: '端 / 常用模型',
     hourlyTitle: '最近 24 小时全车活跃曲线', hourlySub: '方便大家自然错峰',
@@ -381,12 +486,17 @@ const I18N = {
     recordCredits: '记录当前水位', rulesTitle: '车队约定规则 & 群告警 Webhook',
     boardNameLbl: '看板标题', defDaily: '默认日上限 ($)', defWeekly: '默认周上限 ($)', defCycle: '默认周期上限 ($)',
     resetDay: '周期重置日 (1-28)', warnPct: '预警比例 (%)', offlineHrs: '离线判定 (h)',
-    save: '保存配置', testWebhook: '发送测试通知', rotate: '重置码', del: '移除',
-    copyInvite: '复制邀请码', copied: '已复制！',
+    tzLbl: '统计时区', creditsRateLbl: 'Credits / $1 换算率', viewKeyLbl: '看板查看密码 (留空则公开，新邀请码自动携带)',
+    webhookTypeLbl: 'Webhook 类型', alertsTitle: '近期告警流水',
+    save: '保存配置', testWebhook: '发送测试通知', edit: '编辑', pause: '停用', resume: '恢复',
+    rotate: '重置码', del: '移除', saveMember: '保存修改', cancel: '取消',
+    copyInvite: '复制邀请码', copied: '已复制！', pausedTag: '已停用',
+    guideTitle: '车友 30 秒上车指南（零隐私泄露）',
   },
   en: {
     sub: 'Zero-privacy-leak fair-use board · Desktop IDE + CLI sync',
-    today: 'Today', week: '7 Days', cycle: 'Cycle', admin: 'Manager',
+    today: 'Today', week: '7 Days', cycle: 'Cycle', days30: '30d', admin: 'Manager', guideBtn: 'How to Join',
+    exportCsv: 'Export CSV', lock: 'Lock',
     leaderboard: 'Fair-Use Member Leaderboard', colMember: 'Member / Sync', colUsd: 'Est. API Spend',
     colCap: 'Agreed Cap Progress', colTokens: 'Tokens / Steps', colMix: 'Client / Top Models',
     hourlyTitle: 'Last 24h Family Activity', hourlySub: 'Helps members stagger peak usage',
@@ -403,8 +513,12 @@ const I18N = {
     recordCredits: 'Record Snapshot', rulesTitle: 'Fair-Use Caps & Webhook Alerts',
     boardNameLbl: 'Board Title', defDaily: 'Default Daily ($)', defWeekly: 'Default Weekly ($)', defCycle: 'Default Cycle ($)',
     resetDay: 'Cycle Reset Day (1-28)', warnPct: 'Warn %', offlineHrs: 'Offline Hours',
-    save: 'Save Settings', testWebhook: 'Test Webhook', rotate: 'Rotate', del: 'Remove',
-    copyInvite: 'Copy Invite', copied: 'Copied!',
+    tzLbl: 'Timezone', creditsRateLbl: 'Credits per $1', viewKeyLbl: 'Board View Key (optional; auto-embedded in new invites)',
+    webhookTypeLbl: 'Webhook Type', alertsTitle: 'Recent Alert Log',
+    save: 'Save Settings', testWebhook: 'Test Webhook', edit: 'Edit', pause: 'Pause', resume: 'Resume',
+    rotate: 'Rotate', del: 'Remove', saveMember: 'Save', cancel: 'Cancel',
+    copyInvite: 'Copy Invite', copied: 'Copied!', pausedTag: 'Paused',
+    guideTitle: '30-Second Member Onboarding (Zero Privacy Leak)',
   },
 };
 
@@ -412,8 +526,13 @@ let lang = localStorage.getItem('agf_lang') || (navigator.language?.startsWith('
 let theme = localStorage.getItem('agf_theme') || 'dark';
 let period = 'today';
 let adminKey = sessionStorage.getItem('agf_admin_key') || '';
-const urlKey = new URLSearchParams(location.search).get('key') || localStorage.getItem('agf_view_key') || '';
-if (new URLSearchParams(location.search).get('key')) localStorage.setItem('agf_view_key', urlKey);
+let expandedMemberId = null;
+let latestInviteUri = '';
+let adminMembersCache = [];
+
+const searchKey = new URLSearchParams(location.search).get('key');
+let urlKey = searchKey || localStorage.getItem('agf_view_key') || '';
+if (searchKey) localStorage.setItem('agf_view_key', searchKey);
 
 document.documentElement.dataset.theme = theme;
 const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
@@ -438,6 +557,21 @@ const fmtAgo = (ts) => {
   return lang === 'zh' ? d + ' 天前' : d + 'd ago';
 };
 
+async function copyText(str) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(str);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = str;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+}
+
 function applyI18n() {
   document.getElementById('langBtn').textContent = lang === 'zh' ? 'EN' : '中文';
   document.getElementById('boardSub').textContent = t('sub');
@@ -445,6 +579,35 @@ function applyI18n() {
     const k = el.getAttribute('data-i18n');
     if (I18N[lang][k]) el.textContent = I18N[lang][k];
   });
+  renderGuideBody();
+}
+
+function renderGuideBody() {
+  const el = document.getElementById('guideBody');
+  if (!el) return;
+  if (lang === 'zh') {
+    el.innerHTML =
+      '<div class="step-box"><strong>方式一：Antigravity 桌面版 IDE 扩展（推荐 · 零命令行）</strong>' +
+      '<ol style="margin:6px 0 0 18px;color:var(--muted)">' +
+      '<li>从 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> 下载最新 <code>agy-family-*.vsix</code>；</li>' +
+      '<li>在 Antigravity IDE / VS Code 中运行 <code>Extensions: Install from VSIX...</code>（或拖入扩展面板）；</li>' +
+      '<li>点击右下角状态栏 <strong>Join agy-family</strong>，粘贴车主发来的 <code>agyfam://join?d=...</code> 邀请码即可！</li>' +
+      '</ol></div>' +
+      '<div class="step-box"><strong>方式二：纯 CLI 车友（支持本地先审计再上车）</strong>' +
+      '<div class="code-block mono"># 1. 零网络请求，先预览本机将要上报的脱敏 JSON\\nnode packages/cli/bin/agy-family.mjs sync --dry-run\\n\\n# 2. 粘贴邀请码加入并开启后台同步\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
+      '<div style="font-size:12px;color:var(--muted)">🔒 隐私承诺：扩展内置 WASM SQLite 仅只读解析数值统计（小时桶、模型、Token 计数），绝不接触 Prompt、回复、代码路径或 Google 账号凭据；IDE 内随时可点「查看最近上报 JSON」逐字节核验。</div>';
+  } else {
+    el.innerHTML =
+      '<div class="step-box"><strong>Option 1: Antigravity Desktop IDE Extension (Recommended · Zero CLI)</strong>' +
+      '<ol style="margin:6px 0 0 18px;color:var(--muted)">' +
+      '<li>Download the latest <code>agy-family-*.vsix</code> from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a>;</li>' +
+      '<li>Install it via <code>Extensions: Install from VSIX...</code> in Antigravity IDE or VS Code;</li>' +
+      '<li>Click <strong>Join agy-family</strong> in the bottom-right status bar and paste your <code>agyfam://join?d=...</code> invite code.</li>' +
+      '</ol></div>' +
+      '<div class="step-box"><strong>Option 2: Lightweight CLI</strong>' +
+      '<div class="code-block mono"># 1. Audit exact sanitized JSON locally (zero network)\\nnode packages/cli/bin/agy-family.mjs sync --dry-run\\n\\n# 2. Join with your invite code & sync\\nnode packages/cli/bin/agy-family.mjs join "agyfam://join?d=..."\\nnode packages/cli/bin/agy-family.mjs sync --watch</div></div>' +
+      '<div style="font-size:12px;color:var(--muted)">🔒 Privacy guarantee: only read-only numeric SQLite step metadata is scanned. Prompts, replies, file paths, and Google credentials never leave your device.</div>';
+  }
 }
 
 async function fetchBoard() {
@@ -456,11 +619,63 @@ async function fetchBoard() {
       '<div class="gate"><h2>' + esc(lang === 'zh' ? '需要车队查看码' : 'Board View Key Required') +
       '</h2><p style="color:var(--muted);margin:8px 0 14px">' + esc(lang === 'zh' ? '该家庭组看板已开启查看密码保护。' : 'This board is protected by a shared view key.') +
       '</p><div class="field"><input id="vk" type="password" placeholder="View Key" /></div>' +
-      '<button class="btn btn-primary" onclick="localStorage.setItem(\\'agf_view_key\\',document.getElementById(\\'vk\\').value);location.reload()">OK</button></div>';
+      '<button class="btn btn-primary" id="vkSubmit">OK</button></div>';
+    document.getElementById('vkSubmit').addEventListener('click', () => {
+      const v = document.getElementById('vk').value.trim();
+      localStorage.setItem('agf_view_key', v);
+      location.reload();
+    });
     return;
   }
   const data = await res.json();
   renderBoard(data);
+  if (expandedMemberId) {
+    loadMemberDetail(expandedMemberId);
+  }
+}
+
+async function loadMemberDetail(memberId) {
+  const box = document.getElementById('detail-cell-' + memberId);
+  if (!box) return;
+  box.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '加载成员明细中...' : 'Loading member details...') + '</div>';
+  const qs = new URLSearchParams({ period });
+  if (urlKey) qs.set('key', urlKey);
+  try {
+    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString());
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    const caps = d.caps || {};
+    const capItem = (lbl, used, cap, pct, st) =>
+      '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px"><span>' + esc(lbl) + '</span><span class="mono">' + fmtUsd(used) + ' / ' + fmtUsd(cap) + ' (' + pct + '%)</span></div>' +
+      '<div class="bar-track" style="width:100%;height:6px;margin-top:4px"><div class="bar-fill ' + esc(st) + '" style="width:' + Math.min(100, pct || 0) + '%"></div></div></div>';
+
+    const maxD = Math.max(0.01, ...(d.daily7d || []).map((x) => x.usd));
+    const bars7d = (d.daily7d || []).map((x) =>
+      '<div class="mini-bar-col" title="' + esc(x.label) + ' · ' + fmtUsd(x.usd) + '"><div class="mini-bar" style="height:' + Math.max(4, Math.round((x.usd / maxD) * 100)) + '%;opacity:' + (x.usd > 0 ? '0.9' : '0.18') + '"></div><span style="font-size:9.5px;color:var(--dim)" class="mono">' + esc(x.label.slice(3)) + '</span></div>'
+    ).join('');
+
+    const modRows = (d.modelBreakdown || []).length
+      ? d.modelBreakdown.slice(0, 6).map((m) =>
+          '<div class="model-row" style="font-size:12px;margin-bottom:5px"><span>' + esc(m.model) + (m.isEstimated ? ' <span class="pill est">est.</span>' : '') + '</span><span class="mono">' + fmtUsd(m.usd) + ' (' + m.sharePct + '%)</span></div>'
+        ).join('')
+      : '<div style="font-size:12px;color:var(--dim)">' + (lang === 'zh' ? '该窗口暂无模型消耗' : 'No models in this window') + '</div>';
+
+    box.innerHTML =
+      '<div class="detail-grid">' +
+        '<div class="detail-box"><h4>' + (lang === 'zh' ? '三档约定上限进度' : 'Agreed Cap Guardrails') + '</h4>' +
+          capItem(lang === 'zh' ? '今日' : 'Daily', caps.dailyUsedUsd, caps.dailyCapUsd, caps.dailyPct, caps.dailyStatus) +
+          capItem(lang === 'zh' ? '近 7 天' : '7 Days', caps.weeklyUsedUsd, caps.weeklyCapUsd, caps.weeklyPct, caps.weeklyStatus) +
+          capItem(lang === 'zh' ? '本周期' : 'Cycle', caps.cycleUsedUsd, caps.cycleCapUsd, caps.cyclePct, caps.cycleStatus) +
+        '</div>' +
+        '<div class="detail-box"><h4>' + (lang === 'zh' ? '近 7 天每日走势' : '7-Day Daily Trend') + '</h4>' +
+          '<div class="mini-bars">' + bars7d + '</div>' +
+          '<div style="font-size:11.5px;color:var(--dim);margin-top:8px" class="mono">IDE ' + fmtUsd(d.sources?.desktopUsd) + ' · CLI ' + fmtUsd(d.sources?.cliUsd) + ' · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' devices') + '</div>' +
+        '</div>' +
+        '<div class="detail-box"><h4>' + (lang === 'zh' ? '模型消耗明细' : 'Model Breakdown') + '</h4>' + modRows + '</div>' +
+      '</div>';
+  } catch (e) {
+    box.innerHTML = '<div style="font-size:12px;color:var(--danger)">' + esc(e.message) + '</div>';
+  }
 }
 
 function renderBoard(d) {
@@ -469,8 +684,8 @@ function renderBoard(d) {
   document.getElementById('updatedLine').textContent = (lang === 'zh' ? '更新于 ' : 'Updated ') + new Date(d.generatedAt).toLocaleTimeString();
   document.getElementById('rulesLine').textContent =
     lang === 'zh'
-      ? '默认约定上限：日 ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' · 周 ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' · 周期 ' + fmtUsd(d.rules.defaultCycleCapUsd) + '（每月 ' + d.rules.cycleResetDay + ' 日重置 · ' + d.rules.warnPct + '% 预警）'
-      : 'Default caps: Daily ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' · Weekly ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' · Cycle ' + fmtUsd(d.rules.defaultCycleCapUsd) + ' (resets day ' + d.rules.cycleResetDay + ', warn @ ' + d.rules.warnPct + '%)';
+      ? '默认约定上限：日 ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' · 周 ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' · 周期 ' + fmtUsd(d.rules.defaultCycleCapUsd) + '（每月 ' + d.rules.cycleResetDay + ' 日重置 · ' + d.rules.warnPct + '% 预警 · 点击行查看明细）'
+      : 'Default caps: Daily ' + fmtUsd(d.rules.defaultDailyCapUsd) + ' · Weekly ' + fmtUsd(d.rules.defaultWeeklyCapUsd) + ' · Cycle ' + fmtUsd(d.rules.defaultCycleCapUsd) + ' (resets day ' + d.rules.cycleResetDay + ', warn @ ' + d.rules.warnPct + '% · click row for details)';
 
   // Reconciliation banner
   const rec = d.creditsReconciliation || {};
@@ -531,17 +746,24 @@ function renderBoard(d) {
     tbody.innerHTML = d.members.map((m) => {
       const barW = Math.min(100, m.capPct || 0);
       const statusText = t(m.capStatus);
+      const isExpanded = expandedMemberId === m.id;
       const srcPills = [];
       if (m.sources.desktopUsd > 0) srcPills.push('<span class="pill">IDE ' + fmtUsd(m.sources.desktopUsd) + '</span>');
       if (m.sources.cliUsd > 0) srcPills.push('<span class="pill">CLI ' + fmtUsd(m.sources.cliUsd) + '</span>');
-      const modelPills = (m.topModels || []).slice(0, 2).map((x) => '<span class="pill">' + esc(x.model) + '</span>').join('');
-      return '<tr>' +
-        '<td><div class="member-cell"><span class="avatar" style="background:' + esc(m.color) + '"></span><div><div class="member-name">' + esc(m.name) + '</div><div class="heartbeat"><span class="dot ' + (m.online ? 'on' : 'off') + '"></span>' + esc(m.online ? t('online') : t('offline')) + ' · ' + esc(fmtAgo(m.lastSeenAt)) + '</div></div></div></td>' +
+      const modelPills = (m.topModels || []).slice(0, 2).map((x) =>
+        '<span class="pill' + (x.isEstimated ? ' est' : '') + '">' + esc(x.model) + (x.isEstimated ? ' est.' : '') + '</span>'
+      ).join('');
+      let rowHtml = '<tr class="member-row" data-member-id="' + esc(m.id) + '">' +
+        '<td><div class="member-cell"><span class="avatar" style="background:' + esc(m.color) + '"></span><div><div class="member-name"><span class="chev' + (isExpanded ? ' open' : '') + '">▶</span>' + esc(m.name) + '</div><div class="heartbeat"><span class="dot ' + (m.online ? 'on' : 'off') + '"></span>' + esc(m.online ? t('online') : t('offline')) + ' · ' + esc(fmtAgo(m.lastSeenAt)) + '</div></div></div></td>' +
         '<td class="mono"><strong>' + fmtUsd(m.usedUsd) + '</strong><div style="font-size:11.5px;color:var(--dim)">' + m.sharePct + '% ' + (lang === 'zh' ? '占比' : 'share') + '</div></td>' +
-        '<td><div style="display:flex;align-items:center;gap:8px"><div class="bar-track"><div class="bar-fill ' + m.capStatus + '" style="width:' + barW + '%"></div></div><span class="pill ' + m.capStatus + '">' + esc(statusText) + '</span></div><div class="mono" style="font-size:11.5px;color:var(--dim);margin-top:4px">' + (m.capUsd > 0 ? m.capPct + '% · ' + fmtUsd(m.usedUsd) + ' / ' + fmtUsd(m.capUsd) : '—') + '</div></td>' +
+        '<td><div style="display:flex;align-items:center;gap:8px"><div class="bar-track"><div class="bar-fill ' + esc(m.capStatus) + '" style="width:' + barW + '%"></div></div><span class="pill ' + esc(m.capStatus) + '">' + esc(statusText) + '</span></div><div class="mono" style="font-size:11.5px;color:var(--dim);margin-top:4px">' + (m.capUsd > 0 ? m.capPct + '% · ' + fmtUsd(m.usedUsd) + ' / ' + fmtUsd(m.capUsd) : '—') + '</div></td>' +
         '<td class="mono">' + fmtTok(m.usedTokens) + '<div style="font-size:11.5px;color:var(--dim)">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.deviceCount > 1 ? ' · ' + m.deviceCount + (lang === 'zh' ? ' 台设备' : ' devices') : '') + '</div></td>' +
         '<td>' + srcPills.join('') + modelPills + '</td>' +
       '</tr>';
+      if (isExpanded) {
+        rowHtml += '<tr class="detail-row"><td colspan="5" id="detail-cell-' + esc(m.id) + '"></td></tr>';
+      }
+      return rowHtml;
     }).join('');
   }
 
@@ -561,7 +783,7 @@ function renderBoard(d) {
     ml.innerHTML = '<div style="color:var(--dim);font-size:12.5px">' + (lang === 'zh' ? '当前时间窗口暂无模型记录' : 'No model usage in this window yet') + '</div>';
   } else {
     ml.innerHTML = d.modelBreakdown.slice(0, 6).map((m) =>
-      '<div><div class="model-row"><span>' + esc(m.model) + '</span><span class="mono">' + fmtUsd(m.usd) + ' <span style="color:var(--dim)">(' + m.sharePct + '%)</span></span></div><div class="bar-track" style="width:100%;margin-top:5px;height:6px"><div class="bar-fill ok" style="width:' + Math.min(100, m.sharePct) + '%;background:var(--accent)"></div></div></div>'
+      '<div><div class="model-row"><span>' + esc(m.model) + (m.isEstimated ? ' <span class="pill est">est.</span>' : '') + '</span><span class="mono">' + fmtUsd(m.usd) + ' <span style="color:var(--dim)">(' + m.sharePct + '%)</span></span></div><div class="bar-track" style="width:100%;margin-top:5px;height:6px"><div class="bar-fill ok" style="width:' + Math.min(100, m.sharePct) + '%;background:var(--accent)"></div></div></div>'
     ).join('');
   }
 }
@@ -577,10 +799,30 @@ async function adminReq(path, opts = {}) {
   return json;
 }
 
+function showInvite(uri, name) {
+  latestInviteUri = uri;
+  const box = document.getElementById('newInviteOut');
+  box.style.display = 'block';
+  box.innerHTML =
+    '<div style="margin-bottom:6px;color:var(--accent)"><strong>' + esc(name) + '</strong> — ' +
+    (lang === 'zh' ? '专属邀请码（仅显示一次，发给车友粘贴到扩展即可）' : 'Invite code (shown once — send to member)') + '</div>' +
+    '<div id="inviteUriText">' + esc(uri) + '</div>' +
+    '<button class="btn btn-sm" id="copyInviteBtn" style="margin-top:8px">' + esc(t('copyInvite')) + '</button>';
+  document.getElementById('copyInviteBtn').addEventListener('click', async (ev) => {
+    try {
+      await copyText(latestInviteUri);
+      ev.currentTarget.textContent = t('copied');
+    } catch {
+      ev.currentTarget.textContent = 'Select & Copy';
+    }
+  });
+}
+
 async function loadAdmin() {
   const data = await adminReq('/api/admin/overview');
   document.getElementById('adminAuthBox').style.display = 'none';
   document.getElementById('adminContent').style.display = 'block';
+  document.getElementById('adminLockBtn').style.display = 'inline-block';
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
   document.getElementById('setDefDaily').value = data.settings.defaultDailyCapUsd ?? 10;
@@ -589,40 +831,171 @@ async function loadAdmin() {
   document.getElementById('setResetDay').value = data.settings.cycleResetDay ?? 1;
   document.getElementById('setWarnPct').value = data.settings.warnPct ?? 80;
   document.getElementById('setOfflineHrs').value = data.settings.offlineAlertHours ?? 48;
+  const tzSel = document.getElementById('setTimezone');
+  const tzVal = String(data.settings.timezoneOffsetMin ?? 480);
+  if (!Array.from(tzSel.options).some((o) => o.value === tzVal)) {
+    const opt = document.createElement('option');
+    opt.value = tzVal;
+    opt.textContent = 'UTC' + (Number(tzVal) >= 0 ? '+' : '') + (Number(tzVal) / 60);
+    tzSel.appendChild(opt);
+  }
+  tzSel.value = tzVal;
+  document.getElementById('setCreditsPerUsd').value = data.settings.creditsPerUsd ?? 100;
+  document.getElementById('setViewKey').value = data.settings.boardViewKey || '';
+  document.getElementById('setWebhookType').value = data.settings.webhookType || 'auto';
   document.getElementById('setWebhookUrl').value = data.settings.webhookUrl || '';
 
+  adminMembersCache = data.members || [];
   const list = document.getElementById('adminMemberList');
-  if (!data.members.length) {
+  if (!adminMembersCache.length) {
     list.innerHTML = '<div style="color:var(--dim);font-size:12px">' + (lang === 'zh' ? '暂无成员' : 'No members') + '</div>';
   } else {
-    list.innerHTML = data.members.map((m) =>
-      '<div class="member-admin-row"><div><span class="avatar" style="background:' + esc(m.color) + ';display:inline-block;margin-right:7px"></span><strong>' + esc(m.name) + '</strong><div style="font-size:11px;color:var(--dim)">' + fmtAgo(m.last_seen_at) + '</div></div>' +
-      '<div style="display:flex;gap:6px"><button class="btn" onclick="rotateMember(\\'' + esc(m.id) + '\\')">' + esc(t('rotate')) + '</button><button class="btn btn-danger" onclick="deleteMember(\\'' + esc(m.id) + '\\')">' + esc(t('del')) + '</button></div></div>'
+    list.innerHTML = adminMembersCache.map((m) => {
+      const paused = !m.active;
+      const capHint = [
+        m.daily_cap_usd != null ? 'D:$' + m.daily_cap_usd : '',
+        m.weekly_cap_usd != null ? 'W:$' + m.weekly_cap_usd : '',
+        m.cycle_cap_usd != null ? 'C:$' + m.cycle_cap_usd : '',
+      ].filter(Boolean).join(' · ');
+      return '<div class="member-admin-card" data-mid="' + esc(m.id) + '">' +
+        '<div class="member-admin-row">' +
+          '<div><span class="avatar" style="background:' + esc(m.color) + ';display:inline-block;margin-right:7px"></span><strong>' + esc(m.name) + '</strong>' +
+          (paused ? ' <span class="pill warn">' + esc(t('pausedTag')) + '</span>' : '') +
+          '<div style="font-size:11px;color:var(--dim)" class="mono">' + esc(fmtAgo(m.last_seen_at)) + (capHint ? ' · ' + esc(capHint) : '') + '</div></div>' +
+          '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
+            '<button class="btn btn-sm" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
+            '<button class="btn btn-sm" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
+            '<button class="btn btn-sm" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
+            '<button class="btn btn-sm btn-danger" data-act="delete" data-id="' + esc(m.id) + '">' + esc(t('del')) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="member-edit-form" id="edit-form-' + esc(m.id) + '">' +
+          '<div class="row-2">' +
+            '<div class="field"><label>' + esc(t('name')) + '</label><input data-f="name" value="' + esc(m.name) + '" /></div>' +
+            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#38bdf8') + '" style="height:35px;padding:3px;" /></div>' +
+          '</div>' +
+          '<div class="row-3">' +
+            '<div class="field"><label>' + esc(t('dailyCap')) + '</label><input data-f="daily" type="number" step="0.5" placeholder="默认" value="' + (m.daily_cap_usd ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('weeklyCap')) + '</label><input data-f="weekly" type="number" step="1" placeholder="默认" value="' + (m.weekly_cap_usd ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('cycleCap')) + '</label><input data-f="cycle" type="number" step="5" placeholder="默认" value="' + (m.cycle_cap_usd ?? '') + '" /></div>' +
+          '</div>' +
+          '<div style="display:flex;gap:6px">' +
+            '<button class="btn btn-sm btn-primary" data-act="save-edit" data-id="' + esc(m.id) + '">' + esc(t('saveMember')) + '</button>' +
+            '<button class="btn btn-sm" data-act="cancel-edit" data-id="' + esc(m.id) + '">' + esc(t('cancel')) + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  // Render credits snapshots history
+  const snaps = data.snapshots || [];
+  const snapEl = document.getElementById('adminSnapshotsList');
+  if (!snaps.length) {
+    snapEl.innerHTML = '<div style="font-size:12px;color:var(--dim)">' + (lang === 'zh' ? '暂无水位记录' : 'No snapshots recorded yet') + '</div>';
+  } else {
+    snapEl.innerHTML = snaps.slice(0, 8).map((s) =>
+      '<div class="log-row"><div><strong class="mono">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' · ' + esc(s.note) : '') +
+      '<div style="font-size:11px;color:var(--dim)">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
+      '<button class="btn btn-sm btn-danger" data-del-snap="' + esc(s.id) + '">✕</button></div>'
+    ).join('');
+  }
+
+  // Render recent alert log
+  const alerts = data.alerts || [];
+  const alertEl = document.getElementById('adminAlertsList');
+  if (!alerts.length) {
+    alertEl.innerHTML = '<div style="font-size:12px;color:var(--dim)">' + (lang === 'zh' ? '暂无告警记录' : 'No alerts fired yet') + '</div>';
+  } else {
+    alertEl.innerHTML = alerts.slice(0, 10).map((a) =>
+      '<div class="log-row"><div><div style="font-weight:600">' + esc(a.summary) + '</div><div style="font-size:11px;color:var(--dim)" class="mono">' + esc(a.kind) + ' · ' + esc(new Date(a.sent_at).toLocaleString()) + '</div></div></div>'
     ).join('');
   }
 }
 
-window.rotateMember = async (id) => {
-  const res = await adminReq('/api/admin/members/' + encodeURIComponent(id) + '/rotate', { method: 'POST' });
-  showInvite(res.inviteUri, res.member.name);
-};
+// Event delegation for leaderboard row drill-down
+document.getElementById('memberRows').addEventListener('click', (e) => {
+  const row = e.target.closest('tr.member-row');
+  if (!row) return;
+  const id = row.getAttribute('data-member-id');
+  if (!id) return;
+  expandedMemberId = expandedMemberId === id ? null : id;
+  fetchBoard();
+});
 
-window.deleteMember = async (id) => {
-  if (!confirm(lang === 'zh' ? '确认移除该成员并清空其统计数据？' : 'Remove this member and their usage buckets?')) return;
-  await adminReq('/api/admin/members/' + encodeURIComponent(id), { method: 'DELETE' });
+// Event delegation for admin member actions
+document.getElementById('adminMemberList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.getAttribute('data-act');
+  const id = btn.getAttribute('data-id');
+  if (!id) return;
+
+  if (act === 'edit') {
+    const form = document.getElementById('edit-form-' + id);
+    if (form) form.classList.toggle('open');
+    return;
+  }
+  if (act === 'cancel-edit') {
+    const form = document.getElementById('edit-form-' + id);
+    if (form) form.classList.remove('open');
+    return;
+  }
+  if (act === 'save-edit') {
+    const form = document.getElementById('edit-form-' + id);
+    if (!form) return;
+    const val = (f) => form.querySelector('[data-f="' + f + '"]').value;
+    const numOrNull = (f) => { const v = val(f); return v === '' ? null : Number(v); };
+    await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: val('name').trim(),
+        color: val('color'),
+        dailyCapUsd: numOrNull('daily'),
+        weeklyCapUsd: numOrNull('weekly'),
+        cycleCapUsd: numOrNull('cycle'),
+      }),
+    });
+    await loadAdmin();
+    await fetchBoard();
+    return;
+  }
+  if (act === 'toggle') {
+    const isActive = btn.getAttribute('data-active') === '1';
+    await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      body: JSON.stringify({ active: !isActive }),
+    });
+    await loadAdmin();
+    await fetchBoard();
+    return;
+  }
+  if (act === 'rotate') {
+    const res = await adminReq('/api/admin/members/' + encodeURIComponent(id) + '/rotate', { method: 'POST' });
+    showInvite(res.inviteUri, res.member.name);
+    return;
+  }
+  if (act === 'delete') {
+    if (!confirm(lang === 'zh' ? '确认移除该成员并清空其统计数据？' : 'Remove this member and their usage buckets?')) return;
+    await adminReq('/api/admin/members/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (expandedMemberId === id) expandedMemberId = null;
+    await loadAdmin();
+    await fetchBoard();
+  }
+});
+
+// Delete mistyped credits snapshot
+document.getElementById('adminSnapshotsList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-del-snap]');
+  if (!btn) return;
+  const id = btn.getAttribute('data-del-snap');
+  if (!confirm(lang === 'zh' ? '删除这条水位记录？' : 'Delete this credits snapshot?')) return;
+  await adminReq('/api/admin/credits/' + encodeURIComponent(id), { method: 'DELETE' });
   await loadAdmin();
   await fetchBoard();
-};
+});
 
-function showInvite(uri, name) {
-  const box = document.getElementById('newInviteOut');
-  box.style.display = 'block';
-  box.innerHTML = '<div style="margin-bottom:6px;color:var(--accent)"><strong>' + esc(name) + '</strong> — ' + (lang === 'zh' ? '专属邀请码（仅显示一次，发给车友粘贴到扩展即可）' : 'Invite code (shown once — send to member)') + '</div>' +
-    '<div>' + esc(uri) + '</div>' +
-    '<button class="btn" style="margin-top:8px" onclick="navigator.clipboard.writeText(' + JSON.stringify(uri) + ');this.textContent=\\'' + esc(t('copied')) + '\\'">' + esc(t('copyInvite')) + '</button>';
-}
-
-// Event wiring
+// Top controls wiring
 document.querySelectorAll('#periodTabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#periodTabs button').forEach((b) => b.classList.remove('active'));
@@ -630,6 +1003,21 @@ document.querySelectorAll('#periodTabs button').forEach((btn) => {
     period = btn.dataset.p;
     fetchBoard();
   });
+});
+document.getElementById('exportCsvBtn').addEventListener('click', () => {
+  const qs = new URLSearchParams({ period });
+  if (urlKey) qs.set('key', urlKey);
+  location.href = '/api/board/export.csv?' + qs.toString();
+});
+document.getElementById('guideBtn').addEventListener('click', () => {
+  renderGuideBody();
+  document.getElementById('guideOverlay').classList.add('open');
+});
+document.getElementById('closeGuide').addEventListener('click', () => {
+  document.getElementById('guideOverlay').classList.remove('open');
+});
+document.getElementById('guideOverlay').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) document.getElementById('guideOverlay').classList.remove('open');
 });
 document.getElementById('langBtn').addEventListener('click', () => {
   lang = lang === 'zh' ? 'en' : 'zh';
@@ -649,6 +1037,14 @@ document.getElementById('adminBtn').addEventListener('click', () => {
 document.getElementById('closeAdmin').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.remove('open');
 });
+document.getElementById('adminLockBtn').addEventListener('click', () => {
+  adminKey = '';
+  sessionStorage.removeItem('agf_admin_key');
+  document.getElementById('adminContent').style.display = 'none';
+  document.getElementById('adminAuthBox').style.display = 'block';
+  document.getElementById('adminLockBtn').style.display = 'none';
+  document.getElementById('adminKeyInput').value = '';
+});
 document.getElementById('adminLoginBtn').addEventListener('click', async () => {
   adminKey = document.getElementById('adminKeyInput').value.trim();
   document.getElementById('adminAuthErr').textContent = '';
@@ -659,6 +1055,9 @@ document.getElementById('adminLoginBtn').addEventListener('click', async () => {
     adminKey = '';
     document.getElementById('adminAuthErr').textContent = e.message;
   }
+});
+document.getElementById('adminKeyInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('adminLoginBtn').click();
 });
 document.getElementById('createMemberBtn').addEventListener('click', async () => {
   const name = document.getElementById('newMemberName').value.trim();
@@ -687,9 +1086,11 @@ document.getElementById('recordCreditsBtn').addEventListener('click', async () =
   document.getElementById('creditsBalance').value = '';
   document.getElementById('creditsNote').value = '';
   document.getElementById('creditsMsg').textContent = lang === 'zh' ? '✓ 已记录并完成对账' : '✓ Snapshot recorded';
+  await loadAdmin();
   await fetchBoard();
 });
 document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+  const nextViewKey = document.getElementById('setViewKey').value.trim();
   await adminReq('/api/admin/settings', {
     method: 'PATCH',
     body: JSON.stringify({
@@ -700,9 +1101,17 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
       cycleResetDay: Number(document.getElementById('setResetDay').value),
       warnPct: Number(document.getElementById('setWarnPct').value),
       offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
+      timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
+      creditsPerUsd: Number(document.getElementById('setCreditsPerUsd').value),
+      boardViewKey: nextViewKey,
+      webhookType: document.getElementById('setWebhookType').value,
       webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
     }),
   });
+  if (nextViewKey) {
+    urlKey = nextViewKey;
+    localStorage.setItem('agf_view_key', nextViewKey);
+  }
   document.getElementById('settingsMsg').textContent = lang === 'zh' ? '✓ 已保存' : '✓ Saved';
   await fetchBoard();
 });

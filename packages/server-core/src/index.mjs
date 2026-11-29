@@ -6,7 +6,9 @@ import { estimateUsageUsd } from '../../core/src/pricing.mjs';
 import { randomId, randomToken, sha256Hex, timingSafeEqualStr } from './crypto.mjs';
 import { ensureSchema } from './schema.mjs';
 import {
+  buildBoardCsv,
   buildBoardPayload,
+  buildMemberDetailPayload,
   computeCreditsReconciliation,
   computeMemberCapsSnapshot,
   loadSettings,
@@ -15,7 +17,9 @@ import {
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert } from './webhooks.mjs';
 
+export const SERVER_VERSION = '0.2.0';
 const MAX_BUCKETS_PER_SYNC = 1000;
+const BATCH_CHUNK_SIZE = 50;
 const ALLOWED_SETTINGS_KEYS = new Set([
   'boardTitle',
   'defaultDailyCapUsd',
@@ -31,6 +35,13 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'boardViewKey',
 ]);
 
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function jsonRes(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -38,7 +49,7 @@ function jsonRes(body, status = 200, extraHeaders = {}) {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key, X-View-Key',
       'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
       ...extraHeaders,
     },
@@ -58,12 +69,12 @@ function htmlRes(html, status = 200) {
 
 async function readJsonBody(request, maxBytes = 512 * 1024) {
   const text = await request.text();
-  if (text.length > maxBytes) throw new Error('Request payload too large.');
+  if (text.length > maxBytes) throw new HttpError(413, 'Request payload too large.');
   if (!text.trim()) return {};
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error('Malformed JSON body.');
+    throw new HttpError(400, 'Malformed JSON body.');
   }
 }
 
@@ -78,6 +89,39 @@ function inferPublicOrigin(request, configBaseUrl) {
   const u = new URL(request.url);
   return `${u.protocol}//${u.host}`;
 }
+
+async function runBatchedWrites(db, statements) {
+  if (!statements.length) return;
+  if (typeof db.batch === 'function') {
+    for (let i = 0; i < statements.length; i += BATCH_CHUNK_SIZE) {
+      await db.batch(statements.slice(i, i + BATCH_CHUNK_SIZE));
+    }
+    return;
+  }
+  for (const s of statements) {
+    await db.run(s.sql, s.params);
+  }
+}
+
+const UPSERT_BUCKET_SQL = `INSERT INTO usage_buckets
+  (member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT (member_id, device_id, bucket_hour_ms, source, model)
+ DO UPDATE SET
+   input_tokens = excluded.input_tokens,
+   output_tokens = excluded.output_tokens,
+   cache_read_tokens = excluded.cache_read_tokens,
+   thinking_tokens = excluded.thinking_tokens,
+   steps = excluded.steps,
+   est_usd = excluded.est_usd,
+   updated_at = excluded.updated_at
+ WHERE
+   usage_buckets.input_tokens != excluded.input_tokens OR
+   usage_buckets.output_tokens != excluded.output_tokens OR
+   usage_buckets.cache_read_tokens != excluded.cache_read_tokens OR
+   usage_buckets.thinking_tokens != excluded.thinking_tokens OR
+   usage_buckets.steps != excluded.steps OR
+   usage_buckets.est_usd != excluded.est_usd`;
 
 export function createApp({
   db,
@@ -114,6 +158,14 @@ export function createApp({
     return null;
   }
 
+  async function requireViewKeyIfEnabled(request, url, settings) {
+    if (!settings.boardViewKey) return null;
+    const providedKey = url.searchParams.get('key') || request.headers.get('x-view-key') || '';
+    const ok = await timingSafeEqualStr(providedKey, settings.boardViewKey);
+    if (!ok) return jsonRes({ error: 'View key required.' }, 401);
+    return null;
+  }
+
   return async function fetch(request) {
     if (request.method === 'OPTIONS') {
       return jsonRes({ ok: true }, 204);
@@ -127,7 +179,7 @@ export function createApp({
     try {
       // Health check
       if (request.method === 'GET' && path === '/health') {
-        return jsonRes({ ok: true, version: '0.1.0', runtime, time: now });
+        return jsonRes({ ok: true, version: SERVER_VERSION, runtime, time: now });
       }
 
       // Public Transparent Dashboard UI
@@ -139,16 +191,49 @@ export function createApp({
       // Public Board JSON
       if (request.method === 'GET' && path === '/api/board') {
         const settings = await loadSettings(db, envDefaults);
-        if (settings.boardViewKey) {
-          const providedKey = url.searchParams.get('key') || request.headers.get('x-view-key') || '';
-          const ok = await timingSafeEqualStr(providedKey, settings.boardViewKey);
-          if (!ok) return jsonRes({ error: 'View key required.' }, 401);
-        }
+        const viewErr = await requireViewKeyIfEnabled(request, url, settings);
+        if (viewErr) return viewErr;
         const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
           ? url.searchParams.get('period')
           : 'today';
         const board = await buildBoardPayload(db, { period, envDefaults, now });
         return jsonRes(board);
+      }
+
+      // Public Board CSV Settlement Export
+      if (request.method === 'GET' && path === '/api/board/export.csv') {
+        const settings = await loadSettings(db, envDefaults);
+        const viewErr = await requireViewKeyIfEnabled(request, url, settings);
+        if (viewErr) return viewErr;
+        const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
+          ? url.searchParams.get('period')
+          : 'cycle';
+        const board = await buildBoardPayload(db, { period, envDefaults, now });
+        const csv = buildBoardCsv(board);
+        return new Response(csv, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="agy-family-${period}.csv"`,
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
+      }
+
+      // Public Per-Member Drill-Down Detail
+      const boardMemberMatch = path.match(/^\/api\/board\/member\/([^/]+)$/);
+      if (request.method === 'GET' && boardMemberMatch) {
+        const settings = await loadSettings(db, envDefaults);
+        const viewErr = await requireViewKeyIfEnabled(request, url, settings);
+        if (viewErr) return viewErr;
+        const memberId = decodeURIComponent(boardMemberMatch[1]);
+        const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
+          ? url.searchParams.get('period')
+          : 'today';
+        const detail = await buildMemberDetailPayload(db, memberId, { period, envDefaults, now });
+        if (!detail) return jsonRes({ error: 'Member not found.' }, 404);
+        return jsonRes(detail);
       }
 
       // Member Usage Sync (Bearer member token)
@@ -170,7 +255,7 @@ export function createApp({
 
         const maxAllowedTs = now + 24 * 60 * 60 * 1000;
         const minAllowedTs = now - 400 * 24 * 60 * 60 * 1000;
-        let accepted = 0;
+        const writeStmts = [];
 
         for (const b of buckets) {
           if (!b || typeof b !== 'object') continue;
@@ -186,29 +271,20 @@ export function createApp({
           const steps = Math.max(0, Math.floor(Number(b.steps) || 0));
           if (inputTokens + outputTokens + cacheReadTokens + steps === 0) continue;
 
-          // Server recomputes est_usd from trusted pricing table so clients cannot fake low $ values.
+          // Server recomputes est_usd from trusted pricing table (including fallback for unknown enums)
+          // so clients cannot spoof artificially low USD totals.
           const serverEstUsd = estimateUsageUsd({
             model,
             input: inputTokens,
             output: outputTokens,
             cacheRead: cacheReadTokens,
+            fallback: true,
           });
           const estUsd = serverEstUsd > 0 ? serverEstUsd : Math.max(0, roundUsd(b.estUsd || 0));
 
-          await db.run(
-            `INSERT INTO usage_buckets
-              (member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (member_id, device_id, bucket_hour_ms, source, model)
-             DO UPDATE SET
-               input_tokens = excluded.input_tokens,
-               output_tokens = excluded.output_tokens,
-               cache_read_tokens = excluded.cache_read_tokens,
-               thinking_tokens = excluded.thinking_tokens,
-               steps = excluded.steps,
-               est_usd = excluded.est_usd,
-               updated_at = excluded.updated_at`,
-            [
+          writeStmts.push({
+            sql: UPSERT_BUCKET_SQL,
+            params: [
               member.id,
               deviceId,
               normalizedHour,
@@ -222,56 +298,64 @@ export function createApp({
               estUsd,
               now,
             ],
-          );
-          accepted += 1;
+          });
         }
 
         const clientKind = body.client?.kind === 'extension' ? 'extension' : 'cli';
         const clientVersion = String(body.client?.version || '').slice(0, 24);
-        await db.run(
-          'UPDATE members SET last_seen_at = ?, last_client_kind = ?, last_client_version = ? WHERE id = ?',
-          [now, clientKind, clientVersion, member.id],
-        );
+        writeStmts.push({
+          sql: 'UPDATE members SET last_seen_at = ?, last_client_kind = ?, last_client_version = ? WHERE id = ?',
+          params: [now, clientKind, clientVersion, member.id],
+        });
+
+        await runBatchedWrites(db, writeStmts);
+        const accepted = writeStmts.length - 1;
 
         const settings = await loadSettings(db, envDefaults);
         const capSnap = await computeMemberCapsSnapshot(db, member, settings, now);
 
-        // Fire deduped cap alerts when crossing warnPct (80%) or 100%
-        if (capSnap.dailyStatus === 'over') {
-          await sendDedupedAlert({
-            db,
-            alertKey: `cap:daily:${member.id}:${capSnap.dateKey}:over`,
-            kind: 'cap.daily.over',
-            title: `[${settings.boardTitle}] 日约定上限已超`,
-            message: `${member.name} 今日已消耗 $${capSnap.dailyUsedUsd.toFixed(2)} / $${capSnap.dailyCapUsd.toFixed(2)} (${capSnap.dailyPct}%)`,
-            settings,
-            payload: { memberName: member.name, ...capSnap },
-            now,
-            fetchFn,
-          });
-        } else if (capSnap.dailyStatus === 'warn') {
-          await sendDedupedAlert({
-            db,
-            alertKey: `cap:daily:${member.id}:${capSnap.dateKey}:warn`,
-            kind: 'cap.daily.warn',
-            title: `[${settings.boardTitle}] 日约定上限预警`,
-            message: `${member.name} 今日已用 $${capSnap.dailyUsedUsd.toFixed(2)} / $${capSnap.dailyCapUsd.toFixed(2)} (${capSnap.dailyPct}%)`,
-            settings,
-            payload: { memberName: member.name, ...capSnap },
-            now,
-            fetchFn,
-          });
-        }
+        // Fire deduped cap alerts across daily, weekly, and cycle scopes
+        const capAlerts = [
+          {
+            status: capSnap.dailyStatus,
+            scope: 'daily',
+            keySuffix: capSnap.dateKey,
+            labelZh: '日约定上限',
+            used: capSnap.dailyUsedUsd,
+            cap: capSnap.dailyCapUsd,
+            pct: capSnap.dailyPct,
+          },
+          {
+            status: capSnap.weeklyStatus,
+            scope: 'weekly',
+            keySuffix: capSnap.weekKey,
+            labelZh: '近 7 天约定上限',
+            used: capSnap.weeklyUsedUsd,
+            cap: capSnap.weeklyCapUsd,
+            pct: capSnap.weeklyPct,
+          },
+          {
+            status: capSnap.cycleStatus,
+            scope: 'cycle',
+            keySuffix: capSnap.cycleKey,
+            labelZh: '本周期约定上限',
+            used: capSnap.cycleUsedUsd,
+            cap: capSnap.cycleCapUsd,
+            pct: capSnap.cyclePct,
+          },
+        ];
 
-        if (capSnap.cycleStatus === 'over') {
+        for (const ca of capAlerts) {
+          if (ca.status !== 'over' && ca.status !== 'warn') continue;
+          const isOver = ca.status === 'over';
           await sendDedupedAlert({
             db,
-            alertKey: `cap:cycle:${member.id}:${capSnap.cycleKey}:over`,
-            kind: 'cap.cycle.over',
-            title: `[${settings.boardTitle}] 本周期约定上限已超`,
-            message: `${member.name} 本周期已消耗 $${capSnap.cycleUsedUsd.toFixed(2)} / $${capSnap.cycleCapUsd.toFixed(2)} (${capSnap.cyclePct}%)`,
+            alertKey: `cap:${ca.scope}:${member.id}:${ca.keySuffix}:${ca.status}`,
+            kind: `cap.${ca.scope}.${ca.status}`,
+            title: `[${settings.boardTitle}] ${ca.labelZh}${isOver ? '已超' : '预警'}`,
+            message: `${member.name} ${ca.labelZh}已消耗 $${ca.used.toFixed(2)} / $${ca.cap.toFixed(2)} (${ca.pct}%)`,
             settings,
-            payload: { memberName: member.name, ...capSnap },
+            payload: { memberName: member.name, scope: ca.scope, ...capSnap },
             now,
             fetchFn,
           });
@@ -282,6 +366,7 @@ export function createApp({
         return jsonRes({
           ok: true,
           acceptedBuckets: accepted,
+          syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
           syncedAt: now,
           boardUrl: inferPublicOrigin(request, publicBaseUrl),
           member: {
@@ -343,6 +428,7 @@ export function createApp({
             token,
             memberName: name,
             boardTitle: settings.boardTitle,
+            viewKey: settings.boardViewKey || '',
           });
 
           return jsonRes(
@@ -373,6 +459,7 @@ export function createApp({
             token,
             memberName: member.name,
             boardTitle: settings.boardTitle,
+            viewKey: settings.boardViewKey || '',
           });
           return jsonRes({ ok: true, member, token, inviteUri });
         }
@@ -396,26 +483,30 @@ export function createApp({
               'UPDATE members SET name = ?, color = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
               [nextName, nextColor, nextDaily, nextWeekly, nextCycle, nextActive, id],
             );
-            return jsonRes({ ok: true, id, name: nextName });
+            return jsonRes({ ok: true, id, name: nextName, active: Boolean(nextActive) });
           }
 
           if (request.method === 'DELETE') {
-            await db.run('DELETE FROM usage_buckets WHERE member_id = ?', [id]);
-            await db.run('DELETE FROM members WHERE id = ?', [id]);
+            await runBatchedWrites(db, [
+              { sql: 'DELETE FROM usage_buckets WHERE member_id = ?', params: [id] },
+              { sql: 'DELETE FROM members WHERE id = ?', params: [id] },
+            ]);
             return jsonRes({ ok: true, deleted: id });
           }
         }
 
         if (request.method === 'PATCH' && path === '/api/admin/settings') {
           const body = await readJsonBody(request);
+          const stmts = [];
           for (const [k, v] of Object.entries(body || {})) {
             if (!ALLOWED_SETTINGS_KEYS.has(k)) continue;
-            await db.run(
-              `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-               ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-              [k, JSON.stringify(v), now],
-            );
+            stmts.push({
+              sql: `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+              params: [k, JSON.stringify(v), now],
+            });
           }
+          await runBatchedWrites(db, stmts);
           const updated = await loadSettings(db, envDefaults);
           return jsonRes({ ok: true, settings: updated });
         }
@@ -455,6 +546,13 @@ export function createApp({
           return jsonRes({ ok: true, id, balance, note, recordedAt: now, reconciliation }, 201);
         }
 
+        const creditDeleteMatch = path.match(/^\/api\/admin\/credits\/([^/]+)$/);
+        if (request.method === 'DELETE' && creditDeleteMatch) {
+          const id = decodeURIComponent(creditDeleteMatch[1]);
+          await db.run('DELETE FROM credit_snapshots WHERE id = ?', [id]);
+          return jsonRes({ ok: true, deleted: id });
+        }
+
         if (request.method === 'POST' && path === '/api/admin/webhook-test') {
           const settings = await loadSettings(db, envDefaults);
           const res = await dispatchWebhook({
@@ -471,7 +569,10 @@ export function createApp({
 
       return jsonRes({ error: 'Not found.' }, 404);
     } catch (err) {
-      return jsonRes({ error: err?.message || 'Internal server error.' }, 400);
+      if (err instanceof HttpError) {
+        return jsonRes({ error: err.message }, err.status);
+      }
+      return jsonRes({ error: err?.message || 'Internal server error.' }, 500);
     }
   };
 }

@@ -1,8 +1,9 @@
 // Antigravity Desktop IDE / VS Code Extension for agy-family.
 // Zero-friction onboarding for non-CLI family members:
-// - Paste 1-line agyfam:// invite code (stored encrypted in VS Code SecretStorage)
-// - Reads ONLY numeric SQLite step metadata via bundled WASM sql.js (cross-platform, zero native deps)
-// - Live bottom-right budget status bar + 80%/100% soft fair-use alerts + 1-click privacy payload inspector
+// - Paste 1-line agyfam:// invite code (stored encrypted in VS Code SecretStorage, auto-carries optional viewKey)
+// - Reads ONLY numeric SQLite step metadata (including live WAL frames!) via native node:sqlite or bundled WASM sql.js
+// - Delta-bucket background sync (98%+ less server/D1 writes) + visible offline/error status + bilingual zh/en UI
+// - Live bottom-right budget status bar + accurate daily/weekly/cycle 80%/100% soft reminders + 1-click payload audit
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import initSqlJs from 'sql.js';
 import * as vscode from 'vscode';
 import {
   buildSyncPayload,
+  createNodeSqliteReader,
   createSqlJsReader,
   decodeInviteInput,
   deriveAnonymousDeviceId,
@@ -18,27 +20,41 @@ import {
 
 const SECRET_TOKEN_KEY = 'agyFamily.memberToken';
 const STATE_BOARD_URL = 'agyFamily.boardUrl';
+const STATE_VIEW_KEY = 'agyFamily.viewKey';
 const STATE_MEMBER_NAME = 'agyFamily.memberName';
 const STATE_BOARD_TITLE = 'agyFamily.boardTitle';
 const STATE_DEVICE_ID = 'agyFamily.deviceId';
 const STATE_LAST_PAYLOAD = 'agyFamily.lastPayload';
 const STATE_LAST_RESULT = 'agyFamily.lastResult';
+const STATE_LAST_ERROR = 'agyFamily.lastError';
+const STATE_LAST_SYNCED_AT = 'agyFamily.lastSyncedAt';
+const STATE_SYNCED_HASHES = 'agyFamily.syncedHashes';
 const STATE_ALERTED_KEYS = 'agyFamily.alertedKeys';
 
-let sqlReaderPromise = null;
+let readerPromise = null;
 let syncTimer = null;
 let fileScanCache = {};
 
-async function getWasmReader() {
-  if (!sqlReaderPromise) {
-    sqlReaderPromise = (async () => {
+function isZh() {
+  return String(vscode.env.language || '').toLowerCase().startsWith('zh');
+}
+
+function tr(zh, en) {
+  return isZh() ? zh : en;
+}
+
+async function getSqliteReader() {
+  if (!readerPromise) {
+    readerPromise = (async () => {
+      const nativeReader = await createNodeSqliteReader();
+      if (nativeReader) return nativeReader;
       const wasmPath = join(__dirname, 'sql-wasm.wasm');
       const wasmBinary = readFileSync(wasmPath);
       const SQL = await initSqlJs({ wasmBinary });
       return createSqlJsReader(SQL);
     })();
   }
-  return sqlReaderPromise;
+  return readerPromise;
 }
 
 function getOrCreateDeviceId(context) {
@@ -50,22 +66,60 @@ function getOrCreateDeviceId(context) {
   return id;
 }
 
+function buildDashboardUrl(context) {
+  const url = context.globalState.get(STATE_BOARD_URL);
+  if (!url) return '';
+  const viewKey = context.globalState.get(STATE_VIEW_KEY);
+  if (!viewKey) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}key=${encodeURIComponent(viewKey)}`;
+}
+
+function fmtRelativeTime(ts) {
+  if (!ts) return tr('尚未同步', 'never');
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 1) return tr('刚刚', 'just now');
+  if (diffMin < 60) return tr(`${diffMin} 分钟前`, `${diffMin}m ago`);
+  const h = Math.floor(diffMin / 60);
+  return tr(`${h} 小时前`, `${h}h ago`);
+}
+
 function renderStatusBar(item, context) {
   const url = context.globalState.get(STATE_BOARD_URL);
   const lastRes = context.globalState.get(STATE_LAST_RESULT);
+  const lastErr = context.globalState.get(STATE_LAST_ERROR);
+  const lastSyncedAt = context.globalState.get(STATE_LAST_SYNCED_AT);
 
   if (!url) {
-    item.text = '$(organization) Join agy-family';
-    item.tooltip = 'Click to paste your family invite code (agyfam://join?...)';
+    item.text = tr('$(organization) 加入 agy-family', '$(organization) Join agy-family');
+    item.tooltip = tr(
+      '点击粘贴车主发来的家庭拼车邀请码（agyfam://join?...）',
+      'Click to paste your family invite code (agyfam://join?...)',
+    );
     item.backgroundColor = undefined;
+    item.show();
+    return;
+  }
+
+  if (lastErr) {
+    const name = context.globalState.get(STATE_MEMBER_NAME) || 'Family';
+    item.text = tr(`$(cloud-offline) ${name} · 同步异常`, `$(cloud-offline) ${name} · offline`);
+    item.tooltip = new vscode.MarkdownString(
+      `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
+        `- ${tr('状态', 'Status')}: **${tr('最近一次同步失败', 'Last sync failed')}**\n` +
+        `- ${tr('原因', 'Error')}: \`${String(lastErr).slice(0, 160)}\`\n` +
+        `- ${tr('上次成功', 'Last success')}: ${fmtRelativeTime(lastSyncedAt)}\n\n` +
+        `_${tr('点击重试同步，或在邀请码被重置后粘贴新邀请码。', 'Click to retry sync or paste a rotated invite code.')}_`,
+    );
+    item.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     item.show();
     return;
   }
 
   if (!lastRes || !lastRes.member) {
     const name = context.globalState.get(STATE_MEMBER_NAME) || 'Family';
-    item.text = `$(sync) ${name} · syncing`;
-    item.tooltip = `Connected to ${url}. Click for menu or to open the transparent board.`;
+    item.text = tr(`$(sync) ${name} · 同步中`, `$(sync) ${name} · syncing`);
+    item.tooltip = tr(`已连接至 ${url}，点击打开菜单或透明看板。`, `Connected to ${url}. Click for menu or to open the board.`);
     item.backgroundColor = undefined;
     item.show();
     return;
@@ -79,14 +133,16 @@ function renderStatusBar(item, context) {
   const capStr = cap > 0 ? `/$${cap.toFixed(0)}` : '';
   const icon = m.capStatus === 'over' ? '$(warning)' : m.capStatus === 'warn' ? '$(bell)' : '$(pulse)';
 
-  item.text = `${icon} $${used}${capStr} · Pool $${poolUsd}`;
+  item.text = `${icon} $${used}${capStr} · ${tr('全车', 'Pool')} $${poolUsd}`;
   item.tooltip = new vscode.MarkdownString(
     `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
-      `- Member: **${m.name}**\n` +
-      `- Today: **$${used}** / $${cap.toFixed(2)} (${m.dailyPct ?? 0}%)\n` +
-      `- Cycle: **$${Number(m.cycleUsedUsd || 0).toFixed(2)}** / $${Number(m.cycleCapUsd || 0).toFixed(2)} (${m.cyclePct ?? 0}%)\n` +
-      `- Family Today: **$${poolUsd}** (${pool.onlineCount ?? 0}/${pool.memberCount ?? 0} online)\n\n` +
-      `_Click to open dashboard, sync now, or inspect the exact zero-privacy JSON payload._`,
+      `- ${tr('成员', 'Member')}: **${m.name}**\n` +
+      `- ${tr('今日', 'Today')}: **$${used}** / $${cap.toFixed(2)} (${m.dailyPct ?? 0}%)\n` +
+      `- ${tr('近 7 天', '7 Days')}: **$${Number(m.weeklyUsedUsd || 0).toFixed(2)}** / $${Number(m.weeklyCapUsd || 0).toFixed(2)} (${m.weeklyPct ?? 0}%)\n` +
+      `- ${tr('本周期', 'Cycle')}: **$${Number(m.cycleUsedUsd || 0).toFixed(2)}** / $${Number(m.cycleCapUsd || 0).toFixed(2)} (${m.cyclePct ?? 0}%)\n` +
+      `- ${tr('全车今日', 'Family Today')}: **$${poolUsd}** (${pool.onlineCount ?? 0}/${pool.memberCount ?? 0} ${tr('在线', 'online')})\n` +
+      `- ${tr('上次同步', 'Last Sync')}: ${fmtRelativeTime(lastSyncedAt)}\n\n` +
+      `_${tr('点击打开透明看板、手动同步，或查看最近上报原始 JSON 审计隐私。', 'Click to open dashboard, sync now, or inspect the exact zero-privacy JSON payload.')}_`,
   );
 
   if (m.capStatus === 'over') {
@@ -103,36 +159,79 @@ async function maybeNotifyCap(context, res) {
   const cfg = vscode.workspace.getConfiguration('agyFamily');
   if (!cfg.get('capNotifications', true)) return;
   const m = res?.member;
-  if (!m || (m.capStatus !== 'warn' && m.capStatus !== 'over')) return;
+  if (!m) return;
 
-  const alertKey = `${m.dateKey}:${m.capStatus}`;
-  const alerted = context.globalState.get(STATE_ALERTED_KEYS, []);
-  if (Array.isArray(alerted) && alerted.includes(alertKey)) return;
+  const scopes = [
+    {
+      scope: 'daily',
+      status: m.dailyStatus,
+      key: `daily:${m.dateKey}:${m.dailyStatus}`,
+      label: tr('今日约定上限', 'agreed daily cap'),
+      used: Number(m.dailyUsedUsd || 0),
+      cap: Number(m.dailyCapUsd || 0),
+      pct: m.dailyPct ?? 0,
+    },
+    {
+      scope: 'weekly',
+      status: m.weeklyStatus,
+      key: `weekly:${m.weekKey || m.dateKey}:${m.weeklyStatus}`,
+      label: tr('近 7 天约定上限', 'agreed weekly cap'),
+      used: Number(m.weeklyUsedUsd || 0),
+      cap: Number(m.weeklyCapUsd || 0),
+      pct: m.weeklyPct ?? 0,
+    },
+    {
+      scope: 'cycle',
+      status: m.cycleStatus,
+      key: `cycle:${m.cycleKey}:${m.cycleStatus}`,
+      label: tr('本周期约定上限', 'agreed cycle cap'),
+      used: Number(m.cycleUsedUsd || 0),
+      cap: Number(m.cycleCapUsd || 0),
+      pct: m.cyclePct ?? 0,
+    },
+  ];
 
-  const nextAlerted = [...(Array.isArray(alerted) ? alerted.slice(-14) : []), alertKey];
-  await context.globalState.update(STATE_ALERTED_KEYS, nextAlerted);
+  let alerted = context.globalState.get(STATE_ALERTED_KEYS, []);
+  if (!Array.isArray(alerted)) alerted = [];
+  const openAction = tr('打开透明看板', 'Open Family Board');
+  const dashUrl = buildDashboardUrl(context) || res.boardUrl;
 
-  const openAction = 'Open Family Board';
-  if (m.capStatus === 'over') {
-    const choice = await vscode.window.showWarningMessage(
-      `agy-family: You have reached your agreed daily/cycle cap ($${Number(m.dailyUsedUsd || 0).toFixed(2)} / $${Number(m.dailyCapUsd || 0).toFixed(2)}). Please leave room for family members.`,
-      openAction,
-    );
-    if (choice === openAction && res.boardUrl) {
-      vscode.env.openExternal(vscode.Uri.parse(res.boardUrl));
+  for (const s of scopes) {
+    if (s.status !== 'warn' && s.status !== 'over') continue;
+    if (alerted.includes(s.key)) continue;
+
+    alerted = [...alerted.slice(-24), s.key];
+    await context.globalState.update(STATE_ALERTED_KEYS, alerted);
+
+    if (s.status === 'over') {
+      const choice = await vscode.window.showWarningMessage(
+        tr(
+          `agy-family：你已达到${s.label}（$${s.used.toFixed(2)} / $${s.cap.toFixed(2)}，${s.pct}%），建议稍作节流给车友留出余量。`,
+          `agy-family: You have reached your ${s.label} ($${s.used.toFixed(2)} / $${s.cap.toFixed(2)}, ${s.pct}%). Please leave room for family members.`,
+        ),
+        openAction,
+      );
+      if (choice === openAction && dashUrl) {
+        vscode.env.openExternal(vscode.Uri.parse(dashUrl));
+      }
+      break;
     }
-  } else {
+
     const choice = await vscode.window.showInformationMessage(
-      `agy-family: You have used ${m.dailyPct}% ($${Number(m.dailyUsedUsd || 0).toFixed(2)} / $${Number(m.dailyCapUsd || 0).toFixed(2)}) of your agreed daily family cap.`,
+      tr(
+        `agy-family：你已使用${s.label}的 ${s.pct}%（$${s.used.toFixed(2)} / $${s.cap.toFixed(2)}）。`,
+        `agy-family: You have used ${s.pct}% ($${s.used.toFixed(2)} / $${s.cap.toFixed(2)}) of your ${s.label}.`,
+      ),
       openAction,
     );
-    if (choice === openAction && res.boardUrl) {
-      vscode.env.openExternal(vscode.Uri.parse(res.boardUrl));
+    if (choice === openAction && dashUrl) {
+      vscode.env.openExternal(vscode.Uri.parse(dashUrl));
     }
+    break;
   }
 }
 
-async function runSync(context, statusBarItem, { interactive = false } = {}) {
+async function runSync(context, statusBarItem, { interactive = false, fullSync = false } = {}) {
   const url = context.globalState.get(STATE_BOARD_URL);
   const token = await context.secrets.get(SECRET_TOKEN_KEY);
   if (!url || !token) {
@@ -141,23 +240,30 @@ async function runSync(context, statusBarItem, { interactive = false } = {}) {
   }
 
   try {
-    const reader = await getWasmReader();
+    const reader = await getSqliteReader();
     const cfg = vscode.workspace.getConfiguration('agyFamily');
     const lookbackDays = Math.max(1, Math.min(90, Number(cfg.get('lookbackDays', 31)) || 31));
+    const prevHashes = fullSync ? null : context.globalState.get(STATE_SYNCED_HASHES, null);
+    const extVersion = context.extension?.packageJSON?.version || '0.2.0';
 
-    const { payload, scan } = await buildSyncPayload({
+    const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
       deviceId: getOrCreateDeviceId(context),
       clientKind: 'extension',
-      clientVersion: '0.1.0',
+      clientVersion: extVersion,
       reader,
       fileCache: fileScanCache,
+      syncedHashes: prevHashes,
+      fullSync,
       lookbackDays,
     });
     fileScanCache = scan.nextCache;
     await context.globalState.update(STATE_LAST_PAYLOAD, payload);
 
     const res = await pushSyncPayload({ url, token, payload });
+    await context.globalState.update(STATE_SYNCED_HASHES, nextSyncedHashes);
     await context.globalState.update(STATE_LAST_RESULT, res);
+    await context.globalState.update(STATE_LAST_ERROR, undefined);
+    await context.globalState.update(STATE_LAST_SYNCED_AT, Date.now());
     if (res?.member?.name) {
       await context.globalState.update(STATE_MEMBER_NAME, res.member.name);
     }
@@ -165,14 +271,23 @@ async function runSync(context, statusBarItem, { interactive = false } = {}) {
     await maybeNotifyCap(context, res);
 
     if (interactive) {
+      const modeTag = payload.syncMode === 'delta' ? tr('增量', 'delta') : tr('全量', 'full');
       vscode.window.showInformationMessage(
-        `agy-family synced (${res.acceptedBuckets} buckets) · Today $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)} / $${Number(res.member?.dailyCapUsd || 0).toFixed(2)}`,
+        tr(
+          `agy-family 同步成功（${modeTag} ${res.acceptedBuckets}/${stats.totalBuckets} 桶）· 今日 $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)} / $${Number(res.member?.dailyCapUsd || 0).toFixed(2)}`,
+          `agy-family synced (${modeTag} ${res.acceptedBuckets}/${stats.totalBuckets} buckets) · Today $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)} / $${Number(res.member?.dailyCapUsd || 0).toFixed(2)}`,
+        ),
       );
     }
     return res;
   } catch (err) {
+    const errMsg = err?.message || String(err);
+    await context.globalState.update(STATE_LAST_ERROR, errMsg);
+    renderStatusBar(statusBarItem, context);
     if (interactive) {
-      vscode.window.showErrorMessage(`agy-family sync failed: ${err?.message || err}`);
+      vscode.window.showErrorMessage(
+        tr(`agy-family 同步失败：${errMsg}`, `agy-family sync failed: ${errMsg}`),
+      );
     }
     return null;
   }
@@ -183,7 +298,7 @@ function scheduleTimer(context, statusBarItem) {
   const cfg = vscode.workspace.getConfiguration('agyFamily');
   const sec = Math.max(60, Math.min(3600, Number(cfg.get('syncIntervalSeconds', 180)) || 180));
   syncTimer = setInterval(() => {
-    runSync(context, statusBarItem, { interactive: false });
+    runSync(context, statusBarItem, { interactive: false, fullSync: false });
   }, sec * 1000);
 }
 
@@ -194,8 +309,8 @@ export function activate(context) {
 
   const cmdJoin = vscode.commands.registerCommand('agy-family.join', async () => {
     const raw = await vscode.window.showInputBox({
-      title: 'Join Antigravity Family Board (agy-family)',
-      prompt: 'Paste the agyfam://join?... invite code sent by your family manager',
+      title: tr('加入 Antigravity 家庭拼车看板 (agy-family)', 'Join Antigravity Family Board (agy-family)'),
+      prompt: tr('请粘贴车主发来的专属邀请码（agyfam://join?...）', 'Paste the agyfam://join?... invite code sent by your family manager'),
       placeHolder: 'agyfam://join?d=...',
       ignoreFocusOut: true,
     });
@@ -203,51 +318,68 @@ export function activate(context) {
     try {
       const parsed = decodeInviteInput(raw);
       await context.globalState.update(STATE_BOARD_URL, parsed.url);
+      await context.globalState.update(STATE_VIEW_KEY, parsed.viewKey || undefined);
       await context.globalState.update(STATE_MEMBER_NAME, parsed.memberName || '');
       await context.globalState.update(STATE_BOARD_TITLE, parsed.boardTitle || 'agy-family');
+      await context.globalState.update(STATE_SYNCED_HASHES, undefined);
+      await context.globalState.update(STATE_LAST_ERROR, undefined);
       await context.secrets.store(SECRET_TOKEN_KEY, parsed.token);
       renderStatusBar(statusBarItem, context);
-      await runSync(context, statusBarItem, { interactive: true });
+      await runSync(context, statusBarItem, { interactive: true, fullSync: true });
     } catch (err) {
-      vscode.window.showErrorMessage(`Invalid invite code: ${err?.message || err}`);
+      vscode.window.showErrorMessage(
+        tr(`邀请码无效：${err?.message || err}`, `Invalid invite code: ${err?.message || err}`),
+      );
     }
   });
 
   const cmdSync = vscode.commands.registerCommand('agy-family.syncNow', async () => {
-    await runSync(context, statusBarItem, { interactive: true });
+    await runSync(context, statusBarItem, { interactive: true, fullSync: false });
+  });
+
+  const cmdFullSync = vscode.commands.registerCommand('agy-family.fullSync', async () => {
+    fileScanCache = {};
+    await runSync(context, statusBarItem, { interactive: true, fullSync: true });
   });
 
   const cmdOpen = vscode.commands.registerCommand('agy-family.openDashboard', async () => {
-    const url = context.globalState.get(STATE_BOARD_URL);
-    if (!url) {
+    const dashUrl = buildDashboardUrl(context);
+    if (!dashUrl) {
       vscode.commands.executeCommand('agy-family.join');
       return;
     }
-    vscode.env.openExternal(vscode.Uri.parse(url));
+    vscode.env.openExternal(vscode.Uri.parse(dashUrl));
   });
 
   const cmdInspect = vscode.commands.registerCommand('agy-family.inspectPayload', async () => {
     const last = context.globalState.get(STATE_LAST_PAYLOAD);
     const content = last
       ? JSON.stringify(last, null, 2)
-      : '// No payload synced yet. Run "agy-family: Sync Usage Now" first.\n// Privacy guarantee: only numeric hourly buckets (model, token counts, est. USD) are ever sent.';
+      : tr(
+          '// 尚未同步过数据。请先执行 "agy-family: 立即同步"。\n// 隐私承诺：仅上报小时桶数值统计（模型、Token 计数、估算等值 USD），绝不包含 Prompt、代码或凭据。',
+          '// No payload synced yet. Run "agy-family: Sync Usage Now" first.\n// Privacy guarantee: only numeric hourly buckets (model, token counts, est. USD) are ever sent.',
+        );
     const doc = await vscode.workspace.openTextDocument({ language: 'json', content });
     await vscode.window.showTextDocument(doc, { preview: true });
   });
 
   const cmdLeave = vscode.commands.registerCommand('agy-family.leave', async () => {
+    const confirmBtn = tr('确认退出', 'Disconnect');
     const confirm = await vscode.window.showWarningMessage(
-      'Disconnect from the current family board and clear your local invite token?',
+      tr('确认退出当前家庭看板并清除本地加密保存的邀请 Token？', 'Disconnect from the current family board and clear your local invite token?'),
       { modal: true },
-      'Disconnect',
+      confirmBtn,
     );
-    if (confirm !== 'Disconnect') return;
+    if (confirm !== confirmBtn) return;
     await context.secrets.delete(SECRET_TOKEN_KEY);
     await context.globalState.update(STATE_BOARD_URL, undefined);
+    await context.globalState.update(STATE_VIEW_KEY, undefined);
     await context.globalState.update(STATE_MEMBER_NAME, undefined);
     await context.globalState.update(STATE_LAST_RESULT, undefined);
+    await context.globalState.update(STATE_LAST_ERROR, undefined);
+    await context.globalState.update(STATE_SYNCED_HASHES, undefined);
     renderStatusBar(statusBarItem, context);
-    vscode.window.showInformationMessage('Disconnected from agy-family.');
+    vscode.window.showInformationMessage(tr('已退出 agy-family 并清除本地凭证。', 'Disconnected from agy-family.'));
   });
 
   const cmdMenu = vscode.commands.registerCommand('agy-family.menu', async () => {
@@ -258,18 +390,43 @@ export function activate(context) {
     }
     const picked = await vscode.window.showQuickPick(
       [
-        { label: '$(globe) Open Public Family Dashboard', detail: url, cmd: 'agy-family.openDashboard' },
-        { label: '$(sync) Sync Usage Now', detail: 'Scan local Desktop + CLI numeric SQLite stats', cmd: 'agy-family.syncNow' },
-        { label: '$(shield) Inspect Last Sync Payload (Privacy Audit)', detail: 'Verify zero prompts, code, or credentials leave your machine', cmd: 'agy-family.inspectPayload' },
-        { label: '$(key) Switch / Paste New Invite Code', detail: 'Replace current board or rotated token', cmd: 'agy-family.join' },
-        { label: '$(sign-out) Leave Family Board', detail: 'Remove token from SecretStorage', cmd: 'agy-family.leave' },
+        {
+          label: tr('$(globe) 打开家庭透明用量看板', '$(globe) Open Public Family Dashboard'),
+          detail: url,
+          cmd: 'agy-family.openDashboard',
+        },
+        {
+          label: tr('$(sync) 立即增量同步', '$(sync) Sync Usage Now (Delta)'),
+          detail: tr('扫描本机 Desktop IDE + CLI 数值统计并仅上传变更小时桶', 'Scan local Desktop + CLI numeric SQLite stats (including live WAL)'),
+          cmd: 'agy-family.syncNow',
+        },
+        {
+          label: tr('$(refresh) 强制全量重新同步 (31 天)', '$(refresh) Force Full Re-Sync (31d)'),
+          detail: tr('清空扫描缓存并重传近 31 天小时桶用于校对', 'Clear local scan cache and re-upload all lookback buckets'),
+          cmd: 'agy-family.fullSync',
+        },
+        {
+          label: tr('$(shield) 查看最近一次上报的原始 JSON（隐私审计）', '$(shield) Inspect Last Sync Payload (Privacy Audit)'),
+          detail: tr('逐字节核验绝无 Prompt、代码、路径或 Google 凭据离开本机', 'Verify zero prompts, code, or credentials leave your machine'),
+          cmd: 'agy-family.inspectPayload',
+        },
+        {
+          label: tr('$(key) 切换 / 粘贴新邀请码', '$(key) Switch / Paste New Invite Code'),
+          detail: tr('更换看板或使用车主重置后的新邀请码', 'Replace current board or rotated token'),
+          cmd: 'agy-family.join',
+        },
+        {
+          label: tr('$(sign-out) 退出家庭看板', '$(sign-out) Leave Family Board'),
+          detail: tr('从系统钥匙串（SecretStorage）删除本地 Token', 'Remove token from SecretStorage'),
+          cmd: 'agy-family.leave',
+        },
       ],
-      { title: 'agy-family — Transparent Family Usage Board' },
+      { title: tr('agy-family — 零隐私透明家庭拼车看板', 'agy-family — Transparent Family Usage Board') },
     );
     if (picked) vscode.commands.executeCommand(picked.cmd);
   });
 
-  context.subscriptions.push(cmdJoin, cmdSync, cmdOpen, cmdInspect, cmdLeave, cmdMenu);
+  context.subscriptions.push(cmdJoin, cmdSync, cmdFullSync, cmdOpen, cmdInspect, cmdLeave, cmdMenu);
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('agyFamily.syncIntervalSeconds')) {
@@ -280,9 +437,9 @@ export function activate(context) {
 
   renderStatusBar(statusBarItem, context);
   scheduleTimer(context, statusBarItem);
-  // Kick off initial background sync shortly after IDE startup.
+  // Kick off initial background delta sync shortly after IDE startup.
   setTimeout(() => {
-    runSync(context, statusBarItem, { interactive: false });
+    runSync(context, statusBarItem, { interactive: false, fullSync: false });
   }, 4_000);
 }
 

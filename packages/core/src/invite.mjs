@@ -36,16 +36,18 @@ export function normalizeBaseUrl(rawUrl) {
   return parsed.toString().replace(/\/+$/, '');
 }
 
-export function encodeInviteUri({ url, token, memberName = '', boardTitle = '' }) {
+export function encodeInviteUri({ url, token, memberName = '', boardTitle = '', viewKey = '' }) {
   const cleanUrl = normalizeBaseUrl(url);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Invite token is required.');
+  const cleanViewKey = String(viewKey || '').trim().slice(0, 120);
   const payload = {
     v: 1,
     u: cleanUrl,
     t: cleanToken,
     ...(memberName ? { m: String(memberName).trim().slice(0, 40) } : {}),
     ...(boardTitle ? { b: String(boardTitle).trim().slice(0, 60) } : {}),
+    ...(cleanViewKey ? { k: cleanViewKey } : {}),
   };
   return `${INVITE_SCHEME}?d=${toBase64Url(JSON.stringify(payload))}`;
 }
@@ -70,33 +72,39 @@ export function decodeInviteInput(rawInput) {
     } catch {
       throw new Error('Invite URI payload could not be decoded.');
     }
+    const viewKey = String(obj.k || obj.viewKey || '').trim();
     return {
       url: normalizeBaseUrl(obj.u),
       token: String(obj.t || '').trim(),
       memberName: String(obj.m || '').trim(),
       boardTitle: String(obj.b || '').trim(),
+      ...(viewKey ? { viewKey } : {}),
     };
   }
 
   // Format 2: Raw JSON object { url, token }
   if (text.startsWith('{')) {
     const obj = JSON.parse(text);
+    const viewKey = String(obj.viewKey || obj.k || '').trim();
     return {
       url: normalizeBaseUrl(obj.url || obj.u),
       token: String(obj.token || obj.t || '').trim(),
       memberName: String(obj.memberName || obj.m || '').trim(),
       boardTitle: String(obj.boardTitle || obj.b || '').trim(),
+      ...(viewKey ? { viewKey } : {}),
     };
   }
 
-  // Format 3: Space-separated "<url> <token>"
+  // Format 3: Space-separated "<url> <token> [viewKey]"
   const parts = text.split(/\s+/);
   if (parts.length >= 2 && /^https?:\/\//i.test(parts[0])) {
+    const viewKey = parts[2] ? parts[2].trim() : '';
     return {
       url: normalizeBaseUrl(parts[0]),
       token: parts[1].trim(),
       memberName: '',
       boardTitle: '',
+      ...(viewKey ? { viewKey } : {}),
     };
   }
 

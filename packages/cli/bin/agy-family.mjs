@@ -13,6 +13,8 @@ import {
 } from '../../core/src/index.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 
+const CLI_VERSION = '0.2.0';
+
 function configBaseDir(home = homedir()) {
   return join(home, '.config', 'agy-family');
 }
@@ -27,6 +29,10 @@ function lastPayloadPath(home = homedir()) {
 
 function scanCachePath(home = homedir()) {
   return join(configBaseDir(home), 'scan-cache.json');
+}
+
+function syncedHashesPath(home = homedir()) {
+  return join(configBaseDir(home), 'synced-hashes.json');
 }
 
 function writePrivateJson(filePath, obj) {
@@ -55,29 +61,32 @@ function getOrCreateClientConfig(home = homedir()) {
 }
 
 function printHelp() {
-  console.log(`agy-family — Transparent Antigravity Family Usage Board & Fair-Use Guardrail
+  console.log(`agy-family v${CLI_VERSION} — Transparent Antigravity Family Usage Board & Fair-Use Guardrail
 
 Usage:
-  agy-family join <agyfam://join?...>        Join a family board with your personal invite code
-  agy-family sync [--dry-run] [--watch]      Sync local Desktop + CLI numeric usage (zero prompts/code)
-  agy-family audit                           Inspect the exact last transmitted JSON payload
-  agy-family status [--period today|7d|cycle] View your cap status and family leaderboard
-  agy-family leave                           Disconnect this device and delete local invite token
-  agy-family serve [--port 8787] [--db path] Start the self-hosted Node + SQLite server locally
+  agy-family join <agyfam://join?...>                 Join a family board with your personal invite code
+  agy-family sync [--dry-run] [--watch] [--full]      Sync local Desktop + CLI numeric usage (delta by default)
+  agy-family audit                                    Inspect the exact last transmitted JSON payload
+  agy-family status [--period today|7d|cycle|30d]     View your cap status and family leaderboard
+  agy-family leave                                    Disconnect this device and delete local invite token
+  agy-family serve [--port 8787] [--db path]          Start the self-hosted Node + SQLite server locally
 
 Privacy guarantee:
   Only read-only numeric SQLite metadata (hour bucket, model, token counts, est. USD) is scanned.
   Prompts, replies, code, file paths, and Google credentials are NEVER read or uploaded.`);
 }
 
-async function runSyncOnce({ cfg, dryRun = false, lookbackDays = 31, home = homedir() }) {
-  const cache = readJsonSafe(scanCachePath(home));
-  const { payload, scan } = await buildSyncPayload({
+async function runSyncOnce({ cfg, dryRun = false, fullSync = false, lookbackDays = 31, home = homedir() }) {
+  const cache = fullSync ? null : readJsonSafe(scanCachePath(home));
+  const prevHashes = dryRun || fullSync ? null : readJsonSafe(syncedHashesPath(home));
+  const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
     deviceId: cfg.deviceId || deriveAnonymousDeviceId(),
     clientKind: 'cli',
-    clientVersion: '0.1.0',
+    clientVersion: CLI_VERSION,
     home,
     fileCache: cache,
+    syncedHashes: prevHashes,
+    fullSync: dryRun || fullSync,
     lookbackDays,
   });
 
@@ -89,7 +98,9 @@ async function runSyncOnce({ cfg, dryRun = false, lookbackDays = 31, home = home
 
   if (dryRun) {
     console.log(JSON.stringify(payload, null, 2));
-    console.error(`\n[dry-run] Scanned ${scan.scannedDbs} updated + ${scan.cachedDbs} cached DBs -> ${payload.buckets.length} hourly buckets (nothing sent).`);
+    console.error(
+      `\n[dry-run] Scanned ${scan.scannedDbs} updated + ${scan.cachedDbs} cached DBs -> ${payload.buckets.length} hourly buckets (nothing sent).`,
+    );
     return null;
   }
 
@@ -99,16 +110,22 @@ async function runSyncOnce({ cfg, dryRun = false, lookbackDays = 31, home = home
 
   writePrivateJson(lastPayloadPath(home), payload);
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
+  writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
+
   const m = res.member || {};
   console.log(
-    `✓ Synced ${res.acceptedBuckets} buckets as "${m.name || cfg.memberName || 'member'}" ` +
+    `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}" ` +
       `· Today $${Number(m.dailyUsedUsd || 0).toFixed(2)} / $${Number(m.dailyCapUsd || 0).toFixed(2)} (${m.dailyPct ?? 0}%) ` +
       `· Pool $${Number(res.pool?.todayUsd || 0).toFixed(2)}`,
   );
   if (m.capStatus === 'over') {
-    console.warn(`⚠ Agreed fair-use cap reached (${m.dailyPct}% daily / ${m.cyclePct}% cycle).`);
+    console.warn(
+      `⚠ Agreed ${m.capReason || 'fair-use'} cap reached (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+    );
   } else if (m.capStatus === 'warn') {
-    console.warn(`! Approaching agreed fair-use cap (${m.dailyPct}% daily).`);
+    console.warn(
+      `! Approaching agreed ${m.capReason || 'fair-use'} cap (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+    );
   }
   return res;
 }
@@ -119,6 +136,11 @@ async function main() {
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     printHelp();
+    return;
+  }
+
+  if (cmd === '--version' || cmd === '-v') {
+    console.log(CLI_VERSION);
     return;
   }
 
@@ -136,28 +158,31 @@ async function main() {
       token: parsed.token,
       memberName: parsed.memberName || prev.memberName || '',
       boardTitle: parsed.boardTitle || prev.boardTitle || '',
+      ...(parsed.viewKey ? { viewKey: parsed.viewKey } : {}),
       joinedAt: Date.now(),
     };
     writePrivateJson(clientConfigPath(), next);
+    rmSync(syncedHashesPath(), { force: true });
     console.log(`✓ Saved invite for "${next.memberName || 'member'}" -> ${next.url}`);
-    await runSyncOnce({ cfg: next, dryRun: false });
+    await runSyncOnce({ cfg: next, dryRun: false, fullSync: true });
     return;
   }
 
   if (cmd === 'sync') {
     const dryRun = args.includes('--dry-run');
     const watch = args.includes('--watch');
+    const fullSync = args.includes('--full');
     const daysIdx = args.indexOf('--days');
     const lookbackDays = daysIdx >= 0 ? Number(args[daysIdx + 1]) || 31 : 31;
     const intervalIdx = args.indexOf('--interval');
     const intervalSec = Math.max(30, intervalIdx >= 0 ? Number(args[intervalIdx + 1]) || 180 : 180);
 
     const cfg = getOrCreateClientConfig();
-    await runSyncOnce({ cfg, dryRun, lookbackDays });
+    await runSyncOnce({ cfg, dryRun, fullSync, lookbackDays });
     if (watch && !dryRun) {
-      console.log(`Watching local usage every ${intervalSec}s (Ctrl+C to stop)...`);
+      console.log(`Watching local usage every ${intervalSec}s with delta sync (Ctrl+C to stop)...`);
       setInterval(() => {
-        runSyncOnce({ cfg, dryRun: false, lookbackDays }).catch((err) => {
+        runSyncOnce({ cfg, dryRun: false, fullSync: false, lookbackDays }).catch((err) => {
           console.error(`Sync error: ${err.message}`);
         });
       }, intervalSec * 1000);
@@ -183,17 +208,24 @@ async function main() {
     }
     const pIdx = args.indexOf('--period');
     const period = pIdx >= 0 ? args[pIdx + 1] || 'today' : 'today';
-    const board = await fetchBoardSummary({ url: cfg.url, period });
-    console.log(`${board.boardTitle} (${board.period}) — Total $${board.summary.totalUsd.toFixed(2)} · Online ${board.summary.onlineCount}/${board.summary.memberCount}`);
+    const kIdx = args.indexOf('--view-key');
+    const viewKey = kIdx >= 0 ? args[kIdx + 1] || '' : cfg.viewKey || '';
+    const board = await fetchBoardSummary({ url: cfg.url, viewKey, period });
+    console.log(
+      `${board.boardTitle} (${board.period}) — Total $${board.summary.totalUsd.toFixed(2)} · Online ${board.summary.onlineCount}/${board.summary.memberCount}`,
+    );
     for (const m of board.members || []) {
       const flag = m.capStatus === 'over' ? ' [OVER]' : m.capStatus === 'warn' ? ' [WARN]' : '';
-      console.log(`  ${m.name.padEnd(16)} $${m.usedUsd.toFixed(2).padStart(7)} / $${m.capUsd.toFixed(2).padEnd(7)} (${String(m.capPct).padStart(5)}%)  ${m.online ? 'online' : 'offline'}${flag}`);
+      console.log(
+        `  ${m.name.padEnd(16)} $${m.usedUsd.toFixed(2).padStart(7)} / $${m.capUsd.toFixed(2).padEnd(7)} (${String(m.capPct).padStart(5)}%)  ${m.online ? 'online' : 'offline'}${flag}`,
+      );
     }
     return;
   }
 
   if (cmd === 'leave') {
     rmSync(clientConfigPath(), { force: true });
+    rmSync(syncedHashesPath(), { force: true });
     console.log('✓ Disconnected from family board and removed local invite token.');
     return;
   }

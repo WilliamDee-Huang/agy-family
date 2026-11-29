@@ -184,7 +184,8 @@ test('end-to-end family board lifecycle: admin CRUD, idempotent multi-device syn
   assert.ok(credRes.reconciliation.offlineDuringWindow.some((m) => m.name === 'Bob'));
   assert.equal(webhooksSent.length, 3);
 
-  // 10. Optional boardViewKey protects public /api/board
+  // 10. Optional boardViewKey protects /api/board, /api/board/member/:id, and /api/board/export.csv,
+  // and newly generated/rotated invite URIs automatically embed the viewKey
   await req('/api/admin/settings', {
     method: 'PATCH',
     headers: adminHeaders,
@@ -192,11 +193,87 @@ test('end-to-end family board lifecycle: admin CRUD, idempotent multi-device syn
   });
   assert.equal((await req('/api/board')).status, 401);
   assert.equal((await req('/api/board?key=carpool-2026')).status, 200);
+  assert.equal((await req(`/api/board/member/${aliceCreate.member.id}`)).status, 401);
 
-  // 11. Public HTML dashboard serves cleanly
+  const detailRes = await req(`/api/board/member/${aliceCreate.member.id}?period=today&key=carpool-2026`);
+  assert.equal(detailRes.status, 200);
+  const detail = await detailRes.json();
+  assert.equal(detail.name, 'Alice');
+  assert.equal(detail.periodUsd, 6);
+  assert.equal(detail.daily7d.length, 7);
+  assert.equal(detail.hourly.length, 24);
+  assert.equal(detail.caps.capReason, 'daily');
+
+  const csvRes = await req('/api/board/export.csv?period=today&key=carpool-2026');
+  assert.equal(csvRes.status, 200);
+  const csvBytes = new Uint8Array(await csvRes.arrayBuffer());
+  assert.deepEqual(Array.from(csvBytes.slice(0, 3)), [0xef, 0xbb, 0xbf]);
+  const csvText = new TextDecoder('utf-8').decode(csvBytes);
+  assert.ok(csvText.startsWith('Member,Online,'));
+  assert.ok(csvText.includes('Alice'));
+
+  // Member edit & pause/resume + rotated invite carries viewKey
+  const patchRes = await req(`/api/admin/members/${bobCreate.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { name: 'Bob-Edited', weeklyCapUsd: 2, active: true },
+  });
+  assert.equal(patchRes.status, 200);
+
+  // Weekly cap alert triggers cleanly when Bob exceeds his $2 weekly cap without exceeding $10 daily cap
+  const bobSync = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobCreate.token}` },
+      body: {
+        deviceId: 'bob_dev_1',
+        buckets: [
+          {
+            hourMs: Date.UTC(2026, 10, 29, 9, 0, 0),
+            source: 'desktop',
+            model: 'Model #1532', // Unknown enum -> conservative fallback rate ($2/1M input) -> $3.00
+            inputTokens: 1_500_000,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            steps: 5,
+          },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(bobSync.member.weeklyUsedUsd, 3);
+  assert.equal(bobSync.member.weeklyStatus, 'over');
+  assert.equal(bobSync.member.capReason, 'weekly');
+  assert.ok(webhooksSent.some((w) => w.body.content.text.includes('近 7 天约定上限')));
+
+  // Delete mistyped credit snapshot
+  const delCredRes = await req(`/api/admin/credits/${credRes.id}`, { method: 'DELETE', headers: adminHeaders });
+  assert.equal(delCredRes.status, 200);
+
+  // Rotated invite embeds boardViewKey
+  const { decodeInviteInput } = await import('../packages/core/src/invite.mjs');
+  const bobRotated = await (
+    await req(`/api/admin/members/${bobCreate.member.id}/rotate`, { method: 'POST', headers: adminHeaders })
+  ).json();
+  assert.equal(decodeInviteInput(bobRotated.inviteUri).viewKey, 'carpool-2026');
+
+  // 11. Public HTML dashboard serves cleanly without inline JSON.stringify onclick XSS/syntax bugs
   const html = await (await req('/')).text();
   assert.ok(html.includes('测试拼车家庭组'));
   assert.ok(html.includes('agy-family'));
+  assert.equal(html.includes('onclick="navigator.clipboard.writeText('), false);
+  assert.ok(html.includes('exportCsvBtn'));
+  assert.ok(html.includes('guideBtn'));
+
+  // 12. Malformed JSON returns 400
+  const badJson = await app(
+    new Request('https://pool.example.com/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobRotated.token}`, 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    }),
+  );
+  assert.equal(badJson.status, 400);
 
   db.close();
 });

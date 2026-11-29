@@ -1,4 +1,4 @@
-// Privacy-safe sync payload builder and HTTP client.
+// Privacy-safe sync payload builder, delta-bucket differ, and HTTP client.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { aggregateHourlyBuckets, DEFAULT_LOOKBACK_DAYS } from './buckets.mjs';
@@ -10,37 +10,79 @@ export function deriveAnonymousDeviceId(seed) {
   return createHash('sha256').update(`agy-family-device:${input}`).digest('hex').slice(0, 16);
 }
 
+export function bucketKey(bucket) {
+  return `${bucket.hourMs}|${bucket.source}|${bucket.model}`;
+}
+
+export function bucketFingerprint(bucket) {
+  return `${bucket.inputTokens}:${bucket.outputTokens}:${bucket.cacheReadTokens}:${bucket.thinkingTokens || 0}:${bucket.steps}:${bucket.estUsd}`;
+}
+
+export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false } = {}) {
+  const prev = syncedHashes && typeof syncedHashes === 'object' ? syncedHashes : {};
+  const nextSyncedHashes = {};
+  const changed = [];
+
+  for (const b of buckets || []) {
+    const key = bucketKey(b);
+    const fp = bucketFingerprint(b);
+    nextSyncedHashes[key] = fp;
+    if (fullSync || prev[key] !== fp) {
+      changed.push(b);
+    }
+  }
+
+  return {
+    buckets: changed,
+    nextSyncedHashes,
+    totalBuckets: (buckets || []).length,
+    changedBuckets: changed.length,
+  };
+}
+
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.1.0',
+  clientVersion = '0.2.0',
   home,
   roots = null,
   sourceFilter = 'all',
   reader = null,
   fileCache = null,
+  syncedHashes = null,
+  fullSync = false,
   lookbackDays = DEFAULT_LOOKBACK_DAYS,
   now = Date.now(),
 } = {}) {
   const scan = await scanLocalUsage({ home, roots, sourceFilter, reader, fileCache });
   const sinceMs = now - Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS) * 24 * 60 * 60 * 1000;
-  const buckets = aggregateHourlyBuckets(scan.entries, { sinceMs, now });
+  const allBuckets = aggregateHourlyBuckets(scan.entries, { sinceMs, now });
+
+  const useDelta = !fullSync && syncedHashes && typeof syncedHashes === 'object';
+  const diff = diffSyncBuckets(allBuckets, useDelta ? syncedHashes : null, { fullSync: !useDelta });
 
   const payload = {
     schemaVersion: 1,
+    syncMode: useDelta ? 'delta' : 'full',
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.1.0').slice(0, 24),
+      version: String(clientVersion || '0.2.0').slice(0, 24),
     },
     syncedAt: now,
     lookbackDays: Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS),
-    buckets,
+    buckets: diff.buckets,
   };
 
   return {
     payload,
     scan,
+    nextSyncedHashes: diff.nextSyncedHashes,
+    stats: {
+      totalBuckets: diff.totalBuckets,
+      changedBuckets: diff.changedBuckets,
+      deltaSaved: Math.max(0, diff.totalBuckets - diff.changedBuckets),
+    },
   };
 }
 

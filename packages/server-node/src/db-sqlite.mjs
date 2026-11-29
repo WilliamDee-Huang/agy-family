@@ -28,6 +28,27 @@ export function createSqliteAdapter(dbPath = ':memory:') {
       const stmt = db.prepare(sql);
       return params.length > 0 ? stmt.run(...params) : stmt.run();
     },
+    async batch(statements = []) {
+      if (!Array.isArray(statements) || statements.length === 0) return [];
+      const results = [];
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const s of statements) {
+          const stmt = db.prepare(s.sql);
+          const params = s.params || [];
+          results.push(params.length > 0 ? stmt.run(...params) : stmt.run());
+        }
+        db.exec('COMMIT');
+        return results;
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback error if transaction already closed.
+        }
+        throw err;
+      }
+    },
     close() {
       db.close();
     },
