@@ -5,7 +5,7 @@ compatibility_date = "2025-05-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "agy-family-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = ""
 migrations_dir = "migrations"
 
 [vars]

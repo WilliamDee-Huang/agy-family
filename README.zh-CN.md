@@ -4,6 +4,8 @@
 
 [English](./README.md) · **简体中文**
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
+
 ![Antigravity 家庭拼车透明看板预览](./assets/dashboard-preview.png)
 
 ---
@@ -38,39 +40,42 @@ packages/
 
 ---
 
-## 一、车主部署（3 分钟上线，任选一种）
+## 一、车主一键部署（3 分钟上线，任选一种）
 
-### 方式 A：Cloudflare Workers + D1（推荐 · 免费免服务器）
+### 方式 A：Cloudflare Workers + D1 一键网页部署（推荐 · 永久免费层 · 零命令行）
 
-```sh
-git clone https://github.com/xy-tuoren/agy-family.git
-cd agy-family/packages/worker
+直接点击下方按钮，Cloudflare 会自动在你的账号里创建免费 D1 数据库、弹窗让你填写管理员密码 `AGY_FAMILY_ADMIN_KEY` 并完成上线（首次访问自动建表）：
 
-# 1. 创建免费 D1 数据库（记下输出的 database_id 填入 wrangler.toml）
-npx wrangler d1 create agy-family-db
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-# 2. 初始化表结构
-npx wrangler d1 migrations apply agy-family-db --remote
-
-# 3. 设置你的车主管理员密钥（妥善保管，登录右上角「车主管理」用）
-npx wrangler secret put AGY_FAMILY_ADMIN_KEY
-
-# 4. 部署上线！
-npx wrangler deploy
-```
-
-### 方式 B：Docker Compose 一键自托管（Node 22 + SQLite）
+喜欢在本地终端一键部署也可以跑：
 
 ```sh
 git clone https://github.com/xy-tuoren/agy-family.git
 cd agy-family
-
-cp .env.example .env
-# 编辑 .env，务必修改 AGY_FAMILY_ADMIN_KEY 为强随机密码
-docker compose up -d
+npm run deploy:cf   # 自动创建 D1、执行迁移、生成/写入 Admin Key 并部署
 ```
 
-打开 `http://<你的服务器>:8787`（建议套一层 HTTPS 反代，并在 `.env` 中填入 `PUBLIC_BASE_URL=https://你的域名`），点右上角 **「车主管理」** 即可：
+### 方式 B：Docker 一行脚本部署（自动拉取 GHCR 多架构镜像，免 `git clone`）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
+```
+
+脚本会自动生成强随机 `AGY_FAMILY_ADMIN_KEY`、写入 `~/agy-family/.env`（`0600` 权限）、拉取官方多架构镜像 `ghcr.io/xy-tuoren/agy-family:latest`（支持 `amd64` / `arm64`）并启动，终端会直接打印看板地址与管理员密码。
+
+也可以直接一条 `docker run` 启动：
+
+```sh
+docker run -d --name agy-family --restart unless-stopped \
+  -p 8787:8787 \
+  -e AGY_FAMILY_ADMIN_KEY="替换成你的强密码" \
+  -e BOARD_TITLE="Antigravity 家庭拼车透明看板" \
+  -v agy_family_data:/data \
+  ghcr.io/xy-tuoren/agy-family:latest
+```
+
+打开看板后点右上角 **「车主管理」** 即可：
 - 创建最多 6 位车友槽位，一键复制各自的专属邀请码 `agyfam://join?d=...`；
 - 随时重置/吊销单个车友的邀请码；
 - 配置默认日/周/周期约定上限、重置日、离线判定时长与群 Webhook 告警；
@@ -89,9 +94,9 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ### 方式 1：Antigravity 桌面版 IDE 扩展（推荐 · 零命令行）
 
-1. 在 Antigravity IDE（或 VS Code）中安装 `agy-family-0.1.0.vsix`（命令面板 `Extensions: Install from VSIX...`，或后续从 Open VSX 搜索安装）；
-2. 点击右下角状态栏 **`Join agy-family`**；
-3. 粘贴车主发来的专属邀请码 `agyfam://join?d=...`，回车即完成！
+1. 从 [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest) 下载 `agy-family-*.vsix`；
+2. 在 Antigravity IDE（或 VS Code）中安装（命令面板 `Extensions: Install from VSIX...`，或直接拖进扩展面板）；
+3. 点击右下角状态栏 **`Join agy-family`**，粘贴车主发来的专属邀请码 `agyfam://join?d=...`，回车即完成！
 
 **车友在 IDE 里随时可做：**
 - 右下角状态栏一眼看到 `本人今日 $X / $上限 · 车队今日 $Y`；

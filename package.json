@@ -12,7 +12,19 @@
     "test": "node --test test/*.test.mjs",
     "serve": "node packages/server-node/src/server.mjs",
     "cli": "node packages/cli/bin/agy-family.mjs",
+    "deploy": "npx wrangler d1 migrations apply DB --remote && npx wrangler deploy",
+    "deploy:cf": "bash scripts/cf-deploy.sh",
     "build:extension": "node packages/extension/esbuild.mjs",
     "package:vsix": "npm --prefix packages/extension run package"
+  },
+  "cloudflare": {
+    "bindings": {
+      "AGY_FAMILY_ADMIN_KEY": {
+        "description": "Strong secret password for unlocking the Family Manager Console (车主管理后台). Generate with `openssl rand -hex 16` or any long random passphrase."
+      },
+      "DB": {
+        "description": "Cloudflare D1 SQLite database storing anonymized hourly usage buckets, fair-use rules, and shared AI Credits snapshots."
+      }
+    }
   }
 }

@@ -100,7 +100,13 @@ export function createApp({
 
   async function requireAdmin(request) {
     if (!adminKey) {
-      return jsonRes({ error: 'Server has no AGY_FAMILY_ADMIN_KEY configured.' }, 503);
+      return jsonRes(
+        {
+          error:
+            'Server has no AGY_FAMILY_ADMIN_KEY configured. Set it in Cloudflare Worker Settings -> Variables and Secrets (or .env in Docker).',
+        },
+        503,
+      );
     }
     const provided = request.headers.get('x-admin-key') || extractBearer(request);
     const ok = await timingSafeEqualStr(provided, adminKey);

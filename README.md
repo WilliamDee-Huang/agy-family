@@ -4,6 +4,8 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
+
 ![agy-family Transparent Family Usage Board Preview](./assets/dashboard-preview.png)
 
 ---
@@ -38,39 +40,42 @@ packages/
 
 ---
 
-## 1. Manager Deployment (Choose Either)
+## 1. One-Click Manager Deployment (Choose Either)
 
-### Option A: Cloudflare Workers + D1 (Recommended · Free Tier)
+### Option A: 1-Click Deploy to Cloudflare Workers + D1 (Recommended · Free Tier · Zero CLI)
 
-```sh
-git clone https://github.com/xy-tuoren/agy-family.git
-cd agy-family/packages/worker
+Click the button below — Cloudflare automatically forks the template, provisions a brand-new free D1 database, prompts you for `AGY_FAMILY_ADMIN_KEY`, and deploys (tables auto-initialize on first request):
 
-# 1. Create a free D1 database and paste its database_id into wrangler.toml
-npx wrangler d1 create agy-family-db
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-# 2. Apply schema migration
-npx wrangler d1 migrations apply agy-family-db --remote
-
-# 3. Set your Manager Admin Key (used to unlock the Manager Console)
-npx wrangler secret put AGY_FAMILY_ADMIN_KEY
-
-# 4. Deploy!
-npx wrangler deploy
-```
-
-### Option B: Docker Compose (Node 22 + Built-in SQLite)
+Or deploy in one CLI command:
 
 ```sh
 git clone https://github.com/xy-tuoren/agy-family.git
 cd agy-family
-
-cp .env.example .env
-# Edit .env and set a strong AGY_FAMILY_ADMIN_KEY (and PUBLIC_BASE_URL if behind HTTPS)
-docker compose up -d
+npm run deploy:cf   # Auto-creates D1, runs migrations, sets Admin Key, and deploys
 ```
 
-Open `http://<your-host>:8787`, click **Manager**, unlock with `AGY_FAMILY_ADMIN_KEY`, create member slots, and send each member their personal `agyfam://join?...` invite code.
+### Option B: One-Line Docker Deploy (Prebuilt Multi-Arch GHCR Image · No `git clone`)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
+```
+
+The script generates a strong random `AGY_FAMILY_ADMIN_KEY`, writes `~/agy-family/.env` (`0600`), pulls the multi-arch `ghcr.io/xy-tuoren/agy-family:latest` (`amd64` / `arm64`) image, starts the container, verifies `/health`, and prints your Board URL and Admin Key.
+
+Or run directly with a single `docker run`:
+
+```sh
+docker run -d --name agy-family --restart unless-stopped \
+  -p 8787:8787 \
+  -e AGY_FAMILY_ADMIN_KEY="replace-with-strong-secret" \
+  -e BOARD_TITLE="Antigravity Family Board" \
+  -v agy_family_data:/data \
+  ghcr.io/xy-tuoren/agy-family:latest
+```
+
+Open your Board URL, click **Manager**, unlock with `AGY_FAMILY_ADMIN_KEY`, create member slots, and send each member their personal `agyfam://join?...` invite code.
 
 ### Quick Local Run
 
@@ -84,9 +89,9 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 ## 2. Member Onboarding (30 Seconds)
 
 ### Desktop IDE Members (Recommended)
-1. Install `agy-family-0.1.0.vsix` in Antigravity IDE / VS Code (`Extensions: Install from VSIX...`).
-2. Click **`Join agy-family`** in the bottom-right status bar.
-3. Paste your personal `agyfam://join?d=...` invite code. Done!
+1. Download the latest `agy-family-*.vsix` from [GitHub Releases](https://github.com/xy-tuoren/agy-family/releases/latest).
+2. Install it in Antigravity IDE / VS Code (`Extensions: Install from VSIX...`).
+3. Click **`Join agy-family`** in the bottom-right status bar and paste your `agyfam://join?d=...` invite code. Done!
 
 Click the status bar anytime to open the public board, trigger a manual sync, or run **Inspect Last Sync Payload (Privacy Audit)**. Member tokens are stored encrypted in VS Code `SecretStorage`.
 
