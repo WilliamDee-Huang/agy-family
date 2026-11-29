@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomToken } from '../../server-core/src/crypto.mjs';
-import { createApp } from '../../server-core/src/index.mjs';
+import { checkOfflineMembersAndAlert, createApp } from '../../server-core/src/index.mjs';
+import { ensureSchema } from '../../server-core/src/schema.mjs';
 import { createSqliteAdapter } from './db-sqlite.mjs';
 
 export function startNodeServer({
@@ -15,6 +16,7 @@ export function startNodeServer({
   adminKey = String(process.env.AGY_FAMILY_ADMIN_KEY || '').trim(),
   publicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim(),
   envDefaults = {},
+  disableBackgroundJobs = dbPath === ':memory:',
 } = {}) {
   const effectiveAdminKey = adminKey || randomToken('adm');
   const generatedAdminKey = !adminKey;
@@ -86,6 +88,19 @@ export function startNodeServer({
     }
   });
 
+  let offlineCheckTimer = null;
+  if (!disableBackgroundJobs) {
+    offlineCheckTimer = setInterval(async () => {
+      try {
+        await ensureSchema(db);
+        await checkOfflineMembersAndAlert(db, { envDefaults: mergedDefaults });
+      } catch {
+        // Ignore transient offline-check failures in background loop.
+      }
+    }, 6 * 60 * 60 * 1000);
+    offlineCheckTimer.unref?.();
+  }
+
   return new Promise((resolveStart, rejectStart) => {
     server.once('error', rejectStart);
     server.listen(port, host, () => {
@@ -100,6 +115,10 @@ export function startNodeServer({
         generatedAdminKey,
         close: () =>
           new Promise((done) => {
+            if (offlineCheckTimer) {
+              clearInterval(offlineCheckTimer);
+              offlineCheckTimer = null;
+            }
             server.close(() => {
               try {
                 db.close();

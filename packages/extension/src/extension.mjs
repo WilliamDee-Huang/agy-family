@@ -21,6 +21,7 @@ import {
 const SECRET_TOKEN_KEY = 'agyFamily.memberToken';
 const STATE_BOARD_URL = 'agyFamily.boardUrl';
 const STATE_VIEW_KEY = 'agyFamily.viewKey';
+const STATE_MEMBER_ID = 'agyFamily.memberId';
 const STATE_MEMBER_NAME = 'agyFamily.memberName';
 const STATE_BOARD_TITLE = 'agyFamily.boardTitle';
 const STATE_DEVICE_ID = 'agyFamily.deviceId';
@@ -30,6 +31,7 @@ const STATE_LAST_ERROR = 'agyFamily.lastError';
 const STATE_LAST_SYNCED_AT = 'agyFamily.lastSyncedAt';
 const STATE_SYNCED_HASHES = 'agyFamily.syncedHashes';
 const STATE_ALERTED_KEYS = 'agyFamily.alertedKeys';
+const STATE_WELCOMED = 'agyFamily.welcomed';
 
 let readerPromise = null;
 let syncTimer = null;
@@ -70,9 +72,16 @@ function buildDashboardUrl(context) {
   const url = context.globalState.get(STATE_BOARD_URL);
   if (!url) return '';
   const viewKey = context.globalState.get(STATE_VIEW_KEY);
-  if (!viewKey) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}key=${encodeURIComponent(viewKey)}`;
+  const memberId = context.globalState.get(STATE_MEMBER_ID);
+  let target = url;
+  if (viewKey) {
+    const sep = target.includes('?') ? '&' : '?';
+    target += `${sep}key=${encodeURIComponent(viewKey)}`;
+  }
+  if (memberId) {
+    target += `#me=${encodeURIComponent(memberId)}`;
+  }
+  return target;
 }
 
 function fmtRelativeTime(ts) {
@@ -244,7 +253,7 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     const cfg = vscode.workspace.getConfiguration('agyFamily');
     const lookbackDays = Math.max(1, Math.min(90, Number(cfg.get('lookbackDays', 31)) || 31));
     const prevHashes = fullSync ? null : context.globalState.get(STATE_SYNCED_HASHES, null);
-    const extVersion = context.extension?.packageJSON?.version || '0.2.0';
+    const extVersion = context.extension?.packageJSON?.version || '0.2.1';
 
     const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
       deviceId: getOrCreateDeviceId(context),
@@ -264,6 +273,9 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     await context.globalState.update(STATE_LAST_RESULT, res);
     await context.globalState.update(STATE_LAST_ERROR, undefined);
     await context.globalState.update(STATE_LAST_SYNCED_AT, Date.now());
+    if (res?.member?.id) {
+      await context.globalState.update(STATE_MEMBER_ID, res.member.id);
+    }
     if (res?.member?.name) {
       await context.globalState.update(STATE_MEMBER_NAME, res.member.name);
     }
@@ -302,6 +314,20 @@ function scheduleTimer(context, statusBarItem) {
   }, sec * 1000);
 }
 
+async function applyInviteAndJoin(context, statusBarItem, raw) {
+  const parsed = decodeInviteInput(raw);
+  await context.globalState.update(STATE_BOARD_URL, parsed.url);
+  await context.globalState.update(STATE_VIEW_KEY, parsed.viewKey || undefined);
+  await context.globalState.update(STATE_MEMBER_ID, undefined);
+  await context.globalState.update(STATE_MEMBER_NAME, parsed.memberName || '');
+  await context.globalState.update(STATE_BOARD_TITLE, parsed.boardTitle || 'agy-family');
+  await context.globalState.update(STATE_SYNCED_HASHES, undefined);
+  await context.globalState.update(STATE_LAST_ERROR, undefined);
+  await context.secrets.store(SECRET_TOKEN_KEY, parsed.token);
+  renderStatusBar(statusBarItem, context);
+  await runSync(context, statusBarItem, { interactive: true, fullSync: true });
+}
+
 export function activate(context) {
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 95);
   statusBarItem.command = 'agy-family.menu';
@@ -316,21 +342,43 @@ export function activate(context) {
     });
     if (!raw) return;
     try {
-      const parsed = decodeInviteInput(raw);
-      await context.globalState.update(STATE_BOARD_URL, parsed.url);
-      await context.globalState.update(STATE_VIEW_KEY, parsed.viewKey || undefined);
-      await context.globalState.update(STATE_MEMBER_NAME, parsed.memberName || '');
-      await context.globalState.update(STATE_BOARD_TITLE, parsed.boardTitle || 'agy-family');
-      await context.globalState.update(STATE_SYNCED_HASHES, undefined);
-      await context.globalState.update(STATE_LAST_ERROR, undefined);
-      await context.secrets.store(SECRET_TOKEN_KEY, parsed.token);
-      renderStatusBar(statusBarItem, context);
-      await runSync(context, statusBarItem, { interactive: true, fullSync: true });
+      await applyInviteAndJoin(context, statusBarItem, raw);
     } catch (err) {
       vscode.window.showErrorMessage(
         tr(`邀请码无效：${err?.message || err}`, `Invalid invite code: ${err?.message || err}`),
       );
     }
+  });
+
+  // Support 1-click browser URI launch: vscode://agy-family.agy-family/join?d=<base64url>
+  const uriHandler = vscode.window.registerUriHandler({
+    async handleUri(uri) {
+      if (uri.path !== '/join' && uri.path !== 'join') return;
+      const params = new URLSearchParams(uri.query || '');
+      const d = params.get('d');
+      if (!d) return;
+      const inviteUri = `agyfam://join?d=${d}`;
+      try {
+        const parsed = decodeInviteInput(inviteUri);
+        const confirmBtn = tr('确认加入并同步', 'Join & Sync');
+        const label = parsed.boardTitle || parsed.url;
+        const who = parsed.memberName ? tr(`（成员：${parsed.memberName}）`, ` (member: ${parsed.memberName})`) : '';
+        const choice = await vscode.window.showInformationMessage(
+          tr(
+            `agy-family：是否加入家庭看板「${label}」${who}？仅上报本机数值统计，绝不上传代码或聊天记录。`,
+            `agy-family: Join family board "${label}"${who}? Only numeric usage stats are synced — never prompts or code.`,
+          ),
+          { modal: true },
+          confirmBtn,
+        );
+        if (choice !== confirmBtn) return;
+        await applyInviteAndJoin(context, statusBarItem, inviteUri);
+      } catch (err) {
+        vscode.window.showErrorMessage(
+          tr(`一键加入链接无效：${err?.message || err}`, `Invalid join link: ${err?.message || err}`),
+        );
+      }
+    },
   });
 
   const cmdSync = vscode.commands.registerCommand('agy-family.syncNow', async () => {
@@ -374,6 +422,7 @@ export function activate(context) {
     await context.secrets.delete(SECRET_TOKEN_KEY);
     await context.globalState.update(STATE_BOARD_URL, undefined);
     await context.globalState.update(STATE_VIEW_KEY, undefined);
+    await context.globalState.update(STATE_MEMBER_ID, undefined);
     await context.globalState.update(STATE_MEMBER_NAME, undefined);
     await context.globalState.update(STATE_LAST_RESULT, undefined);
     await context.globalState.update(STATE_LAST_ERROR, undefined);
@@ -426,7 +475,7 @@ export function activate(context) {
     if (picked) vscode.commands.executeCommand(picked.cmd);
   });
 
-  context.subscriptions.push(cmdJoin, cmdSync, cmdFullSync, cmdOpen, cmdInspect, cmdLeave, cmdMenu);
+  context.subscriptions.push(cmdJoin, cmdSync, cmdFullSync, cmdOpen, cmdInspect, cmdLeave, cmdMenu, uriHandler);
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('agyFamily.syncIntervalSeconds')) {
@@ -437,6 +486,26 @@ export function activate(context) {
 
   renderStatusBar(statusBarItem, context);
   scheduleTimer(context, statusBarItem);
+
+  // One-time friendly welcome prompt right after first install when not yet joined
+  if (!context.globalState.get(STATE_BOARD_URL) && !context.globalState.get(STATE_WELCOMED)) {
+    context.globalState.update(STATE_WELCOMED, true);
+    setTimeout(async () => {
+      if (context.globalState.get(STATE_BOARD_URL)) return;
+      const joinNow = tr('粘贴邀请码加入', 'Paste Invite Code');
+      const choice = await vscode.window.showInformationMessage(
+        tr(
+          'agy-family 已就绪！粘贴车主发来的邀请码即可 30 秒接入零隐私家庭用量看板。',
+          'agy-family is installed! Paste the invite code from your family manager to join in 30 seconds.',
+        ),
+        joinNow,
+      );
+      if (choice === joinNow) {
+        vscode.commands.executeCommand('agy-family.join');
+      }
+    }, 2_500);
+  }
+
   // Kick off initial background delta sync shortly after IDE startup.
   setTimeout(() => {
     runSync(context, statusBarItem, { interactive: false, fullSync: false });

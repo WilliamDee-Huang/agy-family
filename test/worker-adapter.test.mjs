@@ -68,7 +68,7 @@ test('Cloudflare Worker D1 adapter runs schema once per isolate, batches sync wr
     const healthRes = await workerEntry.fetch(new Request('https://demo.workers.dev/health'), env);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '0.2.0');
+    assert.equal(health.version, '0.2.1');
     assert.equal(health.runtime, 'cloudflare-workers');
     const ddlAfterFirstReq = mockD1.stats.ddlCount;
     assert.ok(ddlAfterFirstReq >= 5);
@@ -120,6 +120,15 @@ test('Cloudflare Worker D1 adapter runs schema once per isolate, batches sync wr
 
     // Schema migration MUST have been cached per isolate across all 4 requests!
     assert.equal(mockD1.stats.ddlCount, ddlAfterFirstReq);
+
+    // Scheduled Cron handler runs cleanly without throwing
+    let waited = null;
+    await workerEntry.scheduled(
+      { cron: '0 */6 * * *' },
+      env,
+      { waitUntil: (p) => { waited = p; } },
+    );
+    if (waited) await waited;
 
     assert.throws(() => createD1Adapter(null));
   } finally {

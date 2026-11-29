@@ -1,11 +1,12 @@
 // Cloudflare Workers + D1 entrypoint for agy-family.
-// Zero npm runtime dependencies — runs cleanly on Cloudflare's free tier.
+// Zero npm runtime dependencies — runs cleanly on Cloudflare's free tier,
+// including scheduled() Cron Triggers for proactive offline member alerts.
 
-import { createApp } from '../../server-core/src/index.mjs';
+import { checkOfflineMembersAndAlert, createApp } from '../../server-core/src/index.mjs';
 import { ensureSchema } from '../../server-core/src/schema.mjs';
 
 // Cache schema initialization per D1 binding instance within a Worker isolate so we do NOT
-// burn 8 DDL round-trips against D1 on every single HTTP request.
+// burn DDL round-trips against D1 on every single HTTP request.
 const migratedBindings = new WeakSet();
 const migrationInFlight = new WeakMap();
 
@@ -58,28 +59,44 @@ async function ensureMigratedOnce(rawD1, db) {
   await promise;
 }
 
+function extractEnvDefaults(env = {}) {
+  const envDefaults = {};
+  if (env.BOARD_TITLE) envDefaults.boardTitle = env.BOARD_TITLE;
+  if (env.BOARD_VIEW_KEY) envDefaults.boardViewKey = env.BOARD_VIEW_KEY;
+  if (env.DEFAULT_DAILY_CAP_USD) envDefaults.defaultDailyCapUsd = Number(env.DEFAULT_DAILY_CAP_USD);
+  if (env.DEFAULT_WEEKLY_CAP_USD) envDefaults.defaultWeeklyCapUsd = Number(env.DEFAULT_WEEKLY_CAP_USD);
+  if (env.DEFAULT_CYCLE_CAP_USD) envDefaults.defaultCycleCapUsd = Number(env.DEFAULT_CYCLE_CAP_USD);
+  if (env.TIMEZONE_OFFSET_MIN) envDefaults.timezoneOffsetMin = Number(env.TIMEZONE_OFFSET_MIN);
+  if (env.CREDITS_PER_USD) envDefaults.creditsPerUsd = Number(env.CREDITS_PER_USD);
+  return envDefaults;
+}
+
 export default {
   async fetch(request, env) {
     const db = createD1Adapter(env.DB);
     await ensureMigratedOnce(env.DB, db);
 
-    const envDefaults = {};
-    if (env.BOARD_TITLE) envDefaults.boardTitle = env.BOARD_TITLE;
-    if (env.BOARD_VIEW_KEY) envDefaults.boardViewKey = env.BOARD_VIEW_KEY;
-    if (env.DEFAULT_DAILY_CAP_USD) envDefaults.defaultDailyCapUsd = Number(env.DEFAULT_DAILY_CAP_USD);
-    if (env.DEFAULT_WEEKLY_CAP_USD) envDefaults.defaultWeeklyCapUsd = Number(env.DEFAULT_WEEKLY_CAP_USD);
-    if (env.DEFAULT_CYCLE_CAP_USD) envDefaults.defaultCycleCapUsd = Number(env.DEFAULT_CYCLE_CAP_USD);
-    if (env.TIMEZONE_OFFSET_MIN) envDefaults.timezoneOffsetMin = Number(env.TIMEZONE_OFFSET_MIN);
-    if (env.CREDITS_PER_USD) envDefaults.creditsPerUsd = Number(env.CREDITS_PER_USD);
-
     const app = createApp({
       db,
       adminKey: String(env.AGY_FAMILY_ADMIN_KEY || '').trim(),
       publicBaseUrl: String(env.PUBLIC_BASE_URL || '').trim(),
-      envDefaults,
+      envDefaults: extractEnvDefaults(env),
       runtime: 'cloudflare-workers',
       autoMigrate: false,
     });
     return app(request);
+  },
+
+  async scheduled(_event, env, ctx) {
+    const db = createD1Adapter(env.DB);
+    await ensureMigratedOnce(env.DB, db);
+    const work = checkOfflineMembersAndAlert(db, {
+      envDefaults: extractEnvDefaults(env),
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(work);
+    } else {
+      await work;
+    }
   },
 };

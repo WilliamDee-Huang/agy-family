@@ -3,6 +3,7 @@
 
 import { isKnownModelRate } from '../../core/src/pricing.mjs';
 import { DEFAULT_SETTINGS } from './schema.mjs';
+import { sendDedupedAlert } from './webhooks.mjs';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -208,6 +209,7 @@ export async function computeCreditsReconciliation(db, members, settings) {
       expectedUsdFromDrop: null,
       unattributedWarning: false,
       offlineDuringWindow: [],
+      zeroReportedOnlineDuringWindow: [],
     };
   }
 
@@ -225,19 +227,30 @@ export async function computeCreditsReconciliation(db, members, settings) {
       expectedUsdFromDrop: 0,
       unattributedWarning: false,
       offlineDuringWindow: [],
+      zeroReportedOnlineDuringWindow: [],
     };
   }
 
   const winStartHour = Math.floor(previous.recorded_at / HOUR_MS) * HOUR_MS;
   const winEndHour = Math.floor(latest.recorded_at / HOUR_MS) * HOUR_MS + HOUR_MS;
-  const agg = await db.get(
-    'SELECT COALESCE(SUM(est_usd), 0) AS usd, COALESCE(SUM(steps), 0) AS steps FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+  const perMemberAgg = await db.all(
+    'SELECT member_id, COALESCE(SUM(est_usd), 0) AS usd, COALESCE(SUM(steps), 0) AS steps FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ? GROUP BY member_id',
     [winStartHour, winEndHour],
   );
 
+  let reportedUsd = 0;
+  let reportedSteps = 0;
+  const reportedByMember = new Map();
+  for (const r of perMemberAgg || []) {
+    const usd = Number(r.usd) || 0;
+    const steps = Number(r.steps) || 0;
+    reportedUsd += usd;
+    reportedSteps += steps;
+    reportedByMember.set(r.member_id, { usd, steps });
+  }
+  reportedUsd = roundUsd(reportedUsd);
+
   const deltaCredits = Math.round((Number(previous.balance) - Number(latest.balance)) * 100) / 100;
-  const reportedUsd = roundUsd(agg?.usd || 0);
-  const reportedSteps = Number(agg?.steps || 0);
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
   const expectedUsdFromDrop = deltaCredits > 0 ? roundUsd(deltaCredits / creditsPerUsd) : 0;
 
@@ -247,6 +260,15 @@ export async function computeCreditsReconciliation(db, members, settings) {
 
   const offlineDuringWindow = (members || [])
     .filter((m) => m.active && (!m.last_seen_at || m.last_seen_at < previous.recorded_at))
+    .map((m) => ({ id: m.id, name: m.name, lastSeenAt: m.last_seen_at || null }));
+
+  // Also surface "Ghost Online" members: sent heartbeats during the window yet reported 0 steps / $0.
+  const zeroReportedOnlineDuringWindow = (members || [])
+    .filter((m) => {
+      if (!m.active || !m.last_seen_at || m.last_seen_at < previous.recorded_at) return false;
+      const rep = reportedByMember.get(m.id);
+      return !rep || (rep.steps === 0 && rep.usd === 0);
+    })
     .map((m) => ({ id: m.id, name: m.name, lastSeenAt: m.last_seen_at || null }));
 
   return {
@@ -260,6 +282,7 @@ export async function computeCreditsReconciliation(db, members, settings) {
     expectedUsdFromDrop,
     unattributedWarning,
     offlineDuringWindow,
+    zeroReportedOnlineDuringWindow,
   };
 }
 
@@ -348,6 +371,21 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
     totalSteps += steps;
   }
 
+  const integritySince = now - 7 * DAY_MS;
+  let integrityRows = [];
+  try {
+    integrityRows = await db.all(
+      'SELECT member_id, kind, severity, detected_at FROM integrity_events WHERE detected_at >= ?',
+      [integritySince],
+    );
+  } catch {
+    integrityRows = [];
+  }
+  const integrityByMember = new Map();
+  for (const ev of integrityRows || []) {
+    integrityByMember.set(ev.member_id, (integrityByMember.get(ev.member_id) || 0) + 1);
+  }
+
   totalUsd = roundUsd(totalUsd);
   const offlineThresholdMs = Math.max(1, Number(settings.offlineAlertHours) || 48) * HOUR_MS;
 
@@ -387,6 +425,7 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
       lastSeenAt: agg.lastSeenAt,
       lastClientKind: agg.lastClientKind,
       online: !isOffline,
+      integrityFlags7d: integrityByMember.get(raw.id) || 0,
     };
   });
 
@@ -431,11 +470,72 @@ export async function buildBoardPayload(db, { period = 'today', envDefaults = {}
       onlineCount,
       warnCapCount,
       overCapCount,
+      integrityFlags7d: (integrityRows || []).length,
     },
     members,
     hourly: Array.from(hourlyMap.values()),
     modelBreakdown,
     creditsReconciliation,
+  };
+}
+
+export async function checkOfflineMembersAndAlert(
+  db,
+  { envDefaults = {}, now = Date.now(), fetchFn = globalThis.fetch } = {},
+) {
+  const settings = await loadSettings(db, envDefaults);
+  const thresholdHours = Math.max(1, Number(settings.offlineAlertHours) || 48);
+  const thresholdMs = thresholdHours * HOUR_MS;
+  const dailyWin = getPeriodWindow('today', {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+
+  const activeMembers = await db.all(
+    'SELECT id, name, created_at, last_seen_at FROM members WHERE active = 1 ORDER BY created_at ASC',
+  );
+
+  const offlineMembers = [];
+  const alertedMembers = [];
+
+  for (const m of activeMembers || []) {
+    const refTs = m.last_seen_at || m.created_at || now;
+    const elapsedMs = now - refTs;
+    if (elapsedMs <= thresholdMs) continue;
+
+    const offlineHours = Math.floor(elapsedMs / HOUR_MS);
+    offlineMembers.push({
+      id: m.id,
+      name: m.name,
+      lastSeenAt: m.last_seen_at || null,
+      offlineHours,
+    });
+
+    const res = await sendDedupedAlert({
+      db,
+      alertKey: `offline:${m.id}:${dailyWin.dateKey}`,
+      kind: 'member.offline',
+      title: `[${settings.boardTitle}] 成员采集端离线提醒`,
+      message: m.last_seen_at
+        ? `${m.name} 已连续 ${offlineHours} 小时未同步用量（超过约定阈值 ${thresholdHours}h），请确认插件/CLI 是否正常运行。`
+        : `${m.name} 加入已满 ${offlineHours} 小时但尚未完成首次同步，请确认插件是否已粘贴邀请码。`,
+      settings,
+      payload: { memberId: m.id, memberName: m.name, offlineHours, thresholdHours },
+      now,
+      fetchFn,
+    });
+    if (!res.deduped) {
+      alertedMembers.push(m.name);
+    }
+  }
+
+  return {
+    checkedAt: now,
+    thresholdHours,
+    offlineCount: offlineMembers.length,
+    offlineMembers,
+    alertedMembers,
   };
 }
 
@@ -558,7 +658,11 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
 }
 
 function csvCell(val) {
-  const s = String(val ?? '');
+  let s = String(val ?? '');
+  // Neutralize Excel / Sheets formula injection (DDE / = + - @ prefixes)
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\r\n]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
   return s;
 }

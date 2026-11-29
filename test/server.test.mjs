@@ -278,6 +278,235 @@ test('end-to-end family board lifecycle: admin CRUD, idempotent multi-device syn
   db.close();
 });
 
+test('anti-tamper guardrails: high-water lock blocks rollbacks, odometer detects DB deletion, ghost-online reconciliation, and offline cron alerts', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const webhooksSent = [];
+  const mockFetch = async (url, opts) => {
+    webhooksSent.push({ url, body: JSON.parse(opts.body) });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  let now = Date.UTC(2026, 10, 29, 10, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'sec-key',
+    publicBaseUrl: 'https://guard.example.com',
+    fetchFn: mockFetch,
+    nowFn: () => now,
+  });
+
+  const adminHeaders = { 'X-Admin-Key': 'sec-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://guard.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: {
+      offlineAlertHours: 24,
+      webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/audit',
+    },
+  });
+
+  const alice = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice' } })).json();
+  const ghost = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'GhostBob' } })).json();
+  const offlineGuy = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'OfflineEve' } })).json();
+
+  const hourMs = Date.UTC(2026, 10, 29, 9, 0, 0);
+
+  // 1. Alice reports real usage ($4.50, 12 steps) + odometer
+  const s1 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}` },
+      body: {
+        deviceId: 'dev_alice_1',
+        odometer: { dbFiles: 15, allTimeSteps: 100, allTimeTokens: 1_500_000 },
+        buckets: [
+          { hourMs, source: 'desktop', model: 'Gemini 4 Neon', inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, steps: 12 },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(s1.member.dailyUsedUsd, 4.5);
+  assert.equal(s1.integrityBlocked, 0);
+
+  // 2. Tamper attempt: Alice deletes local DBs & sends smaller bucket ($0.30, 1 step) + shrunken odometer
+  const s2 = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}` },
+      body: {
+        deviceId: 'dev_alice_1',
+        odometer: { dbFiles: 3, allTimeSteps: 10, allTimeTokens: 120_000 },
+        buckets: [
+          { hourMs, source: 'desktop', model: 'Gemini 4 Neon', inputTokens: 100_000, outputTokens: 0, cacheReadTokens: 0, steps: 1 },
+        ],
+      },
+    })
+  ).json();
+  // Server MUST preserve high-water mark $4.50 and block the rollback!
+  assert.equal(s2.member.dailyUsedUsd, 4.5);
+  assert.equal(s2.integrityBlocked, 1);
+
+  // Board surfaces integrity flag count without leaking device_id
+  const board = await (await req('/api/board?period=today')).json();
+  const aliceBoard = board.members.find((m) => m.name === 'Alice');
+  assert.equal(aliceBoard.usedUsd, 4.5);
+  assert.equal(aliceBoard.integrityFlags7d, 2); // bucket.rollback + odometer.shrink
+  assert.equal(JSON.stringify(board).includes('dev_alice_1'), false);
+
+  // Admin overview exposes both integrity events
+  const overview = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(overview.integrityEvents.length, 2);
+  assert.ok(overview.integrityEvents.some((e) => e.kind === 'bucket.rollback'));
+  assert.ok(overview.integrityEvents.some((e) => e.kind === 'odometer.shrink'));
+
+  // 3. Ghost-online reconciliation: GhostBob sends an empty $0 heartbeat during the credits window while OfflineEve never syncs
+  const prevSnapTs = now - 6 * 3_600_000;
+  await db.run('INSERT INTO credit_snapshots (id, balance, note, recorded_at) VALUES (?, ?, ?, ?)', ['crd_base', 10_000, 'base', prevSnapTs]);
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ghost.token}` },
+    body: { deviceId: 'dev_ghost_1', buckets: [] },
+  });
+  const credDrop = await (
+    await req('/api/admin/credits', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { balance: 7_000, note: 'drop' }, // -3000 credits = ~$30 vs $4.50 reported
+    })
+  ).json();
+  assert.equal(credDrop.reconciliation.unattributedWarning, true);
+  assert.ok(credDrop.reconciliation.offlineDuringWindow.some((m) => m.name === 'OfflineEve'));
+  assert.ok(credDrop.reconciliation.zeroReportedOnlineDuringWindow.some((m) => m.name === 'GhostBob'));
+
+  // 4. Advance clock 30h -> OfflineEve (and everyone else not synced in 30h) flagged by check-offline, deduped on 2nd run
+  now += 30 * 3_600_000;
+  const off1 = await (await req('/api/admin/check-offline', { method: 'POST', headers: adminHeaders })).json();
+  assert.equal(off1.offlineCount, 3);
+  assert.equal(off1.alertedMembers.length, 3);
+  const off2 = await (await req('/api/admin/check-offline', { method: 'POST', headers: adminHeaders })).json();
+  assert.equal(off2.alertedMembers.length, 0);
+
+  // 5. Dismiss & clear integrity events
+  await req(`/api/admin/integrity/${overview.integrityEvents[0].id}`, { method: 'DELETE', headers: adminHeaders });
+  const afterDel = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(afterDel.integrityEvents.length, 1);
+  await req('/api/admin/integrity/clear', { method: 'POST', headers: adminHeaders });
+  const afterClear = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(afterClear.integrityEvents.length, 0);
+
+  // Ensure OfflineEve token is still valid (sanity)
+  assert.ok(offlineGuy.token.startsWith('agf_'));
+
+  db.close();
+});
+
+test('security hardening: CSP/Referrer headers, strict admin CORS, brute-force 429, webhook SSRF block, 8-device cap, and CSV formula escape', async () => {
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 10, 29, 12, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'strong-admin-key',
+    publicBaseUrl: 'https://sec.example.com',
+    nowFn: () => now,
+  });
+
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://sec.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 1. HTML security headers (CSP, X-Frame-Options, Referrer-Policy) & valid inline JS syntax
+  const htmlRes = await req('/');
+  assert.equal(htmlRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(htmlRes.headers.get('x-frame-options'), 'DENY');
+  assert.ok((htmlRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"));
+  const htmlText = await htmlRes.text();
+  const scriptMatch = htmlText.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Dashboard HTML must include inline script');
+  new Function(scriptMatch[1]);
+
+  // 2. Admin routes do NOT emit wildcard Access-Control-Allow-Origin: *
+  const adminHeaders = { 'X-Admin-Key': 'strong-admin-key', 'CF-Connecting-IP': '203.0.113.10' };
+  const adminOk = await req('/api/admin/overview', { headers: adminHeaders });
+  assert.equal(adminOk.status, 200);
+  assert.equal(adminOk.headers.get('access-control-allow-origin'), null);
+
+  // 3. Brute-force rate limit locks after 5 wrong attempts from same IP
+  const attackerIp = { 'X-Admin-Key': 'wrong-guess', 'CF-Connecting-IP': '198.51.100.7' };
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await req('/api/admin/overview', { headers: attackerIp })).status, 401);
+  }
+  const locked = await req('/api/admin/overview', { headers: { 'X-Admin-Key': 'strong-admin-key', 'CF-Connecting-IP': '198.51.100.7' } });
+  assert.equal(locked.status, 429);
+  assert.ok(Number(locked.headers.get('retry-after')) >= 1);
+
+  // After lock expires, legitimate key succeeds
+  now += 65_000;
+  assert.equal(
+    (await req('/api/admin/overview', { headers: { 'X-Admin-Key': 'strong-admin-key', 'CF-Connecting-IP': '198.51.100.7' } })).status,
+    200,
+  );
+
+  // 4. Webhook SSRF & plain-HTTP rejection
+  for (const badUrl of [
+    'http://open.feishu.cn/hook',
+    'https://127.0.0.1/internal',
+    'https://169.254.169.254/latest/meta-data',
+    'https://192.168.1.10/hook',
+    'https://localhost:8080/hook',
+  ]) {
+    const r = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { webhookUrl: badUrl } });
+    assert.equal(r.status, 400, `Expected 400 for unsafe webhookUrl: ${badUrl}`);
+  }
+  const goodHook = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/valid' },
+  });
+  assert.equal(goodHook.status, 200);
+
+  // 5. CSV formula injection neutralization for member names starting with =, +, -, @
+  const formulaMember = await (
+    await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: '=SUM(A1:A2)' } })
+  ).json();
+  const csvRes = await req('/api/board/export.csv?period=today');
+  const csvText = await csvRes.text();
+  assert.ok(csvText.includes("'=SUM(A1:A2)"), `Expected formula prefix escape in CSV: ${csvText}`);
+
+  // 6. Per-member 8-device ceiling blocks 9th deviceId with 429 and records device.limit integrity event
+  for (let d = 1; d <= 8; d++) {
+    const r = await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${formulaMember.token}` },
+      body: { deviceId: `dev_${d}`, odometer: { dbFiles: 1, allTimeSteps: 1, allTimeTokens: 100 }, buckets: [] },
+    });
+    assert.equal(r.status, 200);
+  }
+  const ninth = await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${formulaMember.token}` },
+    body: { deviceId: 'dev_9_flood', odometer: { dbFiles: 1, allTimeSteps: 1, allTimeTokens: 100 }, buckets: [] },
+  });
+  assert.equal(ninth.status, 429);
+  const ov = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(ov.integrityEvents.some((e) => e.kind === 'device.limit'));
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

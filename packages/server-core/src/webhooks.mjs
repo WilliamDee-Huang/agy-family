@@ -1,5 +1,39 @@
 // Multi-platform webhook dispatcher (Feishu, DingTalk, Telegram, Discord, Generic JSON)
-// with SQLite-backed cooldown deduplication via alert_log.
+// with HTTPS/anti-SSRF validation and SQLite-backed cooldown deduplication via alert_log.
+
+const PRIVATE_HOST_PATTERNS = [
+  /^localhost$/i,
+  /\.localhost$/i,
+  /^metadata\.google\.internal$/i,
+  /^127\./,
+  /^10\./,
+  /^0\./,
+  /^169\.254\./,
+  /^192\.168\./,
+  /^172\.(1[6-9]|2\d|3[01])\./,
+  /^\[?::1\]?$/i,
+  /^\[?fe80:/i,
+  /^\[?f[cd][0-9a-f]{2}:/i,
+];
+
+export function validateWebhookUrl(rawUrl) {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return { ok: true, url: '' };
+  let parsed;
+  try {
+    parsed = new URL(cleanUrl);
+  } catch {
+    return { ok: false, error: 'Invalid webhook URL format.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Webhook URL must use https://.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || PRIVATE_HOST_PATTERNS.some((re) => re.test(host))) {
+    return { ok: false, error: 'Webhook URL cannot target localhost or private/metadata network addresses.' };
+  }
+  return { ok: true, url: parsed.toString() };
+}
 
 export function detectWebhookType(url, explicitType = 'auto') {
   if (explicitType && explicitType !== 'auto') return explicitType;
@@ -59,7 +93,9 @@ export async function dispatchWebhook({
   fetchFn = globalThis.fetch,
   timeoutMs = 8_000,
 }) {
-  const cleanUrl = String(url || '').trim();
+  const check = validateWebhookUrl(url);
+  if (!check.ok) return { sent: false, reason: 'invalid_webhook_url', error: check.error };
+  const cleanUrl = check.url;
   if (!cleanUrl) return { sent: false, reason: 'no_webhook_url' };
   const resolvedType = detectWebhookType(cleanUrl, webhookType);
   const body = buildWebhookBody({ type: resolvedType, title, message, payload });

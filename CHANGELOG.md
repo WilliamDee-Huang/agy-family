@@ -2,6 +2,16 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.2.1] - 2026-11-29
+
+### Added
+- **Server-Side Monotonic High-Water Mark Lock (`packages/server-core/src/index.mjs`)**: `usage_buckets` upserts now enforce `MAX(existing, excluded)` per `(member, device, hour, source, model)` — previously reported usage can never be rolled back downward by deleting or editing local `.db` files; rollback attempts are automatically blocked, logged into `integrity_events`, flagged with a red `⚠` badge on the leaderboard, and sent as deduped Webhook alerts.
+- **Zero-PII Local Odometer & DB-Shrink Detection (`packages/core/src/{scanner,sync}.mjs`, `device_odometers`)**: Clients report 3 purely numeric local counts (`dbFiles`, `allTimeSteps`, `allTimeTokens` — zero paths/filenames/prompts); significant drops on the same device trigger an `odometer.shrink` integrity audit event and Webhook alert.
+- **"Ghost Online" ($0 Heartbeat) Detection in Shared Credits Reconciliation (`packages/server-core/src/stats.mjs`, `ui.mjs`)**: When shared AI Credits show an unattributed drop, both the dashboard banner and Webhook alert now list **offline members** AND **online members who reported $0 / 0 steps** during the window.
+- **Proactive Scheduled Offline Alerts (`packages/worker/src/index.mjs`, `wrangler.jsonc`, `server-node/src/server.mjs`)**: Added Cloudflare Workers `scheduled()` Cron Trigger (`0 */6 * * *`, free tier), Docker/Node 6-hour background check, and on-demand `POST /api/admin/check-offline` + Manager Console button to alert automatically when any active member stays offline past `offlineAlertHours`.
+- **Integrity Audit & Offline Check Console Panel (`packages/server-core/src/ui.mjs`)**: View, dismiss (`DELETE /api/admin/integrity/:id`), or clear (`POST /api/admin/integrity/clear`) anti-tamper events and trigger on-demand offline checks right inside the Manager Drawer.
+- **Security & Onboarding Polish (`server-core`, `ui.mjs`, `extension.mjs`)**: Added CSP (`frame-ancestors 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, strict same-origin `/api/admin/*` responses (no wildcard CORS), brute-force rate limiting (`429` lock after 5 failed auth attempts), per-member 8-device ceiling & hourly token sanity caps, HTTPS/anti-SSRF webhook validation, CSV formula-injection neutralization, automatic `?key=` URL scrubbing with `X-View-Key` header + Blob CSV downloads, 1-click IDE URI join handler (`vscode://agy-family.agy-family/join?d=...`), first-install IDE welcome prompt, `#me=` self-row highlight, and 3-step empty-board onboarding card.
+
 ## [0.2.0] - 2026-11-29
 
 ### Fixed

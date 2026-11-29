@@ -97,6 +97,7 @@ export async function scanLocalUsage({
   const entries = [];
   let scannedDbs = 0;
   let cachedDbs = 0;
+  let totalDbFiles = 0;
 
   for (const { source, dir } of targetRoots) {
     let filenames = [];
@@ -105,6 +106,7 @@ export async function scanLocalUsage({
     } catch {
       continue;
     }
+    totalDbFiles += filenames.length;
 
     for (const file of filenames) {
       const fullPath = join(dir, file);
@@ -169,12 +171,22 @@ export async function scanLocalUsage({
     }
   }
 
+  let allTimeTokens = 0;
+  for (const e of entries) {
+    allTimeTokens += (Number(e.input) || 0) + (Number(e.output) || 0) + (Number(e.cacheRead) || 0);
+  }
+
   return {
     supported: true,
     reader: activeReader.name,
     entries,
     scannedDbs,
     cachedDbs,
+    odometer: {
+      dbFiles: totalDbFiles,
+      allTimeSteps: entries.length,
+      allTimeTokens,
+    },
     nextCache,
   };
 }

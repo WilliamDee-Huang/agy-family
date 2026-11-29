@@ -5,6 +5,10 @@
   "observability": {
     "enabled": true
   },
+  // Periodic proactive offline-member check (every 6 hours, included in Cloudflare Workers free tier)
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  },
   // Leaving database_id empty lets the "Deploy to Cloudflare" button
   // automatically provision a brand-new D1 database in your Cloudflare account.
   "d1_databases": [

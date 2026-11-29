@@ -143,6 +143,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   }
   tr.member-row { cursor: pointer; transition: background 0.12s ease; }
   tr.member-row:hover { background: var(--surface-2); }
+  tr.member-row.is-me { background: rgba(56, 189, 248, 0.08); box-shadow: inset 3px 0 0 var(--accent); }
   tr.detail-row td { background: var(--surface-2); padding: 14px 18px; }
   tr:last-child td { border-bottom: none; }
   .member-cell { display: flex; align-items: center; gap: 10px; }
@@ -337,7 +338,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <div class="privacy-foot">
     <span data-i18n="privacyNote">隐私声明：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.0 · MIT Open Source</span>
+    <span class="mono">agy-family v0.2.1 · MIT Open Source</span>
   </div>
 </div>
 
@@ -457,6 +458,18 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
       </div>
 
       <div class="section">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <h3 data-i18n="integrityTitle" style="margin-bottom:0">防篡改审计 &amp; 离线巡检</h3>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm" id="checkOfflineBtn" data-i18n="checkOffline">立即检查离线</button>
+            <button class="btn btn-sm btn-danger" id="clearIntegrityBtn" data-i18n="clearIntegrity">清空记录</button>
+          </div>
+        </div>
+        <div id="offlineCheckMsg" style="font-size:12px;margin-bottom:8px;color:var(--accent)"></div>
+        <div id="adminIntegrityList" class="log-list"></div>
+      </div>
+
+      <div class="section">
         <h3 data-i18n="alertsTitle">近期告警流水</h3>
         <div id="adminAlertsList" class="log-list"></div>
       </div>
@@ -487,7 +500,7 @@ const I18N = {
     boardNameLbl: '看板标题', defDaily: '默认日上限 ($)', defWeekly: '默认周上限 ($)', defCycle: '默认周期上限 ($)',
     resetDay: '周期重置日 (1-28)', warnPct: '预警比例 (%)', offlineHrs: '离线判定 (h)',
     tzLbl: '统计时区', creditsRateLbl: 'Credits / $1 换算率', viewKeyLbl: '看板查看密码 (留空则公开，新邀请码自动携带)',
-    webhookTypeLbl: 'Webhook 类型', alertsTitle: '近期告警流水',
+    webhookTypeLbl: 'Webhook 类型', integrityTitle: '防篡改审计 & 离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录', alertsTitle: '近期告警流水',
     save: '保存配置', testWebhook: '发送测试通知', edit: '编辑', pause: '停用', resume: '恢复',
     rotate: '重置码', del: '移除', saveMember: '保存修改', cancel: '取消',
     copyInvite: '复制邀请码', copied: '已复制！', pausedTag: '已停用',
@@ -514,7 +527,7 @@ const I18N = {
     boardNameLbl: 'Board Title', defDaily: 'Default Daily ($)', defWeekly: 'Default Weekly ($)', defCycle: 'Default Cycle ($)',
     resetDay: 'Cycle Reset Day (1-28)', warnPct: 'Warn %', offlineHrs: 'Offline Hours',
     tzLbl: 'Timezone', creditsRateLbl: 'Credits per $1', viewKeyLbl: 'Board View Key (optional; auto-embedded in new invites)',
-    webhookTypeLbl: 'Webhook Type', alertsTitle: 'Recent Alert Log',
+    webhookTypeLbl: 'Webhook Type', integrityTitle: 'Integrity Audit & Offline Check', checkOffline: 'Check Offline Now', clearIntegrity: 'Clear Log', alertsTitle: 'Recent Alert Log',
     save: 'Save Settings', testWebhook: 'Test Webhook', edit: 'Edit', pause: 'Pause', resume: 'Resume',
     rotate: 'Rotate', del: 'Remove', saveMember: 'Save', cancel: 'Cancel',
     copyInvite: 'Copy Invite', copied: 'Copied!', pausedTag: 'Paused',
@@ -530,9 +543,26 @@ let expandedMemberId = null;
 let latestInviteUri = '';
 let adminMembersCache = [];
 
-const searchKey = new URLSearchParams(location.search).get('key');
+const searchParams = new URLSearchParams(location.search);
+const searchKey = searchParams.get('key');
 let urlKey = searchKey || localStorage.getItem('agf_view_key') || '';
-if (searchKey) localStorage.setItem('agf_view_key', searchKey);
+if (searchKey) {
+  localStorage.setItem('agf_view_key', searchKey);
+  // Immediately scrub ?key= from the address bar so screenshots / history / Referer never leak the view key
+  searchParams.delete('key');
+  const nextQs = searchParams.toString();
+  try {
+    history.replaceState(null, '', location.pathname + (nextQs ? '?' + nextQs : '') + location.hash);
+  } catch {}
+}
+
+const hashMeMatch = (location.hash || '').match(/me=([^&]+)/);
+let myMemberId = hashMeMatch ? decodeURIComponent(hashMeMatch[1]) : (localStorage.getItem('agf_me_id') || '');
+if (hashMeMatch) localStorage.setItem('agf_me_id', myMemberId);
+
+function viewHeaders() {
+  return urlKey ? { 'X-View-Key': urlKey } : {};
+}
 
 document.documentElement.dataset.theme = theme;
 const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
@@ -612,12 +642,13 @@ function renderGuideBody() {
 
 async function fetchBoard() {
   const qs = new URLSearchParams({ period });
-  if (urlKey) qs.set('key', urlKey);
-  const res = await fetch('/api/board?' + qs.toString());
-  if (res.status === 401) {
+  const res = await fetch('/api/board?' + qs.toString(), { headers: viewHeaders() });
+  if (res.status === 401 || res.status === 429) {
+    const errJson = await res.json().catch(() => ({}));
     document.getElementById('app').innerHTML =
       '<div class="gate"><h2>' + esc(lang === 'zh' ? '需要车队查看码' : 'Board View Key Required') +
-      '</h2><p style="color:var(--muted);margin:8px 0 14px">' + esc(lang === 'zh' ? '该家庭组看板已开启查看密码保护。' : 'This board is protected by a shared view key.') +
+      '</h2><p style="color:var(--muted);margin:8px 0 14px">' +
+      esc(res.status === 429 ? (errJson.error || 'Too many attempts, please retry shortly.') : (lang === 'zh' ? '该家庭组看板已开启查看密码保护。' : 'This board is protected by a shared view key.')) +
       '</p><div class="field"><input id="vk" type="password" placeholder="View Key" /></div>' +
       '<button class="btn btn-primary" id="vkSubmit">OK</button></div>';
     document.getElementById('vkSubmit').addEventListener('click', () => {
@@ -639,9 +670,8 @@ async function loadMemberDetail(memberId) {
   if (!box) return;
   box.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '加载成员明细中...' : 'Loading member details...') + '</div>';
   const qs = new URLSearchParams({ period });
-  if (urlKey) qs.set('key', urlKey);
   try {
-    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString());
+    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders() });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     const caps = d.caps || {};
@@ -693,11 +723,12 @@ function renderBoard(d) {
   if (rec.unattributedWarning) {
     banner.className = 'banner show';
     const offlineNames = (rec.offlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
+    const zeroOnlineNames = (rec.zeroReportedOnlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
     banner.innerHTML =
       '<div><strong>' + (lang === 'zh' ? '⚠ 共享 AI Credits 对账异常（检测到未归因消耗）' : '⚠ Unattributed Shared Credits Drop Detected') + '</strong><div style="font-size:12px;color:var(--muted);margin-top:3px">' +
       (lang === 'zh'
-        ? '两次水位记录间共享池减少 ' + rec.deltaCredits + ' Credits（约 ' + fmtUsd(rec.expectedUsdFromDrop) + '），但同窗口全员仅上报 ' + fmtUsd(rec.reportedUsd) + '。期间离线成员：' + esc(offlineNames)
-        : 'Shared pool dropped by ' + rec.deltaCredits + ' credits (~' + fmtUsd(rec.expectedUsdFromDrop) + ') while members reported only ' + fmtUsd(rec.reportedUsd) + '. Offline members: ' + esc(offlineNames)) +
+        ? '两次水位记录间共享池减少 ' + rec.deltaCredits + ' Credits（约 ' + fmtUsd(rec.expectedUsdFromDrop) + '），但同窗口全员仅上报 ' + fmtUsd(rec.reportedUsd) + '。期间离线：' + esc(offlineNames) + ' · 在线但 0 上报：' + esc(zeroOnlineNames)
+        : 'Shared pool dropped by ' + rec.deltaCredits + ' credits (~' + fmtUsd(rec.expectedUsdFromDrop) + ') while members reported only ' + fmtUsd(rec.reportedUsd) + '. Offline: ' + esc(offlineNames) + ' · Online with $0 reported: ' + esc(zeroOnlineNames)) +
       '</div></div>';
   } else if (rec.hasSnapshots && rec.previous) {
     banner.className = 'banner show ok';
@@ -741,20 +772,42 @@ function renderBoard(d) {
   // Members table
   const tbody = document.getElementById('memberRows');
   if (!d.members || d.members.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty">' + esc(t('emptyMembers')) + '</td></tr>';
+    tbody.innerHTML =
+      '<tr><td colspan="5" class="empty">' +
+      '<div style="max-width:540px;margin:0 auto;text-align:left">' +
+        '<div style="font-size:15px;font-weight:700;color:var(--text);margin-bottom:8px">' +
+          esc(lang === 'zh' ? '欢迎使用 agy-family · 3 步完成车队建房' : 'Welcome to agy-family · 3-Step Family Setup') +
+        '</div>' +
+        '<div style="font-size:12.5px;color:var(--muted);line-height:1.7">' +
+          (lang === 'zh'
+            ? '1. 点击下方按钮解锁「车主管理」后台（输入 AGY_FAMILY_ADMIN_KEY）；<br/>2. 创建成员车位并复制专属邀请码（或一键唤起 IDE 链接）发给车友；<br/>3. 车友安装扩展后 30 秒上车，看板即刻自动开始公平统计与限额守护。'
+            : '1. Unlock the Manager Console below with AGY_FAMILY_ADMIN_KEY;<br/>2. Add member slots and send each member their invite code or 1-click IDE link;<br/>3. Members sync automatically every 3 minutes with zero privacy leakage.') +
+        '</div>' +
+        '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="btn btn-primary" id="emptyOpenAdminBtn">' + esc(lang === 'zh' ? '解锁车主管理，创建第一位成员' : 'Open Manager Console') + '</button>' +
+          '<button class="btn" id="emptyOpenGuideBtn">' + esc(t('guideBtn')) + '</button>' +
+        '</div>' +
+      '</div></td></tr>';
+    document.getElementById('emptyOpenAdminBtn')?.addEventListener('click', () => document.getElementById('adminBtn').click());
+    document.getElementById('emptyOpenGuideBtn')?.addEventListener('click', () => document.getElementById('guideBtn').click());
   } else {
     tbody.innerHTML = d.members.map((m) => {
       const barW = Math.min(100, m.capPct || 0);
       const statusText = t(m.capStatus);
       const isExpanded = expandedMemberId === m.id;
+      const isMe = Boolean(myMemberId && m.id === myMemberId);
       const srcPills = [];
       if (m.sources.desktopUsd > 0) srcPills.push('<span class="pill">IDE ' + fmtUsd(m.sources.desktopUsd) + '</span>');
       if (m.sources.cliUsd > 0) srcPills.push('<span class="pill">CLI ' + fmtUsd(m.sources.cliUsd) + '</span>');
       const modelPills = (m.topModels || []).slice(0, 2).map((x) =>
         '<span class="pill' + (x.isEstimated ? ' est' : '') + '">' + esc(x.model) + (x.isEstimated ? ' est.' : '') + '</span>'
       ).join('');
-      let rowHtml = '<tr class="member-row" data-member-id="' + esc(m.id) + '">' +
-        '<td><div class="member-cell"><span class="avatar" style="background:' + esc(m.color) + '"></span><div><div class="member-name"><span class="chev' + (isExpanded ? ' open' : '') + '">▶</span>' + esc(m.name) + '</div><div class="heartbeat"><span class="dot ' + (m.online ? 'on' : 'off') + '"></span>' + esc(m.online ? t('online') : t('offline')) + ' · ' + esc(fmtAgo(m.lastSeenAt)) + '</div></div></div></td>' +
+      const meBadge = isMe ? ' <span class="pill ok">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
+      const integrityBadge = m.integrityFlags7d > 0
+        ? ' <span class="pill over" title="' + esc(lang === 'zh' ? '近 7 天检测到上报回退或本地库异常减少，服务端已保留高水位' : 'Rollback or local DB shrink detected in last 7d; high-water mark preserved') + '">' + (lang === 'zh' ? '⚠ 异常 ' : '⚠ Audit ') + m.integrityFlags7d + '</span>'
+        : '';
+      let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + '" data-member-id="' + esc(m.id) + '">' +
+        '<td><div class="member-cell"><span class="avatar" style="background:' + esc(m.color) + '"></span><div><div class="member-name"><span class="chev' + (isExpanded ? ' open' : '') + '">▶</span>' + esc(m.name) + meBadge + integrityBadge + '</div><div class="heartbeat"><span class="dot ' + (m.online ? 'on' : 'off') + '"></span>' + esc(m.online ? t('online') : t('offline')) + ' · ' + esc(fmtAgo(m.lastSeenAt)) + '</div></div></div></td>' +
         '<td class="mono"><strong>' + fmtUsd(m.usedUsd) + '</strong><div style="font-size:11.5px;color:var(--dim)">' + m.sharePct + '% ' + (lang === 'zh' ? '占比' : 'share') + '</div></td>' +
         '<td><div style="display:flex;align-items:center;gap:8px"><div class="bar-track"><div class="bar-fill ' + esc(m.capStatus) + '" style="width:' + barW + '%"></div></div><span class="pill ' + esc(m.capStatus) + '">' + esc(statusText) + '</span></div><div class="mono" style="font-size:11.5px;color:var(--dim);margin-top:4px">' + (m.capUsd > 0 ? m.capPct + '% · ' + fmtUsd(m.usedUsd) + ' / ' + fmtUsd(m.capUsd) : '—') + '</div></td>' +
         '<td class="mono">' + fmtTok(m.usedTokens) + '<div style="font-size:11.5px;color:var(--dim)">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.deviceCount > 1 ? ' · ' + m.deviceCount + (lang === 'zh' ? ' 台设备' : ' devices') : '') + '</div></td>' +
@@ -801,16 +854,30 @@ async function adminReq(path, opts = {}) {
 
 function showInvite(uri, name) {
   latestInviteUri = uri;
+  const ideLaunchUri = uri.startsWith('agyfam://join')
+    ? 'vscode://agy-family.agy-family/join' + uri.slice('agyfam://join'.length)
+    : uri;
   const box = document.getElementById('newInviteOut');
   box.style.display = 'block';
   box.innerHTML =
     '<div style="margin-bottom:6px;color:var(--accent)"><strong>' + esc(name) + '</strong> — ' +
-    (lang === 'zh' ? '专属邀请码（仅显示一次，发给车友粘贴到扩展即可）' : 'Invite code (shown once — send to member)') + '</div>' +
+    (lang === 'zh' ? '专属邀请码（仅显示一次，发给车友粘贴到扩展或点一键链接即可）' : 'Invite code (shown once — send to member)') + '</div>' +
     '<div id="inviteUriText">' + esc(uri) + '</div>' +
-    '<button class="btn btn-sm" id="copyInviteBtn" style="margin-top:8px">' + esc(t('copyInvite')) + '</button>';
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+      '<button class="btn btn-sm btn-primary" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
+      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制一键拉起 IDE 链接' : 'Copy 1-Click IDE Link') + '</button>' +
+    '</div>';
   document.getElementById('copyInviteBtn').addEventListener('click', async (ev) => {
     try {
       await copyText(latestInviteUri);
+      ev.currentTarget.textContent = t('copied');
+    } catch {
+      ev.currentTarget.textContent = 'Select & Copy';
+    }
+  });
+  document.getElementById('copyIdeLinkBtn').addEventListener('click', async (ev) => {
+    try {
+      await copyText(ideLaunchUri);
       ev.currentTarget.textContent = t('copied');
     } catch {
       ev.currentTarget.textContent = 'Select & Copy';
@@ -898,6 +965,19 @@ async function loadAdmin() {
       '<div class="log-row"><div><strong class="mono">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' · ' + esc(s.note) : '') +
       '<div style="font-size:11px;color:var(--dim)">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
       '<button class="btn btn-sm btn-danger" data-del-snap="' + esc(s.id) + '">✕</button></div>'
+    ).join('');
+  }
+
+  // Render integrity audit events
+  const intEvents = data.integrityEvents || [];
+  const intEl = document.getElementById('adminIntegrityList');
+  if (!intEvents.length) {
+    intEl.innerHTML = '<div style="font-size:12px;color:var(--good)">' + (lang === 'zh' ? '✓ 暂无回退或删库异常记录（服务端高水位锁保护中）' : '✓ No rollback or DB-shrink anomalies (high-water lock active)') + '</div>';
+  } else {
+    intEl.innerHTML = intEvents.slice(0, 12).map((ev) =>
+      '<div class="log-row"><div><span class="pill ' + (ev.severity === 'high' ? 'over' : 'warn') + '">' + esc(ev.kind) + '</span> ' + esc(ev.summary) +
+      '<div style="font-size:11px;color:var(--dim)" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
+      '<button class="btn btn-sm btn-danger" data-del-int="' + esc(ev.id) + '">✕</button></div>'
     ).join('');
   }
 
@@ -995,6 +1075,39 @@ document.getElementById('adminSnapshotsList').addEventListener('click', async (e
   await fetchBoard();
 });
 
+// Dismiss single integrity event
+document.getElementById('adminIntegrityList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-del-int]');
+  if (!btn) return;
+  const id = btn.getAttribute('data-del-int');
+  await adminReq('/api/admin/integrity/' + encodeURIComponent(id), { method: 'DELETE' });
+  await loadAdmin();
+  await fetchBoard();
+});
+
+document.getElementById('clearIntegrityBtn').addEventListener('click', async () => {
+  if (!confirm(lang === 'zh' ? '清空全部防篡改审计记录？' : 'Clear all integrity audit events?')) return;
+  await adminReq('/api/admin/integrity/clear', { method: 'POST' });
+  await loadAdmin();
+  await fetchBoard();
+});
+
+document.getElementById('checkOfflineBtn').addEventListener('click', async () => {
+  const res = await adminReq('/api/admin/check-offline', { method: 'POST' });
+  const msg = document.getElementById('offlineCheckMsg');
+  if (!res.offlineCount) {
+    msg.style.color = 'var(--good)';
+    msg.textContent = lang === 'zh' ? '✓ 全员在线（均在 ' + res.thresholdHours + 'h 阈值内）' : '✓ All members online within ' + res.thresholdHours + 'h';
+  } else {
+    msg.style.color = 'var(--warn)';
+    const names = (res.offlineMembers || []).map((m) => m.name + '(' + m.offlineHours + 'h)').join('、');
+    msg.textContent = lang === 'zh'
+      ? '⚠ 发现 ' + res.offlineCount + ' 人离线：' + names + (res.alertedMembers?.length ? '（已触发提醒）' : '（今日已提醒过）')
+      : '⚠ ' + res.offlineCount + ' offline: ' + names;
+  }
+  await loadAdmin();
+});
+
 // Top controls wiring
 document.querySelectorAll('#periodTabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1004,10 +1117,21 @@ document.querySelectorAll('#periodTabs button').forEach((btn) => {
     fetchBoard();
   });
 });
-document.getElementById('exportCsvBtn').addEventListener('click', () => {
+document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   const qs = new URLSearchParams({ period });
-  if (urlKey) qs.set('key', urlKey);
-  location.href = '/api/board/export.csv?' + qs.toString();
+  try {
+    const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders() });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = 'agy-family-' + period + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(objUrl);
+  } catch {}
 });
 document.getElementById('guideBtn').addEventListener('click', () => {
   renderGuideBody();

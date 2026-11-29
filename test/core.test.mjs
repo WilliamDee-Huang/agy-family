@@ -117,6 +117,11 @@ test('scanLocalUsage + buildSyncPayload reads Desktop and CLI SQLite DBs read-on
 
     assert.equal(cliBucket.model, 'Gemini 3.8 Flash');
     assert.equal(cliBucket.steps, 1);
+    assert.deepEqual(payload.odometer, {
+      dbFiles: 2,
+      allTimeSteps: 3,
+      allTimeTokens: 685_000,
+    });
 
     // Privacy invariant: payload JSON must never contain paths, DB filenames, or prompt text.
     const serialized = JSON.stringify(payload);

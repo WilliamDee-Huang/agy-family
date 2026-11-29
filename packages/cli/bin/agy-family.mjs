@@ -13,7 +13,7 @@ import {
 } from '../../core/src/index.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 
-const CLI_VERSION = '0.2.0';
+const CLI_VERSION = '0.2.1';
 
 function configBaseDir(home = homedir()) {
   return join(home, '.config', 'agy-family');

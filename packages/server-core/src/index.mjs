@@ -9,16 +9,21 @@ import {
   buildBoardCsv,
   buildBoardPayload,
   buildMemberDetailPayload,
+  checkOfflineMembersAndAlert,
   computeCreditsReconciliation,
   computeMemberCapsSnapshot,
+  getPeriodWindow,
   loadSettings,
   roundUsd,
 } from './stats.mjs';
 import { renderDashboardHtml } from './ui.mjs';
-import { dispatchWebhook, sendDedupedAlert } from './webhooks.mjs';
+import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.0';
+export const SERVER_VERSION = '0.2.1';
 const MAX_BUCKETS_PER_SYNC = 1000;
+const MAX_DEVICES_PER_MEMBER = 8;
+const MAX_TOKENS_PER_BUCKET = 500_000_000;
+const MAX_STEPS_PER_BUCKET = 50_000;
 const BATCH_CHUNK_SIZE = 50;
 const ALLOWED_SETTINGS_KEYS = new Set([
   'boardTitle',
@@ -42,18 +47,24 @@ class HttpError extends Error {
   }
 }
 
-function jsonRes(body, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key, X-View-Key',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      ...extraHeaders,
-    },
-  });
+function jsonRes(body, status = 200, extraHeaders = {}, { allowCors = true } = {}) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
+  };
+  if (allowCors) {
+    headers['Access-Control-Allow-Origin'] = '*';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-View-Key';
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+  }
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function adminJsonRes(body, status = 200, extraHeaders = {}) {
+  return jsonRes(body, status, extraHeaders, { allowCors: false });
 }
 
 function htmlRes(html, status = 200) {
@@ -62,9 +73,21 @@ function htmlRes(html, status = 200) {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy':
+        "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     },
   });
+}
+
+function extractClientIp(request) {
+  const cfIp = request.headers.get('cf-connecting-ip');
+  if (cfIp) return cfIp.trim().slice(0, 64);
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) return xff.split(',')[0].trim().slice(0, 64);
+  return 'local';
 }
 
 async function readJsonBody(request, maxBytes = 512 * 1024) {
@@ -103,25 +126,42 @@ async function runBatchedWrites(db, statements) {
   }
 }
 
+// Monotonic High-Water Mark upsert: previously reported tokens/steps/USD for a given
+// (member, device, hour, source, model) can NEVER be rolled back downward by deleting
+// or tampering with local conversation DBs.
 const UPSERT_BUCKET_SQL = `INSERT INTO usage_buckets
   (member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd, updated_at)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT (member_id, device_id, bucket_hour_ms, source, model)
  DO UPDATE SET
-   input_tokens = excluded.input_tokens,
-   output_tokens = excluded.output_tokens,
-   cache_read_tokens = excluded.cache_read_tokens,
-   thinking_tokens = excluded.thinking_tokens,
-   steps = excluded.steps,
-   est_usd = excluded.est_usd,
+   input_tokens = MAX(usage_buckets.input_tokens, excluded.input_tokens),
+   output_tokens = MAX(usage_buckets.output_tokens, excluded.output_tokens),
+   cache_read_tokens = MAX(usage_buckets.cache_read_tokens, excluded.cache_read_tokens),
+   thinking_tokens = MAX(usage_buckets.thinking_tokens, excluded.thinking_tokens),
+   steps = MAX(usage_buckets.steps, excluded.steps),
+   est_usd = MAX(usage_buckets.est_usd, excluded.est_usd),
    updated_at = excluded.updated_at
  WHERE
-   usage_buckets.input_tokens != excluded.input_tokens OR
-   usage_buckets.output_tokens != excluded.output_tokens OR
-   usage_buckets.cache_read_tokens != excluded.cache_read_tokens OR
-   usage_buckets.thinking_tokens != excluded.thinking_tokens OR
-   usage_buckets.steps != excluded.steps OR
-   usage_buckets.est_usd != excluded.est_usd`;
+   excluded.input_tokens > usage_buckets.input_tokens OR
+   excluded.output_tokens > usage_buckets.output_tokens OR
+   excluded.cache_read_tokens > usage_buckets.cache_read_tokens OR
+   excluded.thinking_tokens > usage_buckets.thinking_tokens OR
+   excluded.steps > usage_buckets.steps OR
+   excluded.est_usd > usage_buckets.est_usd`;
+
+const UPSERT_ODOMETER_SQL = `INSERT INTO device_odometers
+  (member_id, device_id, max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens, last_nonzero_at, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT (member_id, device_id)
+ DO UPDATE SET
+   max_db_files = MAX(device_odometers.max_db_files, excluded.max_db_files),
+   max_all_time_steps = MAX(device_odometers.max_all_time_steps, excluded.max_all_time_steps),
+   max_all_time_tokens = MAX(device_odometers.max_all_time_tokens, excluded.max_all_time_tokens),
+   last_db_files = excluded.last_db_files,
+   last_all_time_steps = excluded.last_all_time_steps,
+   last_all_time_tokens = excluded.last_all_time_tokens,
+   last_nonzero_at = COALESCE(excluded.last_nonzero_at, device_odometers.last_nonzero_at),
+   updated_at = excluded.updated_at`;
 
 export function createApp({
   db,
@@ -132,8 +172,40 @@ export function createApp({
   fetchFn = globalThis.fetch,
   nowFn = () => Date.now(),
   autoMigrate = true,
+  authRateLimit = { maxFailures: 5, windowMs: 120_000, lockMs: 60_000 },
 } = {}) {
   let migrated = false;
+  const authFailures = new Map();
+
+  function checkRateLimit(scope, ip, now) {
+    if (!authRateLimit || !authRateLimit.maxFailures) return null;
+    const key = `${scope}:${ip}`;
+    const rec = authFailures.get(key);
+    if (!rec) return null;
+    if (rec.lockedUntil && now < rec.lockedUntil) {
+      const retrySec = Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000));
+      return { retrySec };
+    }
+    if (now > rec.resetAt) authFailures.delete(key);
+    return null;
+  }
+
+  function recordAuthFailure(scope, ip, now) {
+    if (!authRateLimit || !authRateLimit.maxFailures) return;
+    if (authFailures.size > 500) {
+      const oldest = authFailures.keys().next().value;
+      if (oldest) authFailures.delete(oldest);
+    }
+    const key = `${scope}:${ip}`;
+    const prev = authFailures.get(key);
+    const count = prev && now <= prev.resetAt ? prev.count + 1 : 1;
+    const lockedUntil = count >= authRateLimit.maxFailures ? now + authRateLimit.lockMs : 0;
+    authFailures.set(key, { count, resetAt: now + authRateLimit.windowMs, lockedUntil });
+  }
+
+  function clearAuthFailure(scope, ip) {
+    authFailures.delete(`${scope}:${ip}`);
+  }
 
   async function initIfNeeded() {
     if (autoMigrate && !migrated) {
@@ -142,9 +214,9 @@ export function createApp({
     }
   }
 
-  async function requireAdmin(request) {
+  async function requireAdmin(request, now) {
     if (!adminKey) {
-      return jsonRes(
+      return adminJsonRes(
         {
           error:
             'Server has no AGY_FAMILY_ADMIN_KEY configured. Set it in Cloudflare Worker Settings -> Variables and Secrets (or .env in Docker).',
@@ -152,28 +224,58 @@ export function createApp({
         503,
       );
     }
+    const ip = extractClientIp(request);
+    const blocked = checkRateLimit('admin', ip, now);
+    if (blocked) {
+      return adminJsonRes(
+        { error: `Too many failed admin login attempts. Retry in ${blocked.retrySec}s.` },
+        429,
+        { 'Retry-After': String(blocked.retrySec) },
+      );
+    }
     const provided = request.headers.get('x-admin-key') || extractBearer(request);
     const ok = await timingSafeEqualStr(provided, adminKey);
-    if (!ok) return jsonRes({ error: 'Invalid admin key.' }, 401);
+    if (!ok) {
+      recordAuthFailure('admin', ip, now);
+      return adminJsonRes({ error: 'Invalid admin key.' }, 401);
+    }
+    clearAuthFailure('admin', ip);
     return null;
   }
 
-  async function requireViewKeyIfEnabled(request, url, settings) {
+  async function requireViewKeyIfEnabled(request, url, settings, now) {
     if (!settings.boardViewKey) return null;
-    const providedKey = url.searchParams.get('key') || request.headers.get('x-view-key') || '';
+    const ip = extractClientIp(request);
+    const blocked = checkRateLimit('view', ip, now);
+    if (blocked) {
+      return jsonRes(
+        { error: `Too many failed view-key attempts. Retry in ${blocked.retrySec}s.` },
+        429,
+        { 'Retry-After': String(blocked.retrySec) },
+      );
+    }
+    const providedKey = request.headers.get('x-view-key') || url.searchParams.get('key') || '';
     const ok = await timingSafeEqualStr(providedKey, settings.boardViewKey);
-    if (!ok) return jsonRes({ error: 'View key required.' }, 401);
+    if (!ok) {
+      recordAuthFailure('view', ip, now);
+      return jsonRes({ error: 'View key required.' }, 401);
+    }
+    clearAuthFailure('view', ip);
     return null;
   }
 
   return async function fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
     if (request.method === 'OPTIONS') {
+      if (path.startsWith('/api/admin/')) {
+        return new Response(null, { status: 204 });
+      }
       return jsonRes({ ok: true }, 204);
     }
 
     await initIfNeeded();
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
     const now = nowFn();
 
     try {
@@ -191,7 +293,7 @@ export function createApp({
       // Public Board JSON
       if (request.method === 'GET' && path === '/api/board') {
         const settings = await loadSettings(db, envDefaults);
-        const viewErr = await requireViewKeyIfEnabled(request, url, settings);
+        const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
         if (viewErr) return viewErr;
         const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
           ? url.searchParams.get('period')
@@ -203,7 +305,7 @@ export function createApp({
       // Public Board CSV Settlement Export
       if (request.method === 'GET' && path === '/api/board/export.csv') {
         const settings = await loadSettings(db, envDefaults);
-        const viewErr = await requireViewKeyIfEnabled(request, url, settings);
+        const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
         if (viewErr) return viewErr;
         const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
           ? url.searchParams.get('period')
@@ -216,7 +318,8 @@ export function createApp({
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': `attachment; filename="agy-family-${period}.csv"`,
             'Cache-Control': 'no-store',
-            'Access-Control-Allow-Origin': '*',
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
           },
         });
       }
@@ -225,7 +328,7 @@ export function createApp({
       const boardMemberMatch = path.match(/^\/api\/board\/member\/([^/]+)$/);
       if (request.method === 'GET' && boardMemberMatch) {
         const settings = await loadSettings(db, envDefaults);
-        const viewErr = await requireViewKeyIfEnabled(request, url, settings);
+        const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
         if (viewErr) return viewErr;
         const memberId = decodeURIComponent(boardMemberMatch[1]);
         const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
@@ -253,9 +356,41 @@ export function createApp({
           return jsonRes({ error: `Too many buckets in one sync (max ${MAX_BUCKETS_PER_SYNC}).` }, 400);
         }
 
+        // Enforce per-member active device ceiling to prevent random deviceId storage flooding
+        const knownDevicesRows = await db.all(
+          `SELECT DISTINCT device_id FROM (
+             SELECT device_id FROM device_odometers WHERE member_id = ?
+             UNION
+             SELECT device_id FROM usage_buckets WHERE member_id = ?
+           )`,
+          [member.id, member.id],
+        );
+        const knownDevices = new Set((knownDevicesRows || []).map((r) => r.device_id));
+        if (!knownDevices.has(deviceId) && knownDevices.size >= MAX_DEVICES_PER_MEMBER) {
+          await db.run(
+            'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+              randomId('int'),
+              member.id,
+              member.name,
+              deviceId,
+              'device.limit',
+              'high',
+              `${member.name} 试图绑定超出上限的新设备（已达 ${MAX_DEVICES_PER_MEMBER} 台上限），已拒绝同步`,
+              now,
+            ],
+          );
+          return jsonRes(
+            { error: `Device limit reached for member (max ${MAX_DEVICES_PER_MEMBER}). Ask your manager to rotate your invite if you switched devices.` },
+            429,
+          );
+        }
+
         const maxAllowedTs = now + 24 * 60 * 60 * 1000;
         const minAllowedTs = now - 400 * 24 * 60 * 60 * 1000;
-        const writeStmts = [];
+        const normalizedBuckets = [];
+        let minHour = Infinity;
+        let maxHour = -Infinity;
 
         for (const b of buckets) {
           if (!b || typeof b !== 'object') continue;
@@ -264,11 +399,11 @@ export function createApp({
           const normalizedHour = Math.floor(hourMs / 3_600_000) * 3_600_000;
           const source = b.source === 'cli' ? 'cli' : 'desktop';
           const model = String(b.model || 'Unknown').trim().slice(0, 64) || 'Unknown';
-          const inputTokens = Math.max(0, Math.floor(Number(b.inputTokens) || 0));
-          const outputTokens = Math.max(0, Math.floor(Number(b.outputTokens) || 0));
-          const cacheReadTokens = Math.max(0, Math.floor(Number(b.cacheReadTokens) || 0));
-          const thinkingTokens = Math.max(0, Math.floor(Number(b.thinkingTokens) || 0));
-          const steps = Math.max(0, Math.floor(Number(b.steps) || 0));
+          const inputTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.inputTokens) || 0)));
+          const outputTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.outputTokens) || 0)));
+          const cacheReadTokens = Math.min(MAX_TOKENS_PER_BUCKET * 4, Math.max(0, Math.floor(Number(b.cacheReadTokens) || 0)));
+          const thinkingTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.thinkingTokens) || 0)));
+          const steps = Math.min(MAX_STEPS_PER_BUCKET, Math.max(0, Math.floor(Number(b.steps) || 0)));
           if (inputTokens + outputTokens + cacheReadTokens + steps === 0) continue;
 
           // Server recomputes est_usd from trusted pricing table (including fallback for unknown enums)
@@ -282,20 +417,131 @@ export function createApp({
           });
           const estUsd = serverEstUsd > 0 ? serverEstUsd : Math.max(0, roundUsd(b.estUsd || 0));
 
+          if (normalizedHour < minHour) minHour = normalizedHour;
+          if (normalizedHour > maxHour) maxHour = normalizedHour;
+          normalizedBuckets.push({
+            normalizedHour,
+            source,
+            model,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            thinkingTokens,
+            steps,
+            estUsd,
+          });
+        }
+
+        const writeStmts = [];
+        const rollbackFindings = [];
+
+        // Check existing buckets for monotonic rollback attempts (1 SELECT covering the sync range)
+        if (normalizedBuckets.length > 0) {
+          const existingRows = await db.all(
+            'SELECT bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE member_id = ? AND device_id = ? AND bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+            [member.id, deviceId, minHour, maxHour],
+          );
+          const existingMap = new Map();
+          for (const r of existingRows || []) {
+            existingMap.set(`${r.bucket_hour_ms}|${r.source}|${r.model}`, r);
+          }
+
+          for (const nb of normalizedBuckets) {
+            const ex = existingMap.get(`${nb.normalizedHour}|${nb.source}|${nb.model}`);
+            if (ex) {
+              const stepDrop = nb.steps < Number(ex.steps || 0);
+              const inDrop = nb.inputTokens < Number(ex.input_tokens || 0);
+              const outDrop = nb.outputTokens < Number(ex.output_tokens || 0);
+              const usdDrop = nb.estUsd + 0.005 < Number(ex.est_usd || 0);
+              if (stepDrop || inDrop || outDrop || usdDrop) {
+                rollbackFindings.push({
+                  model: nb.model,
+                  prevSteps: Number(ex.steps || 0),
+                  nextSteps: nb.steps,
+                  prevUsd: Number(ex.est_usd || 0),
+                  nextUsd: nb.estUsd,
+                });
+              }
+            }
+
+            writeStmts.push({
+              sql: UPSERT_BUCKET_SQL,
+              params: [
+                member.id,
+                deviceId,
+                nb.normalizedHour,
+                nb.source,
+                nb.model,
+                nb.inputTokens,
+                nb.outputTokens,
+                nb.cacheReadTokens,
+                nb.thinkingTokens,
+                nb.steps,
+                nb.estUsd,
+                now,
+              ],
+            });
+          }
+        }
+
+        // Check zero-PII device odometer for local DB deletion / history wipe
+        let odometerShrinkSummary = null;
+        if (body.odometer && typeof body.odometer === 'object') {
+          const dbFiles = Math.max(0, Math.floor(Number(body.odometer.dbFiles) || 0));
+          const allTimeSteps = Math.max(0, Math.floor(Number(body.odometer.allTimeSteps) || 0));
+          const allTimeTokens = Math.max(0, Math.floor(Number(body.odometer.allTimeTokens) || 0));
+          const prevOdo = await db.get(
+            'SELECT max_db_files, max_all_time_steps, max_all_time_tokens FROM device_odometers WHERE member_id = ? AND device_id = ?',
+            [member.id, deviceId],
+          );
+
+          if (prevOdo) {
+            const dbDrop = Number(prevOdo.max_db_files || 0) - dbFiles;
+            const stepDrop = Number(prevOdo.max_all_time_steps || 0) - allTimeSteps;
+            const tokenDrop = Number(prevOdo.max_all_time_tokens || 0) - allTimeTokens;
+            if ((dbDrop >= 1 && stepDrop >= 5) || tokenDrop >= 100_000) {
+              odometerShrinkSummary = `${member.name} 本机对话统计异常回退（DB 数 ${prevOdo.max_db_files} -> ${dbFiles}，历史轮次 ${prevOdo.max_all_time_steps} -> ${allTimeSteps}），疑似清理或删改本地数据库`;
+            }
+          }
+
           writeStmts.push({
-            sql: UPSERT_BUCKET_SQL,
+            sql: UPSERT_ODOMETER_SQL,
             params: [
               member.id,
               deviceId,
-              normalizedHour,
-              source,
-              model,
-              inputTokens,
-              outputTokens,
-              cacheReadTokens,
-              thinkingTokens,
-              steps,
-              estUsd,
+              dbFiles,
+              allTimeSteps,
+              allTimeTokens,
+              dbFiles,
+              allTimeSteps,
+              allTimeTokens,
+              normalizedBuckets.length > 0 ? now : null,
+              now,
+            ],
+          });
+        }
+
+        // Log integrity events (stored server-side, never overwritable by client)
+        const integrityBlockedCount = rollbackFindings.length;
+        if (rollbackFindings.length > 0) {
+          const sample = rollbackFindings[0];
+          const summary = `${member.name} 上报数据低于服务端高水位（如 ${sample.model} $${sample.prevUsd.toFixed(2)} -> $${sample.nextUsd.toFixed(2)}，共 ${rollbackFindings.length} 桶），已强制锁定原高水位未回退`;
+          writeStmts.push({
+            sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            params: [randomId('int'), member.id, member.name, deviceId, 'bucket.rollback', 'high', summary.slice(0, 400), now],
+          });
+        }
+        if (odometerShrinkSummary) {
+          writeStmts.push({
+            sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            params: [
+              randomId('int'),
+              member.id,
+              member.name,
+              deviceId,
+              'odometer.shrink',
+              rollbackFindings.length > 0 ? 'high' : 'warn',
+              odometerShrinkSummary.slice(0, 400),
               now,
             ],
           });
@@ -309,10 +555,39 @@ export function createApp({
         });
 
         await runBatchedWrites(db, writeStmts);
-        const accepted = writeStmts.length - 1;
+        const accepted = normalizedBuckets.length;
 
         const settings = await loadSettings(db, envDefaults);
         const capSnap = await computeMemberCapsSnapshot(db, member, settings, now);
+
+        // Fire deduped integrity webhook alerts
+        if (rollbackFindings.length > 0) {
+          const sample = rollbackFindings[0];
+          await sendDedupedAlert({
+            db,
+            alertKey: `integrity:rollback:${member.id}:${capSnap.dateKey}`,
+            kind: 'integrity.rollback',
+            title: `[${settings.boardTitle}] 检测到上报回退（已拦截）`,
+            message: `${member.name} 上报的小时桶数值低于历史高水位（如 ${sample.model} $${sample.prevUsd.toFixed(2)} -> $${sample.nextUsd.toFixed(2)}，共 ${rollbackFindings.length} 桶）。服务端已自动保留原高水位值。`,
+            settings,
+            payload: { memberName: member.name, rollbackCount: rollbackFindings.length },
+            now,
+            fetchFn,
+          });
+        }
+        if (odometerShrinkSummary) {
+          await sendDedupedAlert({
+            db,
+            alertKey: `integrity:odometer:${member.id}:${capSnap.dateKey}`,
+            kind: 'integrity.odometer',
+            title: `[${settings.boardTitle}] 检测到本地历史数据库减少`,
+            message: odometerShrinkSummary,
+            settings,
+            payload: { memberName: member.name },
+            now,
+            fetchFn,
+          });
+        }
 
         // Fire deduped cap alerts across daily, weekly, and cycle scopes
         const capAlerts = [
@@ -366,6 +641,7 @@ export function createApp({
         return jsonRes({
           ok: true,
           acceptedBuckets: accepted,
+          integrityBlocked: integrityBlockedCount,
           syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
           syncedAt: now,
           boardUrl: inferPublicOrigin(request, publicBaseUrl),
@@ -383,9 +659,9 @@ export function createApp({
         });
       }
 
-      // --- Admin Routes ---
+      // --- Admin Routes (strict same-origin, zero wildcard CORS) ---
       if (path.startsWith('/api/admin/')) {
-        const authErr = await requireAdmin(request);
+        const authErr = await requireAdmin(request, now);
         if (authErr) return authErr;
 
         if (request.method === 'GET' && path === '/api/admin/overview') {
@@ -399,13 +675,21 @@ export function createApp({
           const alerts = await db.all(
             'SELECT alert_key, kind, summary, sent_at FROM alert_log ORDER BY sent_at DESC LIMIT 20',
           );
-          return jsonRes({ settings, members, snapshots, alerts });
+          let integrityEvents = [];
+          try {
+            integrityEvents = await db.all(
+              'SELECT id, member_id, member_name, kind, severity, summary, detected_at FROM integrity_events ORDER BY detected_at DESC LIMIT 30',
+            );
+          } catch {
+            integrityEvents = [];
+          }
+          return adminJsonRes({ settings, members, snapshots, alerts, integrityEvents });
         }
 
         if (request.method === 'POST' && path === '/api/admin/members') {
           const body = await readJsonBody(request);
           const name = String(body.name || '').trim().slice(0, 40);
-          if (!name) return jsonRes({ error: 'Member name is required.' }, 400);
+          if (!name) return adminJsonRes({ error: 'Member name is required.' }, 400);
           const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#38bdf8';
           const dailyCap = body.dailyCapUsd === null || body.dailyCapUsd === undefined ? null : Math.max(0, Number(body.dailyCapUsd));
           const weeklyCap = body.weeklyCapUsd === null || body.weeklyCapUsd === undefined ? null : Math.max(0, Number(body.weeklyCapUsd));
@@ -431,7 +715,7 @@ export function createApp({
             viewKey: settings.boardViewKey || '',
           });
 
-          return jsonRes(
+          return adminJsonRes(
             {
               ok: true,
               member: { id, name, color, dailyCapUsd: dailyCap, weeklyCapUsd: weeklyCap, cycleCapUsd: cycleCap },
@@ -446,7 +730,7 @@ export function createApp({
         if (request.method === 'POST' && rotateMatch) {
           const id = decodeURIComponent(rotateMatch[1]);
           const member = await db.get('SELECT id, name, color FROM members WHERE id = ?', [id]);
-          if (!member) return jsonRes({ error: 'Member not found.' }, 404);
+          if (!member) return adminJsonRes({ error: 'Member not found.' }, 404);
 
           const token = randomToken('agf');
           const tokenHash = await sha256Hex(token);
@@ -461,7 +745,7 @@ export function createApp({
             boardTitle: settings.boardTitle,
             viewKey: settings.boardViewKey || '',
           });
-          return jsonRes({ ok: true, member, token, inviteUri });
+          return adminJsonRes({ ok: true, member, token, inviteUri });
         }
 
         const memberMatch = path.match(/^\/api\/admin\/members\/([^/]+)$/);
@@ -469,7 +753,7 @@ export function createApp({
           const id = decodeURIComponent(memberMatch[1]);
           if (request.method === 'PATCH') {
             const existing = await db.get('SELECT * FROM members WHERE id = ?', [id]);
-            if (!existing) return jsonRes({ error: 'Member not found.' }, 404);
+            if (!existing) return adminJsonRes({ error: 'Member not found.' }, 404);
             const body = await readJsonBody(request);
             const nextName = body.name !== undefined ? String(body.name).trim().slice(0, 40) || existing.name : existing.name;
             const nextColor =
@@ -483,20 +767,27 @@ export function createApp({
               'UPDATE members SET name = ?, color = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
               [nextName, nextColor, nextDaily, nextWeekly, nextCycle, nextActive, id],
             );
-            return jsonRes({ ok: true, id, name: nextName, active: Boolean(nextActive) });
+            return adminJsonRes({ ok: true, id, name: nextName, active: Boolean(nextActive) });
           }
 
           if (request.method === 'DELETE') {
             await runBatchedWrites(db, [
               { sql: 'DELETE FROM usage_buckets WHERE member_id = ?', params: [id] },
+              { sql: 'DELETE FROM device_odometers WHERE member_id = ?', params: [id] },
+              { sql: 'DELETE FROM integrity_events WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM members WHERE id = ?', params: [id] },
             ]);
-            return jsonRes({ ok: true, deleted: id });
+            return adminJsonRes({ ok: true, deleted: id });
           }
         }
 
         if (request.method === 'PATCH' && path === '/api/admin/settings') {
           const body = await readJsonBody(request);
+          if (body && body.webhookUrl !== undefined) {
+            const check = validateWebhookUrl(body.webhookUrl);
+            if (!check.ok) return adminJsonRes({ error: check.error }, 400);
+            body.webhookUrl = check.url;
+          }
           const stmts = [];
           for (const [k, v] of Object.entries(body || {})) {
             if (!ALLOWED_SETTINGS_KEYS.has(k)) continue;
@@ -508,14 +799,14 @@ export function createApp({
           }
           await runBatchedWrites(db, stmts);
           const updated = await loadSettings(db, envDefaults);
-          return jsonRes({ ok: true, settings: updated });
+          return adminJsonRes({ ok: true, settings: updated });
         }
 
         if (request.method === 'POST' && path === '/api/admin/credits') {
           const body = await readJsonBody(request);
           const balance = Number(body.balance);
           if (!Number.isFinite(balance) || balance < 0) {
-            return jsonRes({ error: 'Valid non-negative balance is required.' }, 400);
+            return adminJsonRes({ error: 'Valid non-negative balance is required.' }, 400);
           }
           const note = String(body.note || '').trim().slice(0, 120);
           const id = randomId('crd');
@@ -529,13 +820,14 @@ export function createApp({
           const reconciliation = await computeCreditsReconciliation(db, members, settings);
 
           if (reconciliation.unattributedWarning) {
-            const offlineStr = reconciliation.offlineDuringWindow.map((x) => x.name).join(', ') || 'none';
+            const offlineStr = reconciliation.offlineDuringWindow.map((x) => x.name).join(', ') || '无';
+            const zeroOnlineStr = (reconciliation.zeroReportedOnlineDuringWindow || []).map((x) => x.name).join(', ') || '无';
             await sendDedupedAlert({
               db,
               alertKey: `credits:unattributed:${id}`,
               kind: 'credits.unattributed',
               title: `[${settings.boardTitle}] 共享 AI Credits 对账异常`,
-              message: `共享池减少 ${reconciliation.deltaCredits} Credits（约 $${reconciliation.expectedUsdFromDrop.toFixed(2)}），同窗口全员仅上报 $${reconciliation.reportedUsd.toFixed(2)}。期间离线成员：${offlineStr}`,
+              message: `共享池减少 ${reconciliation.deltaCredits} Credits（约 $${reconciliation.expectedUsdFromDrop.toFixed(2)}），同窗口全员仅上报 $${reconciliation.reportedUsd.toFixed(2)}。期间离线：${offlineStr}；期间在线但 0 上报：${zeroOnlineStr}`,
               settings,
               payload: { snapshotId: id, reconciliation },
               now,
@@ -543,14 +835,31 @@ export function createApp({
             });
           }
 
-          return jsonRes({ ok: true, id, balance, note, recordedAt: now, reconciliation }, 201);
+          return adminJsonRes({ ok: true, id, balance, note, recordedAt: now, reconciliation }, 201);
         }
 
         const creditDeleteMatch = path.match(/^\/api\/admin\/credits\/([^/]+)$/);
         if (request.method === 'DELETE' && creditDeleteMatch) {
           const id = decodeURIComponent(creditDeleteMatch[1]);
           await db.run('DELETE FROM credit_snapshots WHERE id = ?', [id]);
-          return jsonRes({ ok: true, deleted: id });
+          return adminJsonRes({ ok: true, deleted: id });
+        }
+
+        if (request.method === 'POST' && path === '/api/admin/check-offline') {
+          const report = await checkOfflineMembersAndAlert(db, { envDefaults, now, fetchFn });
+          return adminJsonRes({ ok: true, ...report });
+        }
+
+        const integrityDeleteMatch = path.match(/^\/api\/admin\/integrity\/([^/]+)$/);
+        if (request.method === 'DELETE' && integrityDeleteMatch) {
+          const id = decodeURIComponent(integrityDeleteMatch[1]);
+          await db.run('DELETE FROM integrity_events WHERE id = ?', [id]);
+          return adminJsonRes({ ok: true, deleted: id });
+        }
+
+        if (request.method === 'POST' && path === '/api/admin/integrity/clear') {
+          await db.run('DELETE FROM integrity_events');
+          return adminJsonRes({ ok: true, cleared: true });
         }
 
         if (request.method === 'POST' && path === '/api/admin/webhook-test') {
@@ -563,7 +872,7 @@ export function createApp({
             payload: { kind: 'webhook.test' },
             fetchFn,
           });
-          return jsonRes(res);
+          return adminJsonRes(res);
         }
       }
 
@@ -576,3 +885,5 @@ export function createApp({
     }
   };
 }
+
+export { checkOfflineMembersAndAlert, getPeriodWindow };
