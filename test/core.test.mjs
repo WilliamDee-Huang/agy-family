@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,9 +10,12 @@ import {
   createSqlJsReader,
   decodeInviteInput,
   deriveAnonymousDeviceId,
+  detectLocalActiveAccountHash,
   encodeInviteUri,
   estimateUsageUsd,
+  hashEmailSha256,
   isKnownModelRate,
+  maskEmailHint,
   parseStepUsageMetadata,
 } from '../packages/core/src/index.mjs';
 
@@ -370,4 +373,143 @@ test('unknown model enums receive conservative fallback pricing and invite URI c
   const decoded = decodeInviteInput(uriWithKey);
   assert.equal(decoded.viewKey, 'secret-view-2026');
   assert.equal(decoded.memberName, '小红');
+});
+
+test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid-hour non-family account usage cleanly', async () => {
+  const familyHash = hashEmailSha256('  Alice.Family@Gmail.com ');
+  const otherHash = hashEmailSha256('work@company.io');
+  assert.equal(familyHash.length, 64);
+  assert.equal(maskEmailHint('Alice.Family@Gmail.com'), 'al***@gmail.com');
+
+  const uri = encodeInviteUri({
+    url: 'https://family.example.com',
+    token: 'agf_tok_acct',
+    memberName: 'Alice',
+    expectedEmailHash: familyHash,
+  });
+  const decoded = decodeInviteInput(uri);
+  assert.equal(decoded.expectedEmailHash, familyHash);
+  assert.equal(uri.includes('alice'), false);
+
+  const fakeHome = join(tmpdir(), `agy-family-acct-${Date.now()}`);
+  const cliConvDir = join(fakeHome, '.gemini', 'antigravity-cli', 'conversations');
+  const geminiDir = join(fakeHome, '.gemini');
+  mkdirSync(cliConvDir, { recursive: true });
+  const tokFile = join(geminiDir, 'jetski-standalone-oauth-token');
+  const ideDbFile = join(fakeHome, 'state.vscdb');
+
+  const now = Date.UTC(2026, 10, 29, 10, 50, 0);
+  const convDb = new DatabaseSync(join(cliConvDir, 'acct-conv.db'));
+
+  try {
+    // Verify IDE state.vscdb read-only detection
+    const ideDb = new DatabaseSync(ideDbFile);
+    ideDb.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)');
+    ideDb
+      .prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)')
+      .run('antigravityAuthStatus', JSON.stringify({ email: 'Alice.Family@Gmail.com' }));
+    ideDb.close();
+    const ideDetected = await detectLocalActiveAccountHash({
+      home: fakeHome,
+      clientKind: 'extension',
+      ideStateDbPath: ideDbFile,
+      now,
+    });
+    assert.equal(ideDetected.emailHash, familyHash);
+    assert.equal(ideDetected.source, 'ide-state');
+
+    convDb.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    const ins = convDb.prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)');
+
+    // 1. Logged into family account on CLI: 100k input tokens at 10:05
+    writeFileSync(tokFile, JSON.stringify({ id_token_email: 'alice.family@gmail.com' }), 'utf8');
+    ins.run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 5, 0), modelEnum: 1535, input: 100_000, output: 10_000, cacheRead: 0 }),
+    );
+
+    const s1 = await buildSyncPayload({
+      deviceId: 'acct_dev',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now,
+    });
+    assert.equal(s1.stats.accountStatus, 'verified');
+    assert.equal(s1.stats.pausedByMismatch, false);
+    assert.equal(s1.payload.account.emailHash, familyHash);
+    assert.equal(s1.payload.buckets.length, 1);
+    assert.equal(s1.payload.buckets[0].inputTokens, 100_000);
+    assert.equal(s1.payload.buckets[0].steps, 1);
+
+    // 2. Switch CLI to non-family account (`work@company.io`) in the SAME hour (10:20) and burn 250k input tokens (2 steps)
+    writeFileSync(tokFile, JSON.stringify({ id_token_email: 'work@company.io' }), 'utf8');
+    ins.run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 20, 0), modelEnum: 1535, input: 150_000, output: 15_000, cacheRead: 0 }),
+    );
+    ins.run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 25, 0), modelEnum: 1535, input: 100_000, output: 10_000, cacheRead: 0 }),
+    );
+
+    const s2 = await buildSyncPayload({
+      deviceId: 'acct_dev',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      syncedHashes: s1.nextSyncedHashes,
+      accountLedger: s1.nextAccountLedger,
+      now,
+    });
+    assert.equal(s2.stats.accountStatus, 'mismatch');
+    assert.equal(s2.stats.pausedByMismatch, true);
+    assert.equal(s2.payload.account.emailHash, otherHash);
+    assert.equal(s2.payload.buckets.length, 0);
+    assert.equal(s2.payload.odometer, null);
+
+    // 3. Switch BACK to family account (`alice.family@gmail.com`) BEFORE running new steps -> 0 dirty buckets (250k stayed excluded!)
+    writeFileSync(tokFile, JSON.stringify({ id_token_email: 'alice.family@gmail.com' }), 'utf8');
+    const s3 = await buildSyncPayload({
+      deviceId: 'acct_dev',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      syncedHashes: s2.nextSyncedHashes,
+      accountLedger: s2.nextAccountLedger,
+      now,
+    });
+    assert.equal(s3.stats.accountStatus, 'verified');
+    assert.equal(s3.stats.pausedByMismatch, false);
+    assert.equal(s3.payload.buckets.length, 0);
+
+    // 4. Run 1 new step on family account (+50k input, +5k output) in the SAME hour (10:40) -> reports 150k total (100k + 50k), NOT 400k!
+    ins.run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 40, 0), modelEnum: 1535, input: 50_000, output: 5_000, cacheRead: 0 }),
+    );
+    const s4 = await buildSyncPayload({
+      deviceId: 'acct_dev',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      syncedHashes: s3.nextSyncedHashes,
+      accountLedger: s3.nextAccountLedger,
+      now,
+    });
+    assert.equal(s4.stats.accountStatus, 'verified');
+    assert.equal(s4.payload.buckets.length, 1);
+    assert.equal(s4.payload.buckets[0].inputTokens, 150_000);
+    assert.equal(s4.payload.buckets[0].outputTokens, 15_000);
+    assert.equal(s4.payload.buckets[0].steps, 2);
+  } finally {
+    try {
+      convDb.close();
+    } catch {}
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });

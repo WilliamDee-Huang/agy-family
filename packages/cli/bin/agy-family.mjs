@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url';
 import {
   buildSyncPayload,
   decodeInviteInput,
+  extractEmailFromHookPayload,
   fetchBoardSummary,
   getOrCreateSharedDeviceId,
+  hashEmailSha256,
   pushSyncPayload,
+  writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
@@ -24,7 +27,7 @@ import {
   uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
 
-const CLI_VERSION = '0.2.2';
+const CLI_VERSION = '0.2.3';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 
 function configBaseDir(home = homedir()) {
@@ -49,6 +52,10 @@ function scanCachePath(home = homedir()) {
 
 function syncedHashesPath(home = homedir()) {
   return join(configBaseDir(home), 'synced-hashes.json');
+}
+
+function accountLedgerPath(home = homedir()) {
+  return join(configBaseDir(home), 'account-ledger.json');
 }
 
 function writePrivateJson(filePath, obj) {
@@ -104,15 +111,18 @@ Privacy guarantee:
 async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = false, lookbackDays = 31, home = homedir() }) {
   const cache = fullSync ? null : readJsonSafe(scanCachePath(home));
   const prevHashes = dryRun || fullSync ? null : readJsonSafe(syncedHashesPath(home));
+  const prevLedger = readJsonSafe(accountLedgerPath(home));
   const deviceId = getOrCreateSharedDeviceId({ home, fallbackId: cfg.deviceId || '' });
 
-  const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
+  const { payload, scan, nextSyncedHashes, nextAccountLedger, stats } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
     clientVersion: CLI_VERSION,
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
+    expectedEmailHash: cfg.expectedEmailHash || '',
+    accountLedger: prevLedger,
     fullSync: dryRun || fullSync,
     lookbackDays,
   });
@@ -126,7 +136,7 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
   if (dryRun) {
     console.log(JSON.stringify(payload, null, 2));
     console.error(
-      `\n[dry-run] Scanned ${scan.scannedDbs} updated + ${scan.cachedDbs} cached DBs -> ${payload.buckets.length} hourly buckets (nothing sent).`,
+      `\n[dry-run] Scanned ${scan.scannedDbs} updated + ${scan.cachedDbs} cached DBs -> ${payload.buckets.length} hourly buckets (account: ${stats.accountStatus}, nothing sent).`,
     );
     return null;
   }
@@ -135,25 +145,45 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
     throw new Error('Not joined to any family group yet. Run: agy-family join <agyfam://join?...>');
   }
 
+  if (nextAccountLedger) {
+    writePrivateJson(accountLedgerPath(home), nextAccountLedger);
+  }
   writePrivateJson(lastPayloadPath(home), payload);
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
   writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
   writePrivateJson(lastResultPath(home), res);
 
-  if (res?.member?.id && cfg.memberId !== res.member.id) {
-    const updatedCfg = {
-      ...cfg,
-      deviceId,
-      memberId: res.member.id,
-      memberName: res.member.name || cfg.memberName || '',
-    };
-    writePrivateJson(clientConfigPath(home), updatedCfg);
+  if (res?.member) {
+    const serverExpected = res.member.expectedEmailHash || '';
+    if (
+      (res.member.id && cfg.memberId !== res.member.id) ||
+      (res.member.expectedEmailHash !== undefined && (cfg.expectedEmailHash || '') !== serverExpected)
+    ) {
+      const updatedCfg = {
+        ...cfg,
+        deviceId,
+        memberId: res.member.id || cfg.memberId,
+        memberName: res.member.name || cfg.memberName || '',
+        expectedEmailHash: serverExpected,
+      };
+      writePrivateJson(clientConfigPath(home), updatedCfg);
+      cfg.memberId = updatedCfg.memberId;
+      cfg.memberName = updatedCfg.memberName;
+      cfg.expectedEmailHash = updatedCfg.expectedEmailHash;
+    }
   }
 
   if (!quiet) {
     const m = res.member || {};
+    if (res.pausedByAccountMismatch || m.accountStatus === 'mismatch') {
+      console.log(
+        `⏸ Paused sync as "${m.name || cfg.memberName || 'member'}": active Google account does not match your bound family email (non-family usage excluded).`,
+      );
+      return res;
+    }
+    const acctNote = m.accountStatus === 'verified' ? ' [✓ family account]' : '';
     console.log(
-      `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}" ` +
+      `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}"${acctNote} ` +
         `· Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`,
     );
     if (m.quotaStatus === 'over') {
@@ -184,6 +214,11 @@ async function runHookCommand(eventArg) {
       return;
     }
     if (eventArg === 'stop') {
+      const hookEmail = extractEmailFromHookPayload(payload);
+      if (hookEmail) {
+        const h = hashEmailSha256(hookEmail);
+        if (h) writeActiveAccountCache(h, { home: homedir(), slot: 'cli', source: 'hook' });
+      }
       const response = handleStop({
         home: homedir(),
         executable: process.execPath,
@@ -236,10 +271,12 @@ async function main() {
       memberName: parsed.memberName || prev.memberName || '',
       boardTitle: parsed.boardTitle || prev.boardTitle || '',
       ...(parsed.viewKey ? { viewKey: parsed.viewKey } : {}),
+      ...(parsed.expectedEmailHash ? { expectedEmailHash: parsed.expectedEmailHash } : {}),
       joinedAt: Date.now(),
     };
     writePrivateJson(clientConfigPath(), next);
     rmSync(syncedHashesPath(), { force: true });
+    rmSync(accountLedgerPath(), { force: true });
     console.log(`✓ Saved invite for "${next.memberName || 'member'}" -> ${next.url}`);
 
     if (!noHook) {
@@ -371,10 +408,16 @@ async function main() {
       const role = m.role === 'manager' ? ' [Mgr]' : '';
       const qStatus = m.quotaStatus || 'ok';
       const flag = qStatus === 'over' ? ' [OVER SHARE]' : qStatus === 'warn' ? ' [ABOVE SHARE]' : '';
+      const acctFlag =
+        m.accountStatus === 'mismatch'
+          ? ' [non-family paused]'
+          : m.accountStatus === 'verified'
+            ? ' [✓ family acct]'
+            : '';
       const shareStr = `${Number(m.sharePct || 0).toFixed(1)}%`.padStart(6);
       const quotaStr = `quota ${Number(m.quotaPct ?? 100).toFixed(1)}%`.padEnd(13);
       console.log(
-        `  ${(m.name + role).padEnd(18)} ${shareStr} (${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${flag}`,
+        `  ${(m.name + role).padEnd(18)} ${shareStr} (${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${acctFlag}${flag}`,
       );
     }
     return;
@@ -383,6 +426,7 @@ async function main() {
   if (cmd === 'leave') {
     rmSync(clientConfigPath(), { force: true });
     rmSync(syncedHashesPath(), { force: true });
+    rmSync(accountLedgerPath(), { force: true });
     rmSync(lastResultPath(), { force: true });
     console.log('✓ Disconnected from family group and removed local invite token.');
     return;
@@ -393,6 +437,7 @@ async function main() {
     uninstallBackgroundDaemon();
     rmSync(clientConfigPath(), { force: true });
     rmSync(syncedHashesPath(), { force: true });
+    rmSync(accountLedgerPath(), { force: true });
     rmSync(lastResultPath(), { force: true });
     rmSync(scanCachePath(), { force: true });
     console.log('✓ Removed agy-family hook, /family skill, background daemon, and local credentials.');

@@ -1,6 +1,10 @@
-// Notion-inspired workspace ledger & fair-use utility page for agy-family.
-// Pure white (#FFFFFF) daylight canvas + warm charcoal (#37352F) ink + warm stone (#F7F6F3) callouts,
-// authentic Notion #191919 dark mode, Database View underline tabs, crisp SVG chart, and Side Peek Manager Drawer.
+// Cursor DESIGN.md-inspired single-screen console & 2-pane settings workspace for agy-family.
+// Tokens from https://getdesign.md/cursor/design-md:
+// - Warm cream canvas (#f7f7f4), pure white hairline cards (#ffffff, 1px #e6e5e0, 0 drop shadow), IDE sub-panes (#fafaf7)
+// - Warm near-black ink (#26251e) with weight-400 editorial display numbers + JetBrains Mono on all numeric/code surfaces
+// - Single brand voltage: Cursor Orange (#f54e00, active #d04200) reserved strictly for primary CTAs & brand mark
+// - Signature AI-timeline pastel palette (#dfa88f, #9fc9a2, #9fbbe0, #c0a8dd, #c08532) scoped to telemetry visualizations
+// - Engineered to fit 1920x1080 (viewport ~940-1080px) in one single glanceable screen without page scrolling.
 
 export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } = {}) {
   const safeTitle = String(boardTitle)
@@ -17,849 +21,873 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 <title>${safeTitle} — agy-family</title>
 <style>
   :root {
-    --bg: #ffffff;
-    --surface: #ffffff;
-    --callout: #f7f6f3;
-    --hover: rgba(55, 53, 47, 0.045);
-    --hover-strong: rgba(55, 53, 47, 0.08);
-    --border: rgba(55, 53, 47, 0.09);
-    --border-strong: rgba(55, 53, 47, 0.16);
-    --ink: #37352f;
-    --ink-2: rgba(55, 53, 47, 0.65);
-    --ink-3: rgba(55, 53, 47, 0.45);
-    --accent: #2383e2;
-    --accent-hover: #0077d4;
-    --blue-bg: #e7f3f8;
-    --blue-ink: #0b6e99;
-    --good: #448361;
-    --good-bg: #edf3ec;
-    --warn: #cb912f;
-    --warn-bg: #fbf3db;
-    --danger: #d44c47;
-    --danger-bg: #fdebeb;
-    --gray-bg: #f1f1ef;
-    --track: rgba(55, 53, 47, 0.085);
-    --peek-shadow: -8px 0 30px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.05);
-    --modal-shadow: 0 18px 48px rgba(15, 15, 15, 0.14), 0 0 0 1px rgba(15, 15, 15, 0.06);
+    --primary: #f54e00;
+    --primary-active: #d04200;
+    --on-primary: #ffffff;
+    --canvas: #f7f7f4;
+    --canvas-soft: #fafaf7;
+    --surface-card: #ffffff;
+    --surface-strong: #e6e5e0;
+    --hairline: #e6e5e0;
+    --hairline-soft: #efeee8;
+    --hairline-strong: #cfcdc4;
+    --ink: #26251e;
+    --body: #5a5852;
+    --muted: #807d72;
+    --muted-soft: #a09c92;
+    --hover: rgba(38, 37, 30, 0.045);
+    --tl-thinking: #dfa88f;
+    --tl-grep: #9fc9a2;
+    --tl-read: #9fbbe0;
+    --tl-edit: #c0a8dd;
+    --tl-done: #c08532;
+    --good: #1f8a65;
+    --good-bg: rgba(31, 138, 101, 0.11);
+    --warn: #b7791f;
+    --warn-bg: rgba(192, 133, 50, 0.14);
+    --danger: #cf2d56;
+    --danger-bg: rgba(207, 45, 86, 0.11);
+    --me-bg: rgba(245, 78, 0, 0.045);
+    --r-xs: 4px;
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-pill: 9999px;
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
   }
+
   [data-theme="dark"] {
-    --bg: #191919;
-    --surface: #202020;
-    --callout: #252525;
-    --hover: rgba(255, 255, 255, 0.055);
-    --hover-strong: rgba(255, 255, 255, 0.09);
-    --border: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.16);
-    --ink: rgba(255, 255, 255, 0.86);
-    --ink-2: rgba(255, 255, 255, 0.56);
-    --ink-3: rgba(255, 255, 255, 0.36);
-    --accent: #2383e2;
-    --accent-hover: #3b93ec;
-    --blue-bg: rgba(82, 156, 202, 0.2);
-    --blue-ink: #6db3df;
-    --good: #4dab9a;
-    --good-bg: rgba(77, 171, 154, 0.16);
-    --warn: #ffa344;
-    --warn-bg: rgba(255, 163, 68, 0.16);
-    --danger: #ff7369;
-    --danger-bg: rgba(255, 115, 105, 0.16);
-    --gray-bg: rgba(255, 255, 255, 0.07);
-    --track: rgba(255, 255, 255, 0.1);
-    --peek-shadow: -12px 0 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.07);
-    --modal-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --primary: #f54e00;
+    --primary-active: #ff641f;
+    --on-primary: #ffffff;
+    --canvas: #141413;
+    --canvas-soft: #1a1917;
+    --surface-card: #1f1e1b;
+    --surface-strong: #2b2a26;
+    --hairline: #2d2c28;
+    --hairline-soft: #252420;
+    --hairline-strong: #3e3c36;
+    --ink: #efefe9;
+    --body: #b6b3a8;
+    --muted: #8a877d;
+    --muted-soft: #625f57;
+    --hover: rgba(255, 255, 255, 0.045);
+    --good: #34b385;
+    --good-bg: rgba(52, 179, 133, 0.15);
+    --warn: #e09f3e;
+    --warn-bg: rgba(224, 159, 62, 0.16);
+    --danger: #f05277;
+    --danger-bg: rgba(240, 82, 119, 0.16);
+    --me-bg: rgba(245, 78, 0, 0.09);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
   html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
   body {
-    background: var(--bg);
+    background: var(--canvas);
     color: var(--ink);
-    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-    font-size: 14px;
-    line-height: 1.5;
-    min-height: 100vh;
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
   }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
+  a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  a:hover { color: var(--primary); }
   button, input, select { font: inherit; color: inherit; }
   button:focus-visible, input:focus-visible, select:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 1.5px solid var(--primary);
     outline-offset: 1px;
   }
-  .num { font-variant-numeric: tabular-nums; }
-  .mono {
-    font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+  .num, .mono {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 
-  /* Notion 45px Top Breadcrumb Bar */
+  /* Single Unified 52px Cursor Console Header (No duplicate H1, no fake breadcrumb) */
   .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    height: 45px;
-    background: color-mix(in srgb, var(--bg) 92%, transparent);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-  }
-  .topbar-inner {
-    width: 100%;
-    max-width: 1060px;
-    margin: 0 auto;
-    padding: 0 24px;
+    height: 52px;
+    flex-shrink: 0;
+    background: var(--canvas);
+    border-bottom: 1px solid var(--hairline);
+    padding: 0 18px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
-  .breadcrumb {
+  .brand-cluster {
     display: flex;
     align-items: center;
-    gap: 7px;
-    font-size: 13.5px;
-    color: var(--ink);
+    gap: 10px;
     min-width: 0;
   }
-  .crumb-app {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--ink-2);
-    font-weight: 500;
-    white-space: nowrap;
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--ink);
+    color: var(--canvas);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    position: relative;
   }
-  .crumb-sep { color: var(--ink-3); font-weight: 400; }
-  .crumb-page {
+  .brand-mark::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--primary);
+  }
+  .brand-title {
+    font-size: 15px;
     font-weight: 500;
+    letter-spacing: -0.015em;
+    color: var(--ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .top-actions {
+  .sync-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .sync-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--good);
+    flex-shrink: 0;
+  }
+  .icon-refresh {
+    display: inline-grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .icon-refresh:hover { color: var(--ink); background: var(--hover); }
+  .icon-refresh.spinning svg { animation: agf-spin 0.6s linear infinite; }
+  @keyframes agf-spin { to { transform: rotate(360deg); } }
+
+  /* Center Segmented Controls in Header */
+  .header-controls {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: var(--r-md);
+    background: var(--surface-strong);
+    gap: 1px;
+  }
+  .seg-group button {
+    border: none;
+    background: transparent;
+    color: var(--body);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    line-height: 1.2;
+  }
+  .seg-group button:hover { color: var(--ink); }
+  .seg-group button.active {
+    background: var(--surface-card);
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--hairline);
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     flex-shrink: 0;
   }
 
-  /* Notion Buttons */
+  /* Cursor Buttons (8px radius, hairline-only, single Cursor Orange primary) */
   .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    border: 1px solid var(--border-strong);
-    background: transparent;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
     color: var(--ink);
-    padding: 5px 10px;
-    border-radius: 5px;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.1s ease, border-color 0.1s ease;
     white-space: nowrap;
+    line-height: 1;
   }
-  .btn:hover { background: var(--hover); }
+  .btn:hover { background: var(--canvas-soft); border-color: var(--muted); }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
-  .btn-ghost {
-    border-color: transparent;
-    color: var(--ink-2);
-    padding: 4px 8px;
-  }
-  .btn-ghost:hover { background: var(--hover); color: var(--ink); }
-  .btn-sm { padding: 3px 8px; font-size: 12px; border-radius: 4px; }
   .btn-primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #ffffff;
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
   }
-  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-  .btn-danger {
-    color: var(--danger);
+  .btn-primary:hover { background: var(--primary-active); border-color: var(--primary-active); }
+  .btn-ink {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--canvas);
+  }
+  .btn-ink:hover { opacity: 0.88; }
+  .btn-ghost {
+    background: transparent;
     border-color: transparent;
-    background: transparent;
+    color: var(--body);
+    padding: 0 8px;
   }
-  .btn-danger:hover { background: var(--danger-bg); }
+  .btn-ghost:hover { background: var(--hover); color: var(--ink); border-color: transparent; }
+  .btn-sm { height: 27px; padding: 0 9px; font-size: 12px; border-radius: var(--r-sm); }
+  .btn-danger {
+    background: transparent;
+    border-color: transparent;
+    color: var(--danger);
+  }
+  .btn-danger:hover { background: var(--danger-bg); border-color: transparent; }
 
-  /* Document Container — Pure Notion Page Rhythm */
-  .page {
-    max-width: 1000px;
+  /* Main Console Shell — Single-Screen 1080p Fit on Desktop */
+  .shell {
+    width: 100%;
+    max-width: 1760px;
     margin: 0 auto;
-    padding: 40px 28px 80px;
+    padding: 12px 20px 8px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  @media (min-width: 1040px) and (min-height: 760px) {
+    body { overflow: hidden; }
+    .shell { height: calc(100vh - 52px); overflow: hidden; }
   }
 
-  /* Page Title Block */
-  .page-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 20px;
-    flex-wrap: wrap;
-    margin-bottom: 22px;
-  }
-  .page-title-group { display: flex; align-items: center; gap: 13px; min-width: 0; }
-  .page-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 7px;
-    background: var(--callout);
-    border: 1px solid var(--border);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    color: var(--ink);
-  }
-  .page-h1 {
-    font-size: clamp(24px, 3vw, 31px);
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    line-height: 1.2;
-    color: var(--ink);
-  }
-  .page-sub {
-    font-size: 13px;
-    color: var(--ink-3);
-    margin-top: 3px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .icon-refresh {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 4px;
-    border: none;
-    background: transparent;
-    color: var(--ink-3);
-    cursor: pointer;
-    padding: 0;
-    transition: background 0.1s ease, color 0.1s ease;
-  }
-  .icon-refresh:hover { background: var(--hover); color: var(--ink); }
-  .icon-refresh.spinning svg { animation: agf-spin 0.65s linear infinite; }
-  @keyframes agf-spin { to { transform: rotate(360deg); } }
-
-  /* Notion Callout Banner */
+  /* Compact Single-Line Reconciliation Notice */
   .callout {
     display: none;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 11px 14px;
-    border-radius: 6px;
-    background: var(--callout);
-    border: 1px solid var(--border);
-    margin-bottom: 22px;
-    font-size: 13px;
-    color: var(--ink);
-    line-height: 1.55;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: var(--r-md);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    font-size: 12px;
+    color: var(--body);
+    flex-shrink: 0;
   }
   .callout.show { display: flex; }
   .callout.warn-box {
     background: var(--danger-bg);
-    border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 30%, var(--hairline));
+    color: var(--ink);
   }
   .callout.amber-box {
     background: var(--warn-bg);
-    border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 32%, var(--hairline));
+    color: var(--ink);
   }
-  .callout-icon {
-    flex-shrink: 0;
-    margin-top: 2px;
-    width: 16px;
-    height: 16px;
-    color: var(--good);
-  }
+  .callout-icon { width: 14px; height: 14px; flex-shrink: 0; color: var(--good); }
   .callout.warn-box .callout-icon { color: var(--danger); }
   .callout.amber-box .callout-icon { color: var(--warn); }
-  .callout-strong { font-weight: 600; }
-  .callout.warn-box .callout-strong { color: var(--danger); }
-  .callout.amber-box .callout-strong { color: var(--warn); }
+  .callout-strong { font-weight: 600; color: var(--ink); }
 
-  /* Hero Metric & Properties Strip (Flat on page, Notion-style) */
-  .summary-block {
-    padding: 20px 0 22px;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+  /* Row 1: 4 Crisp Cursor KPI Cards */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr 1fr 1.05fr;
+    gap: 10px;
+    flex-shrink: 0;
   }
-  .summary-row {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 24px;
-    flex-wrap: wrap;
-  }
-  .spend-label {
-    font-size: 12.5px;
-    color: var(--ink-3);
-    font-weight: 500;
-  }
-  .spend-hero-line {
-    display: flex;
-    align-items: baseline;
-    gap: 11px;
-    margin-top: 4px;
-    flex-wrap: wrap;
-  }
-  .spend-hero {
-    font-size: clamp(32px, 4.2vw, 42px);
-    font-weight: 700;
-    letter-spacing: -0.035em;
-    line-height: 1.08;
-    color: var(--ink);
-  }
-  .spend-cap-hint {
-    font-size: 13px;
-    color: var(--ink-3);
-  }
-  .hero-pacing {
-    margin-top: 6px;
-    font-size: 12.5px;
-    color: var(--ink-2);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .pacing-sep { color: var(--ink-3); }
-
-  /* Notion Inline Properties Table */
-  .props-strip {
-    display: flex;
-    align-items: stretch;
-    gap: 22px;
-    flex-wrap: wrap;
-  }
-  .prop-cell {
+  .kpi-card {
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 12px 16px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
   }
-  .prop-cell.clickable {
+  .kpi-card.clickable {
     cursor: pointer;
-    border-radius: 6px;
-    padding: 4px 8px;
-    margin: -4px -8px;
-    transition: background 0.1s ease;
     text-align: left;
-    border: none;
-    background: transparent;
+    transition: border-color 0.12s ease;
   }
-  .prop-cell.clickable:hover { background: var(--hover); }
-  .prop-k {
-    font-size: 12px;
-    color: var(--ink-3);
+  .kpi-card.clickable:hover { border-color: var(--hairline-strong); background: var(--canvas-soft); }
+  .kpi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .kpi-val-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  /* Cursor signature: weight 400 editorial display numbers with negative tracking */
+  .kpi-val {
+    font-family: var(--font-mono);
+    font-size: 25px;
+    font-weight: 400;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .kpi-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Badges & Pills */
+  .ntag {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.35;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
-  .prop-v {
-    font-size: 15px;
+  .ntag-good { background: var(--good-bg); color: var(--good); }
+  .ntag-warn { background: var(--warn-bg); color: var(--warn); }
+  .ntag-over { background: var(--danger-bg); color: var(--danger); }
+  .ntag-gray { background: var(--surface-strong); color: var(--ink); }
+  .ntag-me { background: rgba(245, 78, 0, 0.12); color: var(--primary); }
+
+  /* Row 2: Two-Pane Workspace Grid (Left Member Ledger + Right Telemetry Stack) */
+  .workspace-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.94fr) minmax(304px, 1fr);
+    gap: 10px;
+  }
+  .panel-card {
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .panel-head {
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--hairline-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .panel-title-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .panel-h2 {
+    font-size: 13.5px;
     font-weight: 600;
     color: var(--ink);
-    min-height: 24px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+    white-space: nowrap;
   }
-  .prop-s { font-size: 11.5px; color: var(--ink-3); }
+  .panel-caption {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
-  /* Proportional Share Bar inside Summary */
-  .ribbon-wrap { margin-top: 18px; }
+  /* Share Ribbon Strip inside Left Card */
+  .ribbon-strip {
+    padding: 9px 16px;
+    background: var(--canvas-soft);
+    border-bottom: 1px solid var(--hairline-soft);
+    flex-shrink: 0;
+  }
   .ribbon-track {
     width: 100%;
-    height: 7px;
-    border-radius: 4px;
-    background: var(--track);
+    height: 6px;
+    border-radius: var(--r-pill);
+    background: var(--surface-strong);
     display: flex;
     overflow: hidden;
     gap: 2px;
   }
   .ribbon-seg {
     height: 100%;
-    min-width: 3px;
-    border-radius: 2px;
+    min-width: 4px;
     cursor: pointer;
     transition: opacity 0.12s ease;
   }
   .ribbon-seg:hover { opacity: 0.78; }
-  .ribbon-meta {
-    margin-top: 9px;
+  .legend-list {
+    margin-top: 6px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    font-size: 12.5px;
-    color: var(--ink-2);
-  }
-  .legend-list { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-
-  /* Notion Database View Tabs + Toolbar */
-  .db-section { margin-top: 28px; }
-  .db-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-  }
-  .view-tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
-  .view-tabs button {
-    border: none;
-    background: transparent;
-    color: var(--ink-2);
-    padding: 8px 11px 9px;
-    font-size: 13.5px;
-    font-weight: 500;
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    border-radius: 4px 4px 0 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    transition: background 0.1s ease, color 0.1s ease;
-  }
-  .view-tabs button:hover { background: var(--hover); color: var(--ink); }
-  .view-tabs button.active {
-    color: var(--ink);
-    font-weight: 600;
-    border-bottom-color: var(--ink);
-  }
-  .db-tools {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding-bottom: 5px;
-    flex-wrap: wrap;
-  }
-  .seg-pills {
-    display: inline-flex;
-    align-items: center;
-    gap: 1px;
-    padding: 2px;
-    border-radius: 5px;
-    background: var(--callout);
-    border: 1px solid var(--border);
-  }
-  .seg-pills button {
-    border: none;
-    background: transparent;
-    color: var(--ink-2);
     font-size: 11.5px;
-    font-weight: 500;
-    padding: 2px 8px;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: background 0.1s ease, color 0.1s ease;
-    white-space: nowrap;
+    color: var(--body);
   }
-  .seg-pills button:hover { color: var(--ink); }
-  .seg-pills button.active {
-    background: var(--surface);
-    color: var(--ink);
-    font-weight: 600;
-    box-shadow: 0 1px 2px rgba(15, 15, 15, 0.08);
-  }
-  .rules-caption {
-    font-size: 12px;
-    color: var(--ink-3);
-    margin: 10px 0 6px;
-  }
+  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 
-  /* Notion Database Table */
-  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  table { width: 100%; min-width: 680px; border-collapse: collapse; }
-  th {
+  /* Member Ledger Table */
+  .table-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  table { width: 100%; min-width: 580px; border-collapse: collapse; }
+  thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface-card);
     text-align: left;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--ink-3);
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    padding: 8px 7px;
+    border-bottom: 1px solid var(--hairline);
     white-space: nowrap;
   }
-  th.sortable { cursor: pointer; user-select: none; transition: color 0.1s ease; }
+  th.sortable { cursor: pointer; user-select: none; }
   th.sortable:hover { color: var(--ink); }
-  th.sortable.active-sort { color: var(--ink); font-weight: 600; }
-  .sort-ind { display: inline-block; margin-left: 3px; font-size: 10.5px; opacity: 0.55; }
-  th.sortable.active-sort .sort-ind { opacity: 1; color: var(--accent); }
-  th:first-child, td:first-child { padding-left: 6px; }
-  th:last-child, td:last-child { padding-right: 6px; }
+  th.sortable.active-sort { color: var(--ink); }
+  .sort-ind { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--primary); }
+  th:first-child, td:first-child { padding-left: 14px; }
+  th:last-child, td:last-child { padding-right: 14px; }
   th.r, td.r { text-align: right; }
   td {
-    padding: 12px 12px;
-    border-bottom: 1px solid var(--border);
+    padding: 9px 7px;
+    border-bottom: 1px solid var(--hairline-soft);
     vertical-align: middle;
   }
-  tr.member-row {
-    cursor: pointer;
-    transition: background 0.1s ease;
-  }
-  tr.member-row:hover { background: var(--hover); }
-  tr.member-row.is-me {
-    background: color-mix(in srgb, var(--blue-bg) 42%, transparent);
-    box-shadow: inset 2px 0 0 var(--accent);
-  }
-  tr.member-row.is-me:hover { background: color-mix(in srgb, var(--blue-bg) 62%, transparent); }
+  tr.member-row { cursor: pointer; }
+  tr.member-row:hover td { background: var(--canvas-soft); }
+  tr.member-row.is-me td { background: var(--me-bg); }
+  tr.member-row.is-me td:first-child { box-shadow: inset 2px 0 0 var(--primary); }
   tr.detail-row td {
-    background: var(--callout);
-    padding: 16px 18px;
-    border-bottom: 1px solid var(--border);
+    background: var(--canvas-soft);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--hairline);
   }
 
-  .member-cell { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+  .member-cell { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
   .toggle-tri {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     border-radius: 4px;
     display: inline-grid;
     place-items: center;
-    color: var(--ink-3);
-    transition: transform 0.14s ease, background 0.1s ease;
+    color: var(--muted);
+    transition: transform 0.14s ease;
     flex-shrink: 0;
   }
-  tr.member-row:hover .toggle-tri { background: var(--hover-strong); color: var(--ink); }
   .toggle-tri.open { transform: rotate(90deg); color: var(--ink); }
-  .member-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-  .member-name { font-weight: 550; font-size: 14px; color: var(--ink); white-space: nowrap; }
+  .member-name-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .member-name-row .ntag { padding: 1px 6px; font-size: 10.5px; letter-spacing: 0; }
+  .member-name { font-weight: 500; font-size: 13.5px; color: var(--ink); }
   .member-sub {
-    font-size: 12px;
-    color: var(--ink-3);
+    font-size: 11px;
+    color: var(--muted);
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     margin-top: 1px;
-    white-space: nowrap;
   }
   .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .live-dot.on { background: var(--good); }
-  .live-dot.off { background: var(--ink-3); opacity: 0.45; }
+  .live-dot.off { background: var(--muted-soft); }
 
-  /* Notion Select Tags (4px soft pastel, zero border) */
-  .ntag {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-size: 11.5px;
-    font-weight: 500;
-    line-height: 1.45;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .ntag-blue { background: var(--blue-bg); color: var(--blue-ink); }
-  .ntag-good { background: var(--good-bg); color: var(--good); }
-  .ntag-warn { background: var(--warn-bg); color: var(--warn); }
-  .ntag-over { background: var(--danger-bg); color: var(--danger); }
-  .ntag-gray { background: var(--gray-bg); color: var(--ink-2); }
-
-  /* Inline Cap Meter (Notion Database Progress Bar style) */
-  .meter-box { min-width: 170px; }
+  /* Quota Progress Bar */
+  .meter-box { min-width: 122px; }
   .meter-top {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-    margin-bottom: 5px;
+    gap: 6px;
+    font-size: 11.5px;
+    margin-bottom: 4px;
     white-space: nowrap;
   }
-  .meter-pct { font-weight: 600; color: var(--ink); }
+  .meter-pct { font-weight: 500; color: var(--ink); }
   .meter-pct.warn { color: var(--warn); }
   .meter-pct.over { color: var(--danger); }
-  .meter-cap { color: var(--ink-3); }
+  .meter-cap { color: var(--muted); font-size: 11px; }
   .meter-track {
     width: 100%;
     height: 5px;
-    border-radius: 999px;
-    background: var(--track);
+    border-radius: var(--r-pill);
+    background: var(--surface-strong);
     overflow: hidden;
   }
-  .meter-fill { height: 100%; border-radius: 999px; transition: width 0.22s ease; }
+  .meter-fill { height: 100%; border-radius: var(--r-pill); transition: width 0.2s ease; }
   .meter-fill.ok { background: var(--good); }
   .meter-fill.warn { background: var(--warn); }
   .meter-fill.over { background: var(--danger); }
 
-  .spend-cell { font-size: 14.5px; font-weight: 600; color: var(--ink); white-space: nowrap; }
-  .sub-cell { font-size: 12px; color: var(--ink-3); margin-top: 1px; white-space: nowrap; }
+  .spend-cell { font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; }
+  .sub-cell { font-size: 11px; color: var(--muted); margin-top: 1px; white-space: nowrap; }
 
-  /* Toggle-Block Member Detail */
+  /* Expanded Row 3-Col Sub-Pane */
   .detail-grid {
     display: grid;
-    grid-template-columns: 1fr 1.1fr 1fr;
-    gap: 16px;
+    grid-template-columns: 1fr 1.05fr 1fr;
+    gap: 10px;
   }
-  @media (max-width: 800px) { .detail-grid { grid-template-columns: 1fr; } }
   .detail-col {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 13px 15px;
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-md);
+    padding: 10px 12px;
   }
   .detail-col h4 {
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: var(--ink-2);
-    margin-bottom: 10px;
+    color: var(--muted);
+    margin-bottom: 8px;
   }
   .mini-bars {
     display: flex;
     align-items: flex-end;
-    gap: 6px;
-    height: 74px;
-    padding-top: 6px;
-    padding-bottom: 5px;
-    border-bottom: 1px solid var(--border);
+    gap: 5px;
+    height: 58px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--hairline-soft);
   }
   .mini-col {
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     height: 100%;
     justify-content: flex-end;
   }
-  .mini-bar { width: 100%; max-width: 16px; min-height: 3px; border-radius: 2px 2px 1px 1px; }
-  .mini-lbl { font-size: 10.5px; color: var(--ink-3); }
-
-  /* Two-Column Bottom Document Section */
-  .insights-grid {
-    margin-top: 32px;
-    display: grid;
-    grid-template-columns: 1.45fr 1fr;
-    gap: 28px;
-    align-items: stretch;
-  }
-  .insights-grid > div {
-    display: flex;
-    flex-direction: column;
-  }
-  @media (max-width: 820px) { .insights-grid { grid-template-columns: 1fr; gap: 22px; } }
-  .doc-block-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-  .doc-h2 {
-    font-size: 15px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-    color: var(--ink);
-  }
-  .doc-hint { font-size: 12px; color: var(--ink-3); }
-  .inset-box {
-    flex: 1;
-    background: var(--callout);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px 18px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-  .svg-wrap { position: relative; width: 100%; }
-  .svg-chart { width: 100%; height: auto; aspect-ratio: 600 / 168; display: block; overflow: visible; }
-  .h-bar-rect { transition: fill-opacity 0.12s ease; }
-  .h-bar-g:hover .h-bar-rect { fill-opacity: 1; }
-  .chart-tip {
-    position: absolute;
-    top: -4px;
-    right: 0;
-    font-size: 12px;
-    color: var(--ink);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    padding: 2px 8px;
-    border-radius: 4px;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.1s ease;
-  }
-  .chart-tip.show { opacity: 1; }
-  .model-list { display: flex; flex-direction: column; gap: 13px; width: 100%; }
-  .model-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 13px;
-    margin-bottom: 5px;
-  }
-  .model-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-weight: 500;
-    color: var(--ink);
-  }
-  .tok-strip {
-    margin-top: 15px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    width: 100%;
-  }
-  .tok-strip-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-    margin-bottom: 6px;
-  }
-  .tok-bar {
-    height: 5px;
-    border-radius: 999px;
-    background: var(--track);
-    display: flex;
-    overflow: hidden;
-    gap: 1.5px;
-  }
-  .tok-bar > span { height: 100%; min-width: 2px; }
-  .tok-legend {
-    margin-top: 7px;
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    flex-wrap: wrap;
-    font-size: 11.5px;
-    color: var(--ink-2);
-  }
+  .mini-bar { width: 100%; max-width: 14px; min-height: 2px; border-radius: 2px; }
+  .mini-lbl { font-size: 10px; color: var(--muted); }
   .dev-list {
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px solid var(--hairline-soft);
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
   }
   .dev-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 11.5px;
-    color: var(--ink-2);
+    font-size: 11px;
+    color: var(--body);
   }
   .detail-sub-box {
-    margin-top: 10px;
-    padding-top: 9px;
-    border-top: 1px solid var(--border);
-    font-size: 11.5px;
-    color: var(--ink-2);
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid var(--hairline-soft);
+    font-size: 11px;
+    color: var(--body);
   }
 
-  /* Empty State Callout */
-  .empty-box {
-    margin: 22px 0;
-    padding: 22px 24px;
-    border-radius: 8px;
-    background: var(--callout);
+  /* Empty Onboarding Pane inside Left Card */
+  .empty-pane {
+    margin: 16px;
+    padding: 20px 22px;
+    border-radius: var(--r-md);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
   }
-  .empty-box h3 { font-size: 15.5px; font-weight: 650; margin-bottom: 10px; }
+  .empty-pane h3 {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
   .empty-steps {
     list-style: none;
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    font-size: 13px;
-    color: var(--ink-2);
-    margin-bottom: 15px;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--body);
+    margin-bottom: 14px;
+  }
+  .empty-code {
+    margin-bottom: 14px;
+    padding: 9px 12px;
+    border-radius: var(--r-md);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    font-size: 12px;
+    color: var(--ink);
+    overflow-x: auto;
+    white-space: nowrap;
   }
 
-  /* Quiet Notion Footer */
+  /* Right Column: Stacked Activity Chart + Model Mix */
+  .telemetry-col {
+    display: grid;
+    grid-template-rows: 0.95fr 1.05fr;
+    gap: 10px;
+    min-height: 0;
+  }
+  .panel-body {
+    flex: 1;
+    min-height: 0;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: auto;
+  }
+  .svg-wrap { position: relative; width: 100%; flex: 1; display: flex; align-items: center; min-height: 120px; }
+  .svg-chart { width: 100%; height: auto; max-height: 175px; aspect-ratio: 560 / 150; display: block; overflow: visible; }
+  .h-bar-rect { transition: fill-opacity 0.12s ease; }
+  .h-bar-g:hover .h-bar-rect { fill-opacity: 1; }
+  .chart-tip {
+    position: absolute;
+    top: 0;
+    right: 0;
+    font-size: 11px;
+    color: var(--ink);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    padding: 2px 8px;
+    border-radius: var(--r-xs);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.1s ease;
+    z-index: 3;
+  }
+  .chart-tip.show { opacity: 1; }
+
+  .model-list { display: flex; flex-direction: column; gap: 9px; width: 100%; }
+  .model-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 3px;
+  }
+  .model-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+    color: var(--ink);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tok-strip {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid var(--hairline-soft);
+    width: 100%;
+    flex-shrink: 0;
+  }
+  .tok-strip-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    margin-bottom: 5px;
+  }
+  .tok-bar {
+    height: 5px;
+    border-radius: var(--r-pill);
+    background: var(--surface-strong);
+    display: flex;
+    overflow: hidden;
+    gap: 1.5px;
+  }
+  .tok-bar > span { height: 100%; min-width: 2px; }
+  .tok-legend {
+    margin-top: 5px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  /* Compact 1-Line Console Footer */
   .foot {
-    margin-top: 40px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    flex-wrap: wrap;
-    font-size: 12px;
-    color: var(--ink-3);
+    font-size: 11px;
+    color: var(--muted);
+    flex-shrink: 0;
+    padding: 0 2px;
   }
 
-  /* Notion Side Peek Drawer & Dialog Modal */
+  /* Cursor Settings-Style 2-Pane Modal & Guide Modal */
   .overlay {
     position: fixed;
     inset: 0;
-    background: rgba(15, 15, 15, 0.25);
+    background: rgba(20, 20, 19, 0.42);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
     display: none;
-    justify-content: flex-end;
-    z-index: 40;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+    z-index: 50;
   }
   .overlay.open { display: flex; }
-  .overlay.center { justify-content: center; align-items: center; padding: 20px; background: rgba(15, 15, 15, 0.36); }
-  .peek {
-    width: min(520px, 100vw);
-    height: 100%;
-    background: var(--surface);
-    box-shadow: var(--peek-shadow);
+
+  .settings-modal {
+    width: min(900px, 95vw);
+    height: min(710px, 92vh);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--r-lg);
+    display: flex;
+    overflow: hidden;
+  }
+  .settings-sidebar {
+    width: 210px;
+    background: var(--canvas);
+    border-right: 1px solid var(--hairline);
+    padding: 16px 12px;
     display: flex;
     flex-direction: column;
-  }
-  .peek-topbar {
-    height: 45px;
-    padding: 0 14px;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 8px;
     flex-shrink: 0;
   }
-  .peek-left { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; }
-  .peek-tabs {
+  .sidebar-head {
+    padding: 2px 8px 12px;
+    border-bottom: 1px solid var(--hairline);
+    margin-bottom: 10px;
+  }
+  .sidebar-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .sidebar-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .sidebar-nav {
     display: flex;
-    gap: 2px;
-    padding: 4px 18px 0;
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
+    flex-direction: column;
+    gap: 3px;
   }
-  .peek-tabs button {
-    border: none;
+  .sidebar-nav button {
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: var(--r-md);
+    border: 1px solid transparent;
     background: transparent;
-    color: var(--ink-2);
-    padding: 8px 10px 9px;
+    color: var(--body);
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    border-radius: 4px 4px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
-  .peek-tabs button:hover { background: var(--hover); color: var(--ink); }
-  .peek-tabs button.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
-  .peek-body { padding: 20px 22px 36px; overflow-y: auto; flex: 1; }
+  .sidebar-nav button:hover { color: var(--ink); background: var(--hover); }
+  .sidebar-nav button.active {
+    background: var(--surface-card);
+    border-color: var(--hairline);
+    color: var(--ink);
+  }
+  .settings-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--surface-card);
+  }
+  .settings-topbar {
+    height: 46px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .settings-pane-title { font-size: 14px; font-weight: 600; color: var(--ink); }
+  .settings-body {
+    flex: 1;
+    padding: 18px 22px 28px;
+    overflow-y: auto;
+  }
   .tab-pane { display: none; }
   .tab-pane.active { display: block; }
 
   .modal-card {
-    width: min(520px, 100%);
+    width: min(560px, 100%);
     max-height: 86vh;
     overflow-y: auto;
-    background: var(--surface);
-    border-radius: 8px;
-    box-shadow: var(--modal-shadow);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--r-lg);
     padding: 20px 22px;
   }
   .modal-head {
@@ -869,24 +897,24 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     gap: 10px;
     margin-bottom: 14px;
   }
-  .modal-head h2 { font-size: 15.5px; font-weight: 650; }
+  .modal-head h2 { font-size: 15px; font-weight: 600; }
 
-  .sec-h { font-size: 13px; font-weight: 600; color: var(--ink); margin: 18px 0 10px; }
+  .sec-h { font-size: 13px; font-weight: 600; color: var(--ink); margin: 14px 0 8px; }
   .sec-h:first-child { margin-top: 0; }
-  .field { margin-bottom: 10px; }
-  .field label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; font-weight: 500; }
+  .field { margin-bottom: 8px; }
+  .field label { display: block; font-size: 12px; color: var(--body); margin-bottom: 3px; font-weight: 500; }
   .field input, .field select {
     width: 100%;
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--callout);
+    height: 34px;
+    padding: 0 11px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
     color: var(--ink);
     font-size: 13px;
   }
   .field input:focus, .field select:focus {
-    background: var(--bg);
-    border-color: var(--accent);
+    border-color: var(--primary);
     outline: none;
   }
   .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
@@ -894,34 +922,31 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   .color-row {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
-    height: 34px;
+    gap: 8px;
+    height: 36px;
     padding: 0 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--callout);
+    border-radius: var(--r-md);
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
   }
-  .color-dots { display: flex; align-items: center; gap: 7px; }
+  .color-dots { display: flex; align-items: center; gap: 6px; }
   .color-dot {
     width: 15px;
     height: 15px;
     border-radius: 50%;
-    border: 1px solid rgba(55, 53, 47, 0.14);
+    border: 1px solid rgba(38, 37, 30, 0.16);
     cursor: pointer;
     padding: 0;
-    transition: transform 0.1s ease, box-shadow 0.1s ease;
   }
-  .color-dot:hover { transform: scale(1.1); }
-  .color-dot.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink-2); }
-  .color-sep { width: 1px; height: 14px; background: var(--border-strong); flex-shrink: 0; }
+  .color-dot.active { box-shadow: 0 0 0 2px var(--surface-card), 0 0 0 3.5px var(--ink); }
+  .color-sep { width: 1px; height: 14px; background: var(--hairline-strong); flex-shrink: 0; }
   .color-custom {
     position: relative;
-    width: 17px;
-    height: 17px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     overflow: hidden;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--hairline-strong);
     flex-shrink: 0;
   }
   .color-custom input[type="color"] {
@@ -937,17 +962,19 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   .invite-box {
     margin-top: 12px;
     padding: 12px 14px;
-    border-radius: 6px;
-    background: var(--callout);
-    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-strong);
     word-break: break-all;
     font-size: 12px;
   }
   .member-admin-card {
-    border-bottom: 1px solid var(--border);
-    padding: 10px 2px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-md);
+    background: var(--canvas-soft);
+    padding: 9px 12px;
+    margin-bottom: 7px;
   }
-  .member-admin-card:last-child { border-bottom: none; }
   .member-admin-row {
     display: flex;
     align-items: center;
@@ -957,9 +984,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   }
   .member-edit-form {
     margin-top: 10px;
-    padding: 12px;
-    border-radius: 6px;
-    background: var(--callout);
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
     display: none;
   }
   .member-edit-form.open { display: block; }
@@ -969,24 +995,26 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 10px;
-    border-radius: 5px;
-    background: var(--callout);
-    font-size: 12.5px;
+    padding: 8px 11px;
+    border-radius: var(--r-md);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+    font-size: 12px;
   }
   .guide-card {
-    background: var(--callout);
-    border-radius: 6px;
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-md);
     padding: 13px 15px;
     margin-bottom: 10px;
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .code-block {
     margin-top: 8px;
     padding: 9px 11px;
-    border-radius: 5px;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
     font-size: 11.5px;
     overflow-x: auto;
     white-space: pre;
@@ -995,169 +1023,194 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     max-width: 380px;
     margin: 90px auto;
     padding: 24px;
-    border-radius: 8px;
-    background: var(--callout);
-    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
   }
-  .msg-line { font-size: 12.5px; margin-top: 8px; min-height: 18px; }
+  .msg-line { font-size: 12px; margin-top: 7px; min-height: 16px; }
 
-  @media (max-width: 640px) {
-    .topbar-inner { padding: 0 14px; }
-    .page { padding: 24px 16px 56px; }
-    .props-strip { gap: 16px; }
+  @media (max-width: 1039px) {
+    body { overflow: auto; }
+    .topbar { height: auto; padding: 10px 14px; flex-wrap: wrap; }
+    .kpi-grid { grid-template-columns: 1fr 1fr; }
+    .workspace-grid { grid-template-columns: 1fr; }
+    .telemetry-col { grid-template-rows: auto auto; }
+    .settings-modal { flex-direction: column; height: 90vh; }
+    .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; }
+    .sidebar-nav { flex-direction: row; overflow-x: auto; }
+    .sidebar-nav button { width: auto; white-space: nowrap; }
+  }
+  @media (max-width: 600px) {
+    .kpi-grid { grid-template-columns: 1fr; }
+    .row-2, .row-3 { grid-template-columns: 1fr; }
+    .detail-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
 <header class="topbar">
-  <div class="topbar-inner">
-    <div class="breadcrumb">
-      <span class="crumb-app">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M8 15.5V10.5M12 15.5V8.5M16 15.5V12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  <div class="brand-cluster">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        <path d="M3 11.5L8 3L13 11.5H3Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
+    <span class="sync-pill">
+      <span class="sync-dot"></span>
+      <span id="updatedLine">--:--</span>
+      <button class="icon-refresh" id="refreshBtn" title="Refresh" aria-label="Refresh">
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5V5.2H10.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        <span>agy-family</span>
-      </span>
-      <span class="crumb-sep">/</span>
-      <span class="crumb-page" id="crumbTitle">${safeTitle}</span>
+      </button>
+    </span>
+  </div>
+
+  <div class="header-controls">
+    <div class="seg-group" id="periodTabs">
+      <button data-p="today" class="active" data-i18n="today">今日</button>
+      <button data-p="7d" data-i18n="week">近 7 天</button>
+      <button data-p="cycle" data-i18n="cycle">本周期</button>
+      <button data-p="30d" data-i18n="days30">30 天</button>
     </div>
-    <div class="top-actions">
-      <button class="btn btn-ghost" id="guideBtn" data-i18n="guideBtn">加入指南</button>
-      <button class="btn btn-ghost" id="langBtn">EN</button>
-      <button class="btn btn-ghost" id="themeBtn" aria-label="Toggle theme" style="padding:5px 7px"></button>
-      <button class="btn btn-sm" id="adminBtn" data-i18n="admin" style="margin-left:4px">家庭组管理</button>
+    <div class="seg-group" id="sourceFilter">
+      <button data-src="all" class="active" data-i18n="srcAll">全部</button>
+      <button data-src="desktop" data-i18n="srcIde">桌面 IDE</button>
+      <button data-src="cli">CLI</button>
     </div>
+  </div>
+
+  <div class="header-actions">
+    <button class="btn" id="guideBtn" data-i18n="guideBtn">加入指南</button>
+    <button class="btn" id="exportCsvBtn">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 2.5V10M8 10L5 7.2M8 10L11 7.2M2.5 11.5V12.8C2.5 13.2 2.8 13.5 3.2 13.5H12.8C13.2 13.5 13.5 13.2 13.5 12.8V11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span data-i18n="exportCsv">导出 CSV</span>
+    </button>
+    <button class="btn btn-ghost" id="langBtn">EN</button>
+    <button class="btn btn-ghost" id="themeBtn" aria-label="Toggle theme"></button>
+    <button class="btn btn-primary" id="adminBtn" data-i18n="admin">家庭组管理</button>
   </div>
 </header>
 
-<main class="page" id="app">
-  <!-- Notion Document Title -->
-  <div class="page-head">
-    <div class="page-title-group">
-      <div class="page-icon" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-          <rect x="4" y="3.5" width="16" height="17" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M8 9.5H16M8 13.5H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          <path d="M8 17H11.5" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </div>
-      <div>
-        <h1 class="page-h1" id="boardTitle">${safeTitle}</h1>
-        <div class="page-sub">
-          <span id="updatedLine"></span>
-          <button class="icon-refresh" id="refreshBtn" title="Refresh" aria-label="Refresh">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5V5.2H10.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Notion Callout Strip for Shared Credits Reconciliation -->
+<main class="shell" id="app">
+  <!-- Optional Single-Line Reconciliation Notice -->
   <div class="callout" id="reconcileBanner"></div>
 
-  <!-- Flat Document Summary & Properties -->
-  <section class="summary-block">
-    <div class="summary-row">
-      <div>
-        <div class="spend-label" id="heroEyebrow" data-i18n="heroSpend">今日家庭组总用量</div>
-        <div class="spend-hero-line">
-          <div class="spend-hero num" id="heroTotalUsd">0 Tokens</div>
-          <div class="spend-cap-hint num" id="heroCapContext"></div>
-        </div>
-        <div class="hero-pacing num" id="heroPacing"></div>
+  <!-- Row 1: 4 Crisp Cursor Metric Cards -->
+  <section class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span id="heroEyebrow" data-i18n="heroSpend">今日家庭组总用量</span>
+        <span class="mono" id="heroPacingReset" style="color:var(--muted)"></span>
       </div>
-      <div class="props-strip" id="heroStats"></div>
+      <div class="kpi-val-row">
+        <div class="kpi-val" id="heroTotalUsd">0 Tokens</div>
+      </div>
+      <div class="kpi-sub mono" id="heroCapContext"></div>
     </div>
 
-    <div class="ribbon-wrap">
-      <div class="ribbon-track" id="shareRibbon"></div>
-      <div class="ribbon-meta">
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span data-i18n="kpiQuota">配额状态</span>
+        <span class="mono" id="kpiSeatsBadge">0 / 6</span>
+      </div>
+      <div class="kpi-val-row" id="kpiQuotaMain"></div>
+      <div class="kpi-sub" id="kpiQuotaSub"></div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-head">
+        <span data-i18n="kpiCache">缓存命中与端侧</span>
+        <span class="mono" id="kpiClientSplit"></span>
+      </div>
+      <div class="kpi-val-row">
+        <div class="kpi-val" id="kpiCacheVal">—</div>
+      </div>
+      <div class="kpi-sub mono" id="kpiCacheSub"></div>
+    </div>
+
+    <button type="button" class="kpi-card clickable" id="creditsPropBtn">
+      <div class="kpi-head">
+        <span data-i18n="kpiCredits">共享 AI Credits</span>
+        <span style="font-size:11px;color:var(--primary)" data-i18n="manageLink">对账设置</span>
+      </div>
+      <div class="kpi-val-row">
+        <div class="kpi-val" id="kpiCreditsVal">—</div>
+      </div>
+      <div class="kpi-sub mono" id="kpiCreditsSub"></div>
+    </button>
+  </section>
+
+  <!-- Row 2: Left Member Ledger + Right Telemetry Stack -->
+  <section class="workspace-grid">
+    <div class="panel-card">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <h2 class="panel-h2" data-i18n="membersPanelTitle">家庭组成员配额与使用占比</h2>
+          <span class="panel-caption" id="rulesLine"></span>
+        </div>
+      </div>
+      <div class="ribbon-strip" id="ribbonStrip">
+        <div class="ribbon-track" id="shareRibbon"></div>
         <div class="legend-list" id="shareLegend"></div>
       </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr id="memberTableHead">
+              <th class="sortable" data-sort="active"><span data-i18n="colMember">家庭成员</span><span class="sort-ind"></span></th>
+              <th class="sortable" data-sort="cap"><span data-i18n="colCap">分配份额与进度</span><span class="sort-ind"></span></th>
+              <th class="r sortable active-sort" data-sort="usd"><span data-i18n="colUsd">使用占比</span><span class="sort-ind">↓</span></th>
+              <th class="r sortable" data-sort="tokens"><span data-i18n="colTokens">Tokens / 轮次</span><span class="sort-ind"></span></th>
+              <th data-i18n="colMix">主要模型与端</th>
+            </tr>
+          </thead>
+          <tbody id="memberRows"></tbody>
+        </table>
+      </div>
     </div>
-  </section>
 
-  <!-- Notion Database View Tabs + Clean Table -->
-  <section class="db-section">
-    <div class="db-toolbar">
-      <div class="view-tabs" id="periodTabs">
-        <button data-p="today" class="active" data-i18n="today">今日</button>
-        <button data-p="7d" data-i18n="week">近 7 天</button>
-        <button data-p="cycle" data-i18n="cycle">本周期</button>
-        <button data-p="30d" data-i18n="days30">30 天</button>
-      </div>
-      <div class="db-tools">
-        <div class="seg-pills" id="sourceFilter">
-          <button data-src="all" class="active" data-i18n="srcAll">全部</button>
-          <button data-src="desktop" data-i18n="srcIde">桌面 IDE</button>
-          <button data-src="cli">CLI</button>
+    <div class="telemetry-col">
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2 class="panel-h2" id="chartHeading" data-i18n="hourlyTitle">最近 24 小时用量占比节律</h2>
+          <div class="seg-group" id="chartModeTabs">
+            <button data-mode="hourly" class="active" data-i18n="chart24h">24 小时</button>
+            <button data-mode="daily" data-i18n="chartDaily">按日走势</button>
+          </div>
         </div>
-        <button class="btn btn-ghost btn-sm" id="exportCsvBtn">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M8 2.5V10M8 10L5 7.2M8 10L11 7.2M2.5 11.5V12.8C2.5 13.2 2.8 13.5 3.2 13.5H12.8C13.2 13.5 13.5 13.2 13.5 12.8V11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span data-i18n="exportCsv">导出 CSV</span>
-        </button>
+        <div class="panel-body">
+          <div class="svg-wrap">
+            <div class="chart-tip mono" id="chartTip"></div>
+            <svg class="svg-chart" id="hourlyChart" viewBox="0 0 560 150"></svg>
+          </div>
+        </div>
       </div>
-    </div>
-    <div class="rules-caption" id="rulesLine"></div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr id="memberTableHead">
-            <th class="sortable" data-sort="active"><span data-i18n="colMember">家庭成员</span><span class="sort-ind"></span></th>
-            <th class="sortable" data-sort="cap"><span data-i18n="colCap">分配份额与进度</span><span class="sort-ind"></span></th>
-            <th class="r sortable active-sort" data-sort="usd"><span data-i18n="colUsd">使用占比</span><span class="sort-ind">↓</span></th>
-            <th class="r sortable" data-sort="tokens"><span data-i18n="colTokens">Tokens / 轮次</span><span class="sort-ind"></span></th>
-            <th data-i18n="colMix">主要模型与端</th>
-          </tr>
-        </thead>
-        <tbody id="memberRows"></tbody>
-      </table>
-    </div>
-  </section>
 
-  <!-- Two-Column Document Insights -->
-  <section class="insights-grid">
-    <div>
-      <div class="doc-block-head">
-        <h2 class="doc-h2" id="chartHeading" data-i18n="hourlyTitle">最近 24 小时用量占比节律</h2>
-        <div class="seg-pills" id="chartModeTabs">
-          <button data-mode="hourly" class="active" data-i18n="chart24h">24 小时</button>
-          <button data-mode="daily" data-i18n="chartDaily">按日走势</button>
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2 class="panel-h2" data-i18n="modelTitle">模型使用占比</h2>
+          <span class="panel-caption" data-i18n="modelSub">按权重归一化 · 金额仅作参考</span>
         </div>
-      </div>
-      <div class="inset-box">
-        <div class="svg-wrap">
-          <div class="chart-tip num" id="chartTip"></div>
-          <svg class="svg-chart" id="hourlyChart" viewBox="0 0 600 168"></svg>
+        <div class="panel-body">
+          <div class="model-list" id="modelList"></div>
+          <div id="tokenMixBar"></div>
         </div>
-      </div>
-    </div>
-    <div>
-      <div class="doc-block-head">
-        <h2 class="doc-h2" data-i18n="modelTitle">模型使用占比</h2>
-        <span class="doc-hint" data-i18n="modelSub">按权重归一化 · 金额仅作参考</span>
-      </div>
-      <div class="inset-box">
-        <div class="model-list" id="modelList"></div>
-        <div id="tokenMixBar"></div>
       </div>
     </div>
   </section>
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="num">agy-family v0.2.2 · MIT</span>
+    <span class="mono">agy-family v0.2.3 · MIT</span>
   </footer>
 </main>
 
 <!-- Onboarding Guide Modal -->
-<div class="overlay center" id="guideOverlay">
+<div class="overlay" id="guideOverlay">
   <div class="modal-card">
     <div class="modal-head">
       <h2 data-i18n="guideTitle">30 秒加入家庭组（零隐私泄露）</h2>
@@ -1167,41 +1220,49 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   </div>
 </div>
 
-<!-- Notion Side Peek Manager Drawer -->
+<!-- Cursor Settings-Style 2-Pane Family Manager Modal -->
 <div class="overlay" id="adminOverlay">
-  <div class="peek">
-    <div class="peek-topbar">
-      <div class="peek-left">
-        <button class="btn btn-sm btn-ghost" id="closeAdmin" title="Close" style="font-size:15px;padding:2px 6px">»</button>
-        <span data-i18n="adminPanel">家庭组管理</span>
+  <div class="settings-modal">
+    <aside class="settings-sidebar">
+      <div>
+        <div class="sidebar-head">
+          <div class="sidebar-title" data-i18n="adminPanel">家庭组管理</div>
+          <div class="sidebar-sub mono" id="memberSeatsHint">Google Family · max 6</div>
+        </div>
+        <nav class="sidebar-nav" id="adminTabs">
+          <button data-tab="members" class="active"><span data-i18n="tabMembers">家庭成员</span></button>
+          <button data-tab="rules"><span data-i18n="tabRules">配额与规则</span></button>
+          <button data-tab="credits"><span data-i18n="tabCredits">共享池对账</span></button>
+          <button data-tab="audit"><span data-i18n="tabAudit">防篡改审计</span></button>
+        </nav>
       </div>
-      <button class="btn btn-sm btn-ghost" id="adminLockBtn" style="display:none" data-i18n="lock">锁定</button>
-    </div>
-
-    <div id="adminAuthBox" class="peek-body">
-      <div class="field">
-        <label data-i18n="adminKeyLbl">输入家庭组管理员密钥 (AGY_FAMILY_ADMIN_KEY)</label>
-        <input type="password" id="adminKeyInput" placeholder="Admin Key" />
+      <div>
+        <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
       </div>
-      <button class="btn btn-primary" id="adminLoginBtn" data-i18n="unlock">解锁后台</button>
-      <div id="adminAuthErr" class="msg-line" style="color:var(--danger)"></div>
-    </div>
+    </aside>
 
-    <div id="adminContent" style="display:none;flex:1;flex-direction:column;min-height:0;">
-      <div class="peek-tabs" id="adminTabs">
-        <button data-tab="members" class="active" data-i18n="tabMembers">成员</button>
-        <button data-tab="credits" data-i18n="tabCredits">共享池对账</button>
-        <button data-tab="rules" data-i18n="tabRules">规则与通知</button>
-        <button data-tab="audit" data-i18n="tabAudit">防篡改审计</button>
+    <div class="settings-main">
+      <div class="settings-topbar">
+        <span class="settings-pane-title" id="adminActiveTitle" data-i18n="adminPanel">家庭组管理</span>
+        <button class="btn btn-sm btn-ghost" id="closeAdmin" title="Close">✕</button>
       </div>
 
-      <div class="peek-body">
+      <div id="adminAuthBox" class="settings-body">
+        <div style="max-width:400px;margin:48px auto">
+          <div style="font-size:15px;font-weight:600;margin-bottom:6px" data-i18n="unlockHead">解锁家庭组管理控制台</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px" data-i18n="adminKeyLbl">输入部署时生成的管理员密钥 (AGY_FAMILY_ADMIN_KEY)</div>
+          <div class="field">
+            <input type="password" id="adminKeyInput" class="mono" placeholder="adm_..." />
+          </div>
+          <button class="btn btn-primary" id="adminLoginBtn" data-i18n="unlock">解锁控制台</button>
+          <div id="adminAuthErr" class="msg-line" style="color:var(--danger)"></div>
+        </div>
+      </div>
+
+      <div id="adminContent" class="settings-body" style="display:none">
         <!-- Tab 1: Members -->
         <div class="tab-pane active" id="pane-members">
-          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px">
-            <div class="sec-h" data-i18n="addMember" style="margin:0">添加家庭成员</div>
-            <span id="memberSeatsHint" class="num" style="font-size:12px;color:var(--ink-3)"></span>
-          </div>
+          <div class="sec-h" data-i18n="addMember">添加家庭成员</div>
           <div class="row-2">
             <div class="field"><label data-i18n="name">成员姓名 / 昵称</label><input id="newMemberName" placeholder="如：小明" /></div>
             <div class="field">
@@ -1217,69 +1278,58 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
               <label data-i18n="color">标识色</label>
               <div class="color-row">
                 <div class="color-dots" id="colorPresets">
-                  <button type="button" class="color-dot active" data-pick-color="#2383e2" style="background:#2383e2" aria-label="Notion Blue"></button>
-                  <button type="button" class="color-dot" data-pick-color="#448361" style="background:#448361" aria-label="Notion Green"></button>
-                  <button type="button" class="color-dot" data-pick-color="#d9730d" style="background:#d9730d" aria-label="Notion Orange"></button>
-                  <button type="button" class="color-dot" data-pick-color="#9065b0" style="background:#9065b0" aria-label="Notion Purple"></button>
-                  <button type="button" class="color-dot" data-pick-color="#c14c8a" style="background:#c14c8a" aria-label="Notion Pink"></button>
-                  <button type="button" class="color-dot" data-pick-color="#787774" style="background:#787774" aria-label="Notion Gray"></button>
+                  <button type="button" class="color-dot active" data-pick-color="#f54e00" style="background:#f54e00" aria-label="Cursor Orange"></button>
+                  <button type="button" class="color-dot" data-pick-color="#1f8a65" style="background:#1f8a65" aria-label="Emerald"></button>
+                  <button type="button" class="color-dot" data-pick-color="#3b7dd8" style="background:#3b7dd8" aria-label="Cobalt"></button>
+                  <button type="button" class="color-dot" data-pick-color="#8b5cf6" style="background:#8b5cf6" aria-label="Violet"></button>
+                  <button type="button" class="color-dot" data-pick-color="#c08532" style="background:#c08532" aria-label="Gold"></button>
+                  <button type="button" class="color-dot" data-pick-color="#cf2d56" style="background:#cf2d56" aria-label="Crimson"></button>
                 </div>
                 <span class="color-sep"></span>
-                <span class="color-custom" title="Custom color"><input id="newMemberColor" type="color" value="#2383e2" /></span>
+                <span class="color-custom" title="Custom color"><input id="newMemberColor" type="color" value="#f54e00" /></span>
               </div>
             </div>
             <div class="field">
               <label data-i18n="quotaPctLbl">配额比例 (%) · 留空自动均分</label>
-              <input id="newQuotaPct" type="number" min="1" max="100" step="0.5" placeholder="留空 = 自动均分剩余份额" />
+              <input id="newQuotaPct" class="mono" type="number" min="1" max="100" step="0.5" placeholder="留空 = 自动均分剩余份额" />
             </div>
+          </div>
+          <div class="field">
+            <label data-i18n="emailLbl">家庭组 Google 邮箱（选填 · 仅存 SHA-256 指纹，切其他号自动免计）</label>
+            <input id="newMemberEmail" class="mono" type="email" autocomplete="off" placeholder="如：alice@gmail.com（留空则不校验账号，服务端绝不存明文）" />
           </div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <button class="btn btn-primary" id="createMemberBtn" data-i18n="genInvite">创建成员并生成邀请码</button>
-            <span id="quotaAllocHint" class="num" style="font-size:12px;color:var(--ink-3)"></span>
+            <span id="quotaAllocHint" class="mono" style="font-size:11.5px;color:var(--muted)"></span>
             <span id="createMemberErr" style="font-size:12px;color:var(--danger)"></span>
           </div>
           <div id="newInviteOut" style="display:none" class="invite-box mono"></div>
 
-          <div class="sec-h" data-i18n="memberList">家庭组成员</div>
+          <div class="sec-h" data-i18n="memberList">已添加成员</div>
           <div id="adminMemberList"></div>
         </div>
 
-        <!-- Tab 2: Credits Reconciliation -->
-        <div class="tab-pane" id="pane-credits">
-          <div class="sec-h" data-i18n="creditsTitle">登记共享 AI Credits 当前余额</div>
-          <div class="row-2">
-            <div class="field"><label data-i18n="creditsBal">剩余 Credits</label><input id="creditsBalance" type="number" step="1" placeholder="如：12500" /></div>
-            <div class="field"><label data-i18n="creditsNote">备注</label><input id="creditsNote" placeholder="如：周日晚核对" /></div>
-          </div>
-          <button class="btn btn-primary" id="recordCreditsBtn" data-i18n="recordCredits">记录当前水位</button>
-          <div id="creditsMsg" class="msg-line" style="color:var(--good)"></div>
-
-          <div class="sec-h" data-i18n="creditsHistory">历史水位记录</div>
-          <div id="adminSnapshotsList" class="log-list"></div>
-        </div>
-
-        <!-- Tab 3: Rules & Notifications -->
+        <!-- Tab 2: Rules & Notifications -->
         <div class="tab-pane" id="pane-rules">
-          <div class="sec-h" data-i18n="rulesTitle">家庭组百分比配额与看板设置</div>
-          <div style="font-size:12px;color:var(--ink-2);background:var(--callout);border:1px solid var(--border);border-radius:6px;padding:9px 11px;margin-bottom:12px;line-height:1.55" data-i18n="rulesNote">
-            遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。看板默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作展示参考；若填写下方共享总池 Credits，还可按个人池额度百分比精准追踪。
+          <div style="font-size:12px;color:var(--body);background:var(--canvas-soft);border:1px solid var(--hairline);border-radius:var(--r-md);padding:9px 12px;margin-bottom:12px;line-height:1.5" data-i18n="rulesNote">
+            遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作参考；填写共享总池 Credits 后可追踪个人池额度百分比。
           </div>
-          <div class="field"><label data-i18n="boardNameLbl">看板名称</label><input id="setBoardTitle" /></div>
+          <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
           <div class="field">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
               <label data-i18n="poolTotalLbl" style="margin:0">月度共享总池 Credits（0 = 纯组内占比模式）</label>
               <div style="display:flex;gap:4px" id="poolPresets">
-                <button type="button" class="btn btn-sm btn-ghost" data-pool-preset="0" style="padding:1px 6px;font-size:11.5px">纯占比 (0)</button>
-                <button type="button" class="btn btn-sm btn-ghost" data-pool-preset="1000" style="padding:1px 6px;font-size:11.5px">AI Pro (1,000)</button>
-                <button type="button" class="btn btn-sm btn-ghost" data-pool-preset="25000" style="padding:1px 6px;font-size:11.5px">AI Ultra (25,000)</button>
+                <button type="button" class="btn btn-sm" data-pool-preset="0">纯占比 (0)</button>
+                <button type="button" class="btn btn-sm" data-pool-preset="1000">AI Pro (1,000)</button>
+                <button type="button" class="btn btn-sm" data-pool-preset="25000">AI Ultra (25,000)</button>
               </div>
             </div>
-            <input id="setPoolTotalCredits" type="number" min="0" step="100" placeholder="0（默认按组内使用占比核算）" />
+            <input id="setPoolTotalCredits" class="mono" type="number" min="0" step="100" placeholder="0" />
           </div>
           <div class="row-3">
-            <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" type="number" min="1" max="28" /></div>
-            <div class="field"><label data-i18n="warnPct">池预警比例 (%)</label><input id="setWarnPct" type="number" min="10" max="100" /></div>
-            <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" type="number" min="1" max="720" /></div>
+            <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" class="mono" type="number" min="1" max="28" /></div>
+            <div class="field"><label data-i18n="warnPct">池预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
+            <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" class="mono" type="number" min="1" max="720" /></div>
           </div>
           <div class="row-2">
             <div class="field">
@@ -1293,10 +1343,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
                 <option value="60">UTC+1 (中欧 CET)</option>
               </select>
             </div>
-            <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" type="number" min="1" step="1" /></div>
+            <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" class="mono" type="number" min="1" step="1" /></div>
           </div>
           <div class="row-2">
-            <div class="field"><label data-i18n="planCostLbl">月订阅总费（可选，按占比算分摊）</label><input id="setPlanCost" type="number" min="0" step="0.01" placeholder="如：249.99 或 1800" /></div>
+            <div class="field"><label data-i18n="planCostLbl">月订阅总费（可选，按占比算分摊）</label><input id="setPlanCost" class="mono" type="number" min="0" step="0.01" placeholder="如：249.99 或 1800" /></div>
             <div class="field">
               <label data-i18n="planCurLbl">费用货币</label>
               <select id="setPlanCurrency">
@@ -1308,8 +1358,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
             </div>
           </div>
           <div class="field">
-            <label data-i18n="viewKeyLbl">看板查看密码（留空则公开，新邀请码自动携带）</label>
-            <input id="setViewKey" placeholder="留空不加密" />
+            <label data-i18n="viewKeyLbl">家庭组查看密码（留空则公开，新邀请码自动携带）</label>
+            <input id="setViewKey" class="mono" placeholder="留空不加密" />
           </div>
 
           <div class="sec-h" data-i18n="notifySubhead">群通知（Webhook）</div>
@@ -1326,7 +1376,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
                 <option value="generic">Generic JSON</option>
               </select>
             </div>
-            <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" placeholder="https://..." /></div>
+            <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" class="mono" placeholder="https://..." /></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
             <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="save">保存配置</button>
@@ -1335,16 +1385,30 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
           <div id="settingsMsg" class="msg-line" style="color:var(--good)"></div>
         </div>
 
+        <!-- Tab 3: Credits Reconciliation -->
+        <div class="tab-pane" id="pane-credits">
+          <div class="sec-h" data-i18n="creditsTitle">登记家庭组共享 AI Credits 余额</div>
+          <div class="row-2">
+            <div class="field"><label data-i18n="creditsBal">剩余 Credits</label><input id="creditsBalance" class="mono" type="number" step="1" placeholder="如：12500" /></div>
+            <div class="field"><label data-i18n="creditsNote">备注</label><input id="creditsNote" placeholder="如：周日晚核对" /></div>
+          </div>
+          <button class="btn btn-primary" id="recordCreditsBtn" data-i18n="recordCredits">记录当前水位</button>
+          <div id="creditsMsg" class="msg-line" style="color:var(--good)"></div>
+
+          <div class="sec-h" data-i18n="creditsHistory">历史水位记录</div>
+          <div id="adminSnapshotsList" class="log-list"></div>
+        </div>
+
         <!-- Tab 4: Integrity Audit & Alerts -->
         <div class="tab-pane" id="pane-audit">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
             <div class="sec-h" data-i18n="integrityTitle" style="margin:0">防篡改审计与离线巡检</div>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px">
               <button class="btn btn-sm" id="checkOfflineBtn" data-i18n="checkOffline">立即检查离线</button>
               <button class="btn btn-sm btn-danger" id="clearIntegrityBtn" data-i18n="clearIntegrity">清空记录</button>
             </div>
           </div>
-          <div id="offlineCheckMsg" class="msg-line" style="margin-top:0;margin-bottom:8px;color:var(--accent)"></div>
+          <div id="offlineCheckMsg" class="msg-line" style="margin-top:0;margin-bottom:8px;color:var(--primary)"></div>
           <div id="adminIntegrityList" class="log-list"></div>
 
           <div class="sec-h" data-i18n="alertsTitle">近期通知记录</div>
@@ -1361,23 +1425,26 @@ const I18N = {
     today: '今日', week: '近 7 天', cycle: '本周期', days30: '30 天',
     srcAll: '全部', srcIde: '桌面 IDE', chart24h: '24 小时', chartDaily: '按日走势',
     planCostLbl: '月订阅总费（可选，按占比算分摊）', planCurLbl: '费用货币',
-    guideBtn: '加入指南', admin: '家庭组管理', exportCsv: '导出 CSV', lock: '锁定',
-    heroSpend: '家庭组总用量',
+    guideBtn: '加入指南', admin: '家庭组管理', exportCsv: '导出 CSV', lock: '锁定退出',
+    heroSpend: '家庭组总用量', kpiQuota: '配额状态', kpiCache: '缓存命中与端侧', kpiCredits: '共享 AI Credits', manageLink: '对账设置',
+    membersPanelTitle: '家庭组成员配额与使用占比',
     colMember: '家庭成员', colCap: '分配份额与进度', colUsd: '使用占比', colTokens: 'Tokens / 轮次', colMix: '主要模型与端',
-    hourlyTitle: '最近 24 小时用量占比节律', hourlySub: '观察高峰，自然错峰',
+    hourlyTitle: '最近 24 小时用量占比节律',
     modelTitle: '模型使用占比', modelSub: '按权重归一化 · 金额仅作参考',
     privacyNote: '隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。',
     ok: '份额内', warn: '略超份额', over: '超出份额', online: '在线', offline: '离线', never: '尚未同步',
-    adminPanel: '家庭组管理', adminKeyLbl: '输入家庭组管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁后台',
-    tabMembers: '家庭成员', tabCredits: '共享池对账', tabRules: '规则与通知', tabAudit: '防篡改审计',
+    adminPanel: '家庭组管理', unlockHead: '解锁家庭组管理控制台',
+    adminKeyLbl: '输入部署时生成的管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁控制台',
+    tabMembers: '家庭成员', tabCredits: '共享池对账', tabRules: '配额与规则', tabAudit: '防篡改审计',
     addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '家庭组管理员',
     roleManagerShort: '管理员', color: '标识色',
     quotaPctLbl: '配额比例 (%) · 留空自动均分',
-    genInvite: '创建成员并生成邀请码', memberList: '家庭组成员',
+    emailLbl: '家庭组 Google 邮箱（选填 · 仅存 SHA-256 指纹，切其他号自动免计）',
+    acctVerified: '✓ 家庭组号', acctMismatch: '非家庭组号 · 免计', acctPending: '待核验',
+    genInvite: '创建成员并生成邀请码', memberList: '已添加成员',
     creditsTitle: '登记家庭组共享 AI Credits 余额', creditsBal: '剩余 Credits', creditsNote: '备注',
     recordCredits: '记录当前水位', creditsHistory: '历史水位记录',
-    rulesTitle: '家庭组百分比配额与看板设置',
-    rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。看板默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作展示参考；若填写下方共享总池 Credits，还可按个人池额度百分比精准追踪。',
+    rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作参考；填写共享总池 Credits 后可追踪个人池额度百分比。',
     boardNameLbl: '家庭组看板名称',
     poolTotalLbl: '月度共享总池 Credits（0 = 纯组内占比模式）',
     resetDay: '月度重置日', warnPct: '池预警比例 (%)', offlineHrs: '离线判定 (h)',
@@ -1394,24 +1461,27 @@ const I18N = {
   en: {
     today: 'Today', week: '7 days', cycle: 'Cycle', days30: '30 days',
     srcAll: 'All', srcIde: 'IDE', chart24h: '24h', chartDaily: 'Daily',
-    planCostLbl: 'Monthly plan cost (optional, split by usage %)', planCurLbl: 'Currency',
+    planCostLbl: 'Monthly plan cost (optional, split by %)', planCurLbl: 'Currency',
     guideBtn: 'How to join', admin: 'Manage family', exportCsv: 'Export CSV', lock: 'Lock',
-    heroSpend: 'Family group total usage',
+    heroSpend: 'Family group usage', kpiQuota: 'Quota status', kpiCache: 'Cache & clients', kpiCredits: 'Shared Credits', manageLink: 'Reconcile',
+    membersPanelTitle: 'Family members & quota shares',
     colMember: 'Family member', colCap: 'Quota & progress', colUsd: 'Usage share', colTokens: 'Tokens / steps', colMix: 'Primary model & client',
-    hourlyTitle: '24-hour usage share rhythm', hourlySub: 'Spot peak windows to stagger usage',
+    hourlyTitle: '24-hour usage share rhythm',
     modelTitle: 'Model usage share', modelSub: 'Weighted share · USD as reference only',
     privacyNote: 'Privacy guarantee: clients read only numeric SQLite stats — zero prompts, code, paths, or Google tokens leave your device.',
     ok: 'Balanced', warn: 'Above share', over: 'Over share', online: 'Online', offline: 'Offline', never: 'No sync yet',
-    adminPanel: 'Family group manager', adminKeyLbl: 'Family manager key (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock',
-    tabMembers: 'Members', tabCredits: 'Credits', tabRules: 'Rules', tabAudit: 'Audit',
+    adminPanel: 'Family manager', unlockHead: 'Unlock Family Group Console',
+    adminKeyLbl: 'Enter your manager secret (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock console',
+    tabMembers: 'Members', tabCredits: 'Credits sync', tabRules: 'Quotas & rules', tabAudit: 'Integrity audit',
     addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Family manager',
     roleManagerShort: 'Manager', color: 'Color',
     quotaPctLbl: 'Quota share (%) · blank = auto-equal',
-    genInvite: 'Add member & generate invite', memberList: 'Family members',
+    emailLbl: 'Family Google email (optional · SHA-256 only, skips non-family accounts)',
+    acctVerified: '✓ Family acct', acctMismatch: 'Other acct · paused', acctPending: 'Acct pending',
+    genInvite: 'Add member & generate invite', memberList: 'Current members',
     creditsTitle: 'Record shared AI Credits balance', creditsBal: 'Current balance', creditsNote: 'Note',
     recordCredits: 'Record balance', creditsHistory: 'Balance history',
-    rulesTitle: 'Family percentage quota & settings',
-    rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 manager + 5 members). Shares and quotas are evaluated in percentages (%), with USD shown as secondary reference only. Optionally set monthly pool Credits to track exact pool slice progress.',
+    rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 manager + 5 members). Shares and quotas are evaluated in percentages (%), with USD shown as secondary reference only.',
     boardNameLbl: 'Board title',
     poolTotalLbl: 'Monthly shared pool Credits (0 = relative share mode)',
     resetDay: 'Billing reset day', warnPct: 'Pool warn %', offlineHrs: 'Offline hours',
@@ -1442,7 +1512,9 @@ let latestInviteUri = '';
 let adminMembersCache = [];
 let lastBoardMembers = {};
 let pendingAdminTab = '';
-const NOTION_MODEL_COLORS = ['#2383e2', '#448361', '#d9730d', '#9065b0', '#c14c8a', '#787774'];
+let currentAdminTab = 'members';
+// Cursor DESIGN.md signature AI-timeline pastel palette for in-product visualizations
+const CURSOR_TIMELINE_COLORS = ['#dfa88f', '#9fc9a2', '#9fbbe0', '#c0a8dd', '#c08532', '#a09c92'];
 
 const searchParams = new URLSearchParams(location.search);
 const searchKey = searchParams.get('key');
@@ -1469,8 +1541,8 @@ function applyTheme() {
   const tb = document.getElementById('themeBtn');
   if (tb) {
     tb.innerHTML = theme === 'dark'
-      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8V5M12 19V21.2M4.8 4.8L6.4 6.4M17.6 17.6L19.2 19.2M2.8 12H5M19 12H21.2M4.8 19.2L6.4 17.6M17.6 6.4L19.2 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
-      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8A8.5 8.5 0 1 0 20.2 14.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8V5M12 19V21.2M4.8 4.8L6.4 6.4M17.6 17.6L19.2 19.2M2.8 12H5M19 12H21.2M4.8 19.2L6.4 17.6M17.6 6.4L19.2 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 14.5A8.2 8.2 0 0 1 9.5 3.8A8.5 8.5 0 1 0 20.2 14.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
   }
 }
 applyTheme();
@@ -1518,12 +1590,19 @@ async function copyText(str) {
   document.body.removeChild(ta);
 }
 
+function updateAdminHeaderTitle() {
+  const map = { members: 'tabMembers', rules: 'tabRules', credits: 'tabCredits', audit: 'tabAudit' };
+  const el = document.getElementById('adminActiveTitle');
+  if (el) el.textContent = adminKey ? t(map[currentAdminTab] || 'adminPanel') : t('adminPanel');
+}
+
 function applyI18n() {
   document.getElementById('langBtn').textContent = lang === 'zh' ? 'EN' : '中文';
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const k = el.getAttribute('data-i18n');
     if (I18N[lang][k]) el.textContent = I18N[lang][k];
   });
+  updateAdminHeaderTitle();
   renderGuideBody();
 }
 
@@ -1533,27 +1612,26 @@ function renderGuideBody() {
   if (lang === 'zh') {
     el.innerHTML =
       '<div class="guide-card"><strong>一行命令接入（推荐 · Windows / macOS / Linux · IDE 与 CLI 通用）</strong>' +
-      '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">只需运行家庭组管理员发来的 1 行接入命令（需 Node.js ≥ 22.13），会自动安装轻量 CLI、开启后台心跳，并在 <strong>Antigravity IDE 与 agy CLI 对话框里注册 <code>/family</code> 零 Token 指令</strong>：</div>' +
+      '<div style="color:var(--body);margin-top:6px;line-height:1.6">运行家庭组管理员发来的 1 行接入命令（需 Node.js ≥ 22.13），自动安装轻量 CLI、开启后台心跳，并在 <strong>Antigravity IDE 与 agy CLI 对话框里注册 <code>/family</code> 零 Token 指令</strong>：</div>' +
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
-      '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">装好后随时在 IDE 或 CLI 对话框输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗，且每轮对话结束自动后台增量同步）。macOS / Linux 也支持 <code>curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "邀请码"</code>。</div></div>' +
+      '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">随时在对话框输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗）。</div></div>' +
       '<div class="guide-card"><strong>备选：桌面版 IDE 扩展（适合未安装 Node.js 的成员）</strong>' +
-      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.7">' +
+      '<ol style="margin:6px 0 0 18px;color:var(--body);line-height:1.65">' +
       '<li>从 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> 下载 <code>agy-family-*.vsix</code> 并拖入扩展面板；</li>' +
-      '<li>点击管理员发来的「IDE 扩展链接」，或点状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
+      '<li>点击管理员发来的「IDE 扩展链接」，或点右下角状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
       '</ol></div>' +
-      '<div style="font-size:12px;color:var(--ink-3)">隐私边界：客户端仅只读扫描本机 SQLite 数值统计（小时桶/模型/Token），绝不上传 Prompt、代码、路径或 Google 凭据；随时可执行 <code>/family audit</code> 逐字节核验。</div>';
+      '<div style="font-size:11.5px;color:var(--muted)">隐私边界：仅只读扫描本机 SQLite 数值统计（小时桶/模型/Token），绝不上传 Prompt、代码、路径或凭据；随时可执行 <code>/family audit</code> 核验。</div>';
   } else {
     el.innerHTML =
       '<div class="guide-card"><strong>One-Line Setup (Recommended · Windows / macOS / Linux · IDE &amp; CLI)</strong>' +
-      '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">Paste the 1-line command from your family manager (requires Node.js ≥ 22.13). It installs the zero-dep CLI, enables background sync, and registers the zero-token <code>/family</code> slash command in both <strong>Antigravity IDE and agy CLI</strong>:</div>' +
+      '<div style="color:var(--body);margin-top:6px;line-height:1.6">Paste the 1-line command from your family manager (requires Node.js ≥ 22.13) to install the CLI, enable background sync, and register <code>/family</code> in both <strong>Antigravity IDE and agy CLI</strong>:</div>' +
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
-      '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family sync</code>, or <code>/family audit</code> in chat anytime (0 tokens), with automatic background delta sync after every turn.</div></div>' +
+      '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family sync</code>, or <code>/family audit</code> anytime with 0 tokens.</div></div>' +
       '<div class="guide-card"><strong>Optional: Desktop IDE Extension (No Node.js required)</strong>' +
-      '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.7">' +
+      '<ol style="margin:6px 0 0 18px;color:var(--body);line-height:1.65">' +
       '<li>Download <code>agy-family-*.vsix</code> from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> and drag it into Extensions;</li>' +
       '<li>Click your manager&#39;s 1-click IDE link, or paste your <code>agyfam://join?d=...</code> invite code from the status bar.</li>' +
-      '</ol></div>' +
-      '<div style="font-size:12px;color:var(--ink-3)">Privacy guarantee: only numeric SQLite step metadata is read locally. Run <code>/family audit</code> anytime to inspect the exact raw JSON payload.</div>';
+      '</ol></div>';
   }
 }
 
@@ -1567,10 +1645,10 @@ async function fetchBoard() {
     if (res.status === 401 || res.status === 429) {
       const errJson = await res.json().catch(() => ({}));
       document.getElementById('app').innerHTML =
-        '<div class="gate"><h2 style="font-size:16.5px;font-weight:650">' + esc(lang === 'zh' ? '需要家庭组查看密码' : 'Family group view key required') +
-        '</h2><p style="color:var(--ink-2);font-size:13px;margin:8px 0 14px">' +
+        '<div class="gate"><h2 style="font-size:16px;font-weight:600">' + esc(lang === 'zh' ? '需要家庭组查看密码' : 'Family group view key required') +
+        '</h2><p style="color:var(--body);font-size:12.5px;margin:8px 0 14px">' +
         esc(res.status === 429 ? (errJson.error || 'Too many attempts, please retry shortly.') : (lang === 'zh' ? '该家庭组看板已开启查看密码保护。' : 'This board is protected by a shared view key.')) +
-        '</p><div class="field"><input id="vk" type="password" placeholder="View Key" /></div>' +
+        '</p><div class="field"><input id="vk" type="password" class="mono" placeholder="View Key" /></div>' +
         '<button class="btn btn-primary" id="vkSubmit">' + esc(lang === 'zh' ? '进入看板' : 'Continue') + '</button></div>';
       document.getElementById('vkSubmit').addEventListener('click', () => {
         const v = document.getElementById('vk').value.trim();
@@ -1615,12 +1693,12 @@ function renderActivityChart(d) {
     return;
   }
 
-  const W = 600;
-  const H = 168;
-  const padL = 42;
+  const W = 560;
+  const H = 150;
+  const padL = 38;
   const padR = 8;
-  const padT = 16;
-  const padB = 24;
+  const padT = 12;
+  const padB = 22;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const sumUsd = list.reduce((acc, x) => acc + (Number(x.usd) || 0), 0);
@@ -1630,7 +1708,7 @@ function renderActivityChart(d) {
   const maxPct = Math.min(100, Math.ceil(rawMaxPct / stepUnit) * stepUnit);
   const offsetMs = (d.rules?.timezoneOffsetMin || 0) * 60000;
   const slotW = plotW / list.length;
-  const barW = Math.max(6, Math.min(34, slotW - (list.length > 16 ? 4 : 10)));
+  const barW = Math.max(5, Math.min(28, slotW - (list.length > 16 ? 4 : 9)));
   const tickStep = list.length <= 8 ? 1 : list.length <= 16 ? 2 : list.length <= 24 ? 4 : 5;
 
   const parts = [];
@@ -1638,8 +1716,8 @@ function renderActivityChart(d) {
     const y = padT + plotH * (1 - ratio);
     const val = maxPct * ratio;
     const lbl = val === 0 ? '0%' : (Number.isInteger(val) ? val : val.toFixed(1)) + '%';
-    parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + (ratio === 0 ? 'var(--border-strong)' : 'var(--border)') + '" stroke-width="1" ' + (ratio > 0 ? 'stroke-dasharray="2 3"' : '') + '/>');
-    parts.push('<text x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="var(--ink-3)">' + esc(lbl) + '</text>');
+    parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + (ratio === 0 ? 'var(--hairline-strong)' : 'var(--hairline)') + '" stroke-width="1" ' + (ratio > 0 ? 'stroke-dasharray="2 3"' : '') + '/>');
+    parts.push('<text x="' + (padL - 6) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" font-family="var(--font-mono)" font-size="10" fill="var(--muted)">' + esc(lbl) + '</text>');
   });
 
   list.forEach((item, i) => {
@@ -1650,16 +1728,16 @@ function renderActivityChart(d) {
     const lbl = isDaily
       ? item.label
       : String(new Date(item.hourMs + offsetMs).getUTCHours()).padStart(2, '0') + ':00';
-    const fill = item.usd > 0 ? 'var(--accent)' : 'var(--track)';
-    const opacity = item.usd > 0 ? '0.82' : '1';
+    const fill = item.usd > 0 ? 'var(--ink)' : 'var(--surface-strong)';
+    const opacity = item.usd > 0 ? '0.84' : '1';
     parts.push(
       '<g class="h-bar-g" data-lbl="' + esc(lbl) + '" data-pct="' + pctVal + '" data-usd="' + item.usd + '" data-tok="' + item.tokens + '" data-steps="' + item.steps + '">' +
         '<rect x="' + (padL + i * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:pointer"/>' +
-        '<rect class="h-bar-rect" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2.5" fill="' + fill + '" fill-opacity="' + opacity + '"/>' +
+        '<rect class="h-bar-rect" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + fill + '" fill-opacity="' + opacity + '"/>' +
       '</g>'
     );
     if (i % tickStep === 0 || i === list.length - 1) {
-      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10.5" fill="var(--ink-3)">' + esc(lbl) + '</text>');
+      parts.push('<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--muted)">' + esc(lbl) + '</text>');
     }
   });
 
@@ -1672,7 +1750,7 @@ function renderActivityChart(d) {
     const usd = Number(g.getAttribute('data-usd') || 0);
     const tok = Number(g.getAttribute('data-tok') || 0);
     const st = Number(g.getAttribute('data-steps') || 0);
-    tip.textContent = lbl + ' · ' + fmtPct(pct, usd) + ' (' + fmtTok(tok) + ' tok, ' + st + (lang === 'zh' ? ' 轮 · 参考 ' : ' steps · ref ') + fmtUsd(usd) + ')';
+    tip.textContent = lbl + ' · ' + fmtPct(pct, usd) + ' · ' + fmtTok(tok) + ' tok · ' + st + (lang === 'zh' ? ' 轮 (参考 ' : ' steps (ref ') + fmtUsd(usd) + ')';
     tip.classList.add('show');
   };
   svg.onmouseleave = () => tip.classList.remove('show');
@@ -1681,7 +1759,7 @@ function renderActivityChart(d) {
 async function loadMemberDetail(memberId) {
   const box = document.getElementById('detail-cell-' + memberId);
   if (!box) return;
-  box.innerHTML = '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '加载明细中...' : 'Loading details...') + '</div>';
+  box.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '加载明细中...' : 'Loading details...') + '</div>';
   const qs = new URLSearchParams({ period });
   try {
     const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders() });
@@ -1698,86 +1776,80 @@ async function loadMemberDetail(memberId) {
       const st = w.quotaStatus || 'ok';
       const barPct = Math.min(100, Number(w.quotaUsedPct) || 0);
       const rightTxt = isPoolMode
-        ? '<strong style="color:var(--ink)">' + (w.quotaUsedPct || 0) + '%</strong> <span style="color:var(--ink-3)">/ ' + (lang === 'zh' ? '份额 ' : 'quota ') + quotaPct + '% (' + (lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(usedUsd) + ')</span>'
-        : '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--ink-3)">/ ' + (lang === 'zh' ? '份额 ' : 'quota ') + quotaPct + '% (' + (lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(usedUsd) + ')</span>';
-      return '<div style="margin-bottom:9px">' +
-        '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px">' +
-          '<span style="color:var(--ink-2)">' + esc(lbl) + '</span>' +
-          '<span class="num">' + rightTxt + '</span>' +
+        ? '<strong style="color:var(--ink)">' + (w.quotaUsedPct || 0) + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% (' + fmtUsd(usedUsd) + ')</span>'
+        : '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% (' + fmtUsd(usedUsd) + ')</span>';
+      return '<div style="margin-bottom:7px">' +
+        '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px">' +
+          '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
+          '<span class="mono">' + rightTxt + '</span>' +
         '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(st) + '" style="width:' + barPct + '%"></div></div>' +
       '</div>';
     };
 
     const cacheBox =
-      '<div class="detail-sub-box num">' +
-        '<div style="display:flex;justify-content:space-between;margin-bottom:3px">' +
-          '<span>' + (lang === 'zh' ? '缓存命中率' : 'Cache hit rate') + '</span>' +
+      '<div class="detail-sub-box mono">' +
+        '<div style="display:flex;justify-content:space-between;margin-bottom:2px">' +
+          '<span>' + (lang === 'zh' ? '缓存命中率' : 'Cache hit') + '</span>' +
           '<strong style="color:var(--good)">' + (tb.cacheHitPct || 0) + '%</strong>' +
         '</div>' +
-        '<div style="color:var(--ink-3)">In ' + fmtTok(tb.inputTokens) + ' · Out ' + fmtTok(tb.outputTokens) + ' · Cache ' + fmtTok(tb.cacheReadTokens) +
-          (tb.cacheSavedUsd > 0 ? ' · ' + (lang === 'zh' ? '省约参考 ' : 'saved ref ') + fmtUsd(tb.cacheSavedUsd) : '') +
-        '</div>' +
+        '<div style="color:var(--muted)">In ' + fmtTok(tb.inputTokens) + ' · Out ' + fmtTok(tb.outputTokens) + ' · Cache ' + fmtTok(tb.cacheReadTokens) + '</div>' +
       '</div>';
 
-    const mColor = (lastBoardMembers[memberId] && lastBoardMembers[memberId].color) || 'var(--accent)';
+    const mColor = (lastBoardMembers[memberId] && lastBoardMembers[memberId].color) || 'var(--primary)';
     const maxD = Math.max(0.01, ...(d.daily7d || []).map((x) => x.usd));
     const bars7d = (d.daily7d || []).map((x) =>
       '<div class="mini-col" title="' + esc(x.label) + ' · ' + fmtPct(x.sharePct || 0, x.usd) + ' (' + (x.steps || 0) + (lang === 'zh' ? ' 轮 · 参考 ' : ' steps · ref ') + fmtUsd(x.usd) + ')">' +
-        '<div class="mini-bar" style="height:' + (x.usd > 0 ? Math.max(8, Math.round((x.usd / maxD) * 100)) : 4) + '%;background:' + (x.usd > 0 ? esc(mColor) : 'var(--track)') + ';opacity:' + (x.usd > 0 ? '0.85' : '1') + '"></div>' +
-        '<span class="mini-lbl num">' + esc(x.label.slice(3)) + '</span>' +
+        '<div class="mini-bar" style="height:' + (x.usd > 0 ? Math.max(8, Math.round((x.usd / maxD) * 100)) : 4) + '%;background:' + (x.usd > 0 ? esc(mColor) : 'var(--surface-strong)') + '"></div>' +
+        '<span class="mini-lbl mono">' + esc(x.label.slice(3)) + '</span>' +
       '</div>'
     ).join('');
 
     const devRows = (d.devices || []).length
-      ? '<div class="dev-list">' + d.devices.slice(0, 4).map((dev) => {
+      ? '<div class="dev-list">' + d.devices.slice(0, 3).map((dev) => {
           const shortId = '#' + String(dev.deviceId || '').slice(-4);
-          return '<div class="dev-row num">' +
-            '<span class="mono" style="color:var(--ink-2)">' + esc(shortId) + ' · ' + fmtPct(dev.sharePct || 0, dev.totalUsd) + ' (' + fmtTok(dev.tokens || 0) + ' tok)</span>' +
-            '<span style="color:var(--ink-3)">' + esc(fmtAgo(dev.lastUpdatedAt)) + '</span>' +
+          return '<div class="dev-row mono">' +
+            '<span>' + esc(shortId) + ' · ' + fmtPct(dev.sharePct || 0, dev.totalUsd) + ' (' + fmtTok(dev.tokens || 0) + ')</span>' +
+            '<span style="color:var(--muted)">' + esc(fmtAgo(dev.lastUpdatedAt)) + '</span>' +
           '</div>';
         }).join('') + '</div>'
       : '';
 
-    const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Unmapped model enum priced at conservative fallback rate';
+    const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
     const modRows = (d.modelBreakdown || []).length
-      ? d.modelBreakdown.slice(0, 6).map((m, i) =>
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;margin-bottom:7px">' +
-            '<span class="model-name" style="font-size:12.5px"><span class="dot" style="width:6px;height:6px;background:' + NOTION_MODEL_COLORS[i % NOTION_MODEL_COLORS.length] + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est.</span>' : '') + '</span>' +
-            '<span class="num"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--ink-3)">(' + fmtUsd(m.usd) + ')</span></span>' +
+      ? d.modelBreakdown.slice(0, 5).map((m, i) =>
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;margin-bottom:5px">' +
+            '<span class="model-name"><span class="dot" style="width:6px;height:6px;background:' + CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length] + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
+            '<span class="mono"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
           '</div>'
         ).join('')
-      : '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '该窗口暂无记录' : 'No usage in this window') + '</div>';
+      : '<div style="font-size:11.5px;color:var(--muted)">' + (lang === 'zh' ? '暂无记录' : 'No usage') + '</div>';
 
     const auditNote = (d.recentIntegrityEvents || []).length
-      ? '<div class="detail-sub-box" style="color:var(--danger)">' +
-          esc(lang === 'zh' ? '近期审计提醒：' : 'Recent audit flag: ') + esc(d.recentIntegrityEvents[0].summary) +
-        '</div>'
+      ? '<div class="detail-sub-box" style="color:var(--danger)">' + esc(d.recentIntegrityEvents[0].summary) + '</div>'
       : '';
 
-    const srcIdePct = d.sources?.desktopPct || 0;
-    const srcCliPct = d.sources?.cliPct || 0;
     const srcSummary = (d.sources?.desktopUsd > 0 || d.sources?.cliUsd > 0)
-      ? (lang === 'zh' ? '桌面 ' : 'IDE ') + srcIdePct + '% / CLI ' + srcCliPct + '% · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' devices')
-      : (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' devices');
+      ? (lang === 'zh' ? '桌面 ' : 'IDE ') + (d.sources?.desktopPct || 0) + '% / CLI ' + (d.sources?.cliPct || 0) + '% · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev')
+      : (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev');
 
     box.innerHTML =
       '<div class="detail-grid">' +
-        '<div class="detail-col"><h4>' + (lang === 'zh' ? '多窗口占比与缓存效率' : 'Window shares & cache efficiency') + '</h4>' +
+        '<div class="detail-col"><h4>' + (lang === 'zh' ? '多窗口占比与缓存' : 'Window shares & cache') + '</h4>' +
           shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
           shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
           shareWinItem(lang === 'zh' ? '本周期' : 'Cycle', q.cycle, caps.cycleUsedUsd) +
           cacheBox +
         '</div>' +
-        '<div class="detail-col"><h4>' + (lang === 'zh' ? '近 7 天走势与设备占比' : '7-day trend & devices') + '</h4>' +
+        '<div class="detail-col"><h4>' + (lang === 'zh' ? '近 7 天走势与设备' : '7-day trend & devices') + '</h4>' +
           '<div class="mini-bars">' + bars7d + '</div>' +
-          '<div style="font-size:12px;color:var(--ink-3);margin-top:9px" class="num">' + esc(srcSummary) + '</div>' +
+          '<div style="font-size:11px;color:var(--muted);margin-top:6px" class="mono">' + esc(srcSummary) + '</div>' +
           devRows +
         '</div>' +
         '<div class="detail-col"><h4>' + (lang === 'zh' ? '模型使用占比' : 'Model share') + '</h4>' + modRows + auditNote + '</div>' +
       '</div>';
   } catch (e) {
-    box.innerHTML = '<div style="font-size:12.5px;color:var(--danger)">' + esc(e.message) + '</div>';
+    box.innerHTML = '<div style="font-size:12px;color:var(--danger)">' + esc(e.message) + '</div>';
   }
 }
 
@@ -1819,20 +1891,23 @@ function syncSortHeaders() {
 function renderMemberRows(d) {
   syncSortHeaders();
   const tbody = document.getElementById('memberRows');
+  const ribbonStrip = document.getElementById('ribbonStrip');
   const hasPlanSplit = Number(d.rules?.monthlyPlanCost || 0) > 0;
   const planCur = d.rules?.monthlyPlanCurrency || 'USD';
-  const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Unmapped model enum priced at conservative fallback rate';
+  const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
 
   if (!d.members || d.members.length === 0) {
+    if (ribbonStrip) ribbonStrip.style.display = 'none';
     tbody.innerHTML =
       '<tr><td colspan="5" style="border-bottom:none;padding:0">' +
-      '<div class="empty-box">' +
-        '<h3>' + esc(lang === 'zh' ? '3 步开启你的 Google 家庭组透明账本' : 'Set up your Google Family Group board in 3 steps') + '</h3>' +
+      '<div class="empty-pane">' +
+        '<h3>' + esc(lang === 'zh' ? '3 步开启你的 Google 家庭组透明看板' : 'Set up your Google Family Group board in 3 steps') + '</h3>' +
         '<ol class="empty-steps">' +
-          '<li>1. ' + esc(lang === 'zh' ? '点下方按钮解锁「家庭组管理」（输入 AGY_FAMILY_ADMIN_KEY）' : 'Unlock Family Group Manager below using AGY_FAMILY_ADMIN_KEY') + '</li>' +
-          '<li>2. ' + esc(lang === 'zh' ? '添加家庭成员（最多 6 人：1 位管理员 + 5 位成员），复制一行接入命令发给成员' : 'Add up to 6 family members (1 manager + 5 members) and share each 1-line setup command') + '</li>' +
-          '<li>3. ' + esc(lang === 'zh' ? '成员粘贴回车即可在 IDE 与 CLI 中通用 /family 指令，仅上报脱敏数值统计' : 'Members paste and run once — /family works in both IDE & CLI with zero privacy leak') + '</li>' +
+          '<li>1. ' + esc(lang === 'zh' ? '点击右上角或下方「家庭组管理」，输入管理员密钥解锁控制台' : 'Click Manage family and unlock with AGY_FAMILY_ADMIN_KEY') + '</li>' +
+          '<li>2. ' + esc(lang === 'zh' ? '添加家庭成员（最多 6 人：1 位管理员 + 5 位成员，配额比例留空自动均分）' : 'Add up to 6 members (leave quota blank for automatic equal split)') + '</li>' +
+          '<li>3. ' + esc(lang === 'zh' ? '复制一行接入命令发给成员，粘贴执行后 IDE 与 CLI 自动同步并启用 /family' : 'Send each member their 1-line command to sync IDE & CLI automatically') + '</li>' +
         '</ol>' +
+        '<div class="empty-code mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn btn-primary" id="emptyOpenAdminBtn">' + esc(lang === 'zh' ? '打开家庭组管理，添加成员' : 'Open Family Manager') + '</button>' +
           '<button class="btn" id="emptyOpenGuideBtn">' + esc(t('guideBtn')) + '</button>' +
@@ -1843,10 +1918,12 @@ function renderMemberRows(d) {
     return;
   }
 
-  const triSvg = '<svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1.8L7.8 5L3 8.2V1.8Z"/></svg>';
+  if (ribbonStrip) ribbonStrip.style.display = 'block';
+  const triSvg = '<svg width="8" height="8" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1.8L7.8 5L3 8.2V1.8Z"/></svg>';
   const sorted = getSortedMembers(d.members);
   const isPoolMode = d.summary?.quotaMode === 'pool';
   const memberCount = Number(d.summary?.memberCount) || sorted.length || 1;
+
   tbody.innerHTML = sorted.map((m) => {
     const qStatus = m.quotaStatus || 'ok';
     const qPct = m.quotaPct ?? 100;
@@ -1857,62 +1934,61 @@ function renderMemberRows(d) {
     const isExpanded = expandedMemberId === m.id;
     const isMe = Boolean(myMemberId && m.id === myMemberId);
     const roleTag = m.role === 'manager' ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '';
-    const meTag = isMe ? '<span class="ntag ntag-blue">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
+    const meTag = isMe ? '<span class="ntag ntag-me">' + (lang === 'zh' ? '我' : 'You') + '</span>' : '';
     const statusTag = qStatus === 'over'
       ? '<span class="ntag ntag-over">' + esc(t('over')) + '</span>'
       : qStatus === 'warn'
         ? '<span class="ntag ntag-warn">' + esc(t('warn')) + '</span>'
         : '';
     const integrityTag = m.integrityFlags7d > 0
-      ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到上报回退或本地库减少，服务端已保留高水位' : 'Rollback or DB shrink detected in last 7d; high-water preserved') + '">' + (lang === 'zh' ? '审计异常 ' : 'Audit ') + m.integrityFlags7d + '</span>'
+      ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '检测到回退异常，服务端已锁定高水位' : 'Rollback blocked by high-water lock') + '">' + (lang === 'zh' ? '审计 ' : 'Audit ') + m.integrityFlags7d + '</span>'
       : '';
+    const acctTag = m.accountStatus === 'verified'
+      ? '<span class="ntag ntag-good" title="' + esc(lang === 'zh' ? 'SHA-256 指纹已核验为家庭组绑定邮箱' : 'Verified Google Family email SHA-256') + '">' + esc(t('acctVerified')) + '</span>'
+      : m.accountStatus === 'mismatch'
+        ? '<span class="ntag ntag-warn" title="' + esc(lang === 'zh' ? '当前已切换到其他 Google 账号，期间用量自动免计' : 'Switched to a non-family Google account; usage excluded') + '">' + esc(t('acctMismatch')) + '</span>'
+        : m.accountStatus === 'unknown'
+          ? '<span class="ntag ntag-gray" title="' + esc(lang === 'zh' ? '已绑定邮箱指纹，等待客户端下次同步核验' : 'Email bound; awaiting next client sync') + '">' + esc(t('acctPending')) + '</span>'
+          : '';
 
-    const quotaModeHint = m.isAutoQuota
-      ? (lang === 'zh' ? '均分' : 'equal')
-      : (lang === 'zh' ? '自定义' : 'custom');
+    const quotaSuffix = m.isAutoQuota ? '' : (lang === 'zh' ? ' (指定)' : ' (pin)');
     let meterLeft = '';
     let meterRight = '';
     if (isPoolMode) {
-      meterLeft = '<span class="meter-pct num ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + qUsed + '%</span>';
-      meterRight = '<span class="meter-cap num">' + (lang === 'zh' ? '份额 ' : 'Quota ') + qPct + '% (' + esc(quotaModeHint) + ')</span>';
+      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + qUsed + '%</span>';
+      meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '份额 ' : '') + qPct + '%' + esc(quotaSuffix) + '</span>';
     } else if (memberCount <= 1) {
-      meterLeft = '<span class="meter-pct num" style="color:var(--good)">' + (lang === 'zh' ? '份额 100%' : 'Quota 100%') + '</span>';
-      meterRight = '<span class="meter-cap num">' + (lang === 'zh' ? '单成员独享' : 'Solo member') + '</span>';
+      meterLeft = '<span class="meter-pct mono" style="color:var(--good)">' + (lang === 'zh' ? '份额 100%' : '100%') + '</span>';
+      meterRight = '<span class="meter-cap">' + (lang === 'zh' ? '单成员独享' : 'Solo') + '</span>';
     } else {
-      meterLeft = '<span class="meter-pct num ' + esc(qStatus) + '">' + (m.usedUsd > 0 ? (lang === 'zh' ? '相对 ' : 'Rel ') + qUsed + '%' : '0%') + '</span>';
-      meterRight = '<span class="meter-cap num">' + (lang === 'zh' ? '份额 ' : 'Quota ') + qPct + '% (' + esc(quotaModeHint) + ')</span>';
+      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (m.usedUsd > 0 ? (lang === 'zh' ? '相对 ' : 'Rel ') + qUsed + '%' : '0%') + '</span>';
+      meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '份额 ' : '') + qPct + '%' + esc(quotaSuffix) + '</span>';
     }
 
     const topMod = m.topModels && m.topModels[0];
     const primaryModel = topMod
       ? esc(topMod.model) +
-        (topMod.sharePct !== undefined && m.topModels.length > 1 ? ' <span class="num" style="color:var(--ink-3);font-weight:400">' + topMod.sharePct + '%</span>' : '') +
-        (topMod.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est.</span>' : '')
-      : '<span style="color:var(--ink-3)">—</span>';
+        (topMod.sharePct !== undefined && m.topModels.length > 1 ? ' <span class="mono" style="color:var(--muted);font-weight:400">' + topMod.sharePct + '%</span>' : '') +
+        (topMod.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '')
+      : '<span style="color:var(--muted)">—</span>';
 
     const clientParts = [];
     if (m.sources.desktopUsd > 0 && m.sources.cliUsd > 0) {
-      clientParts.push((lang === 'zh' ? '桌面 ' : 'IDE ') + (m.sources.desktopPct ?? 0) + '%');
+      clientParts.push('IDE ' + (m.sources.desktopPct ?? 0) + '%');
       clientParts.push('CLI ' + (m.sources.cliPct ?? 0) + '%');
     } else if (m.sources.desktopUsd > 0) {
-      clientParts.push((lang === 'zh' ? '桌面 IDE 100%' : 'IDE 100%'));
+      clientParts.push('IDE 100%');
     } else if (m.sources.cliUsd > 0) {
       clientParts.push('CLI 100%');
     }
     const fallbackClient = m.lastClientKind === 'extension'
       ? (lang === 'zh' ? '桌面扩展' : 'Desktop IDE')
-      : m.lastClientKind === 'cli'
-        ? 'CLI'
-        : '—';
+      : m.lastClientKind === 'cli' ? 'CLI' : '—';
     const clientSub = clientParts.length ? clientParts.join(' / ') : fallbackClient;
 
     const subParts = [];
-    if (isPoolMode && m.usedUsd > 0) {
-      subParts.push((lang === 'zh' ? '占总池 ' : 'pool ') + (m.poolUsedPct || 0) + '%');
-    }
-    if (hasPlanSplit && m.usedUsd > 0) {
-      subParts.push((lang === 'zh' ? '分摊 ' : 'split ') + fmtMoney(m.estPlanSplit, planCur));
-    }
+    if (isPoolMode && m.usedUsd > 0) subParts.push((lang === 'zh' ? '总池 ' : 'pool ') + (m.poolUsedPct || 0) + '%');
+    if (hasPlanSplit && m.usedUsd > 0) subParts.push((lang === 'zh' ? '分摊 ' : 'split ') + fmtMoney(m.estPlanSplit, planCur));
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + '" data-member-id="' + esc(m.id) + '">' +
@@ -1920,7 +1996,7 @@ function renderMemberRows(d) {
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
         '<div>' +
-          '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + statusTag + integrityTag + '</div>' +
+          '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + statusTag + integrityTag + '</div>' +
           '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span></div>' +
         '</div>' +
       '</div></td>' +
@@ -1928,9 +2004,9 @@ function renderMemberRows(d) {
         '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>' +
       '</div></td>' +
-      '<td class="r"><div class="spend-cell num">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell num">' + esc(subParts.join(' · ')) + '</div></td>' +
-      '<td class="r"><div class="num" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell num">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.cacheHitPct > 0 ? ' · ' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') : '') + '</div></td>' +
-      '<td><div style="font-size:13.5px;font-weight:500;white-space:nowrap">' + primaryModel + '</div><div class="sub-cell num">' + esc(clientSub) + '</div></td>' +
+      '<td class="r"><div class="spend-cell mono">' + fmtPct(m.sharePct, m.usedUsd) + '</div><div class="sub-cell mono">' + esc(subParts.join(' · ')) + '</div></td>' +
+      '<td class="r"><div class="mono" style="font-weight:500">' + fmtTok(m.usedTokens) + '</div><div class="sub-cell mono">' + m.steps + (lang === 'zh' ? ' 轮' : ' steps') + (m.cacheHitPct > 0 ? ' · ' + m.cacheHitPct + '% ' + (lang === 'zh' ? '缓存' : 'cache') : '') + '</div></td>' +
+      '<td><div style="font-size:13px;font-weight:500;white-space:nowrap">' + primaryModel + '</div><div class="sub-cell mono">' + esc(clientSub) + '</div></td>' +
     '</tr>';
     if (isExpanded) {
       rowHtml += '<tr class="detail-row"><td colspan="5" id="detail-cell-' + esc(m.id) + '"></td></tr>';
@@ -1942,155 +2018,129 @@ function renderMemberRows(d) {
 function renderBoard(d) {
   const title = d.boardTitle || 'Antigravity Family Board';
   document.getElementById('boardTitle').textContent = title;
-  document.getElementById('crumbTitle').textContent = title;
   document.title = title + ' — agy-family';
-  document.getElementById('updatedLine').textContent =
-    (lang === 'zh' ? '桌面 IDE 与 CLI 实时只读同步 · 更新于 ' : 'Read-only Desktop IDE & CLI sync · Updated ') +
-    new Date(d.generatedAt).toLocaleTimeString();
+  document.getElementById('updatedLine').textContent = new Date(d.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   const s = d.summary || {};
-  const isPoolMode = s.quotaMode === 'pool';
-  const periodNames = isPoolMode
-    ? {
-        today: lang === 'zh' ? '今日共享总池消耗比例' : 'Today&#39;s shared pool usage',
-        '7d': lang === 'zh' ? '近 7 天共享总池消耗比例' : '7-day shared pool usage',
-        cycle: lang === 'zh' ? '本周期共享总池消耗比例' : 'Current cycle shared pool usage',
-        '30d': lang === 'zh' ? '近 30 天共享总池消耗比例' : '30-day shared pool usage',
-      }
-    : {
-        today: lang === 'zh' ? '今日家庭组总用量' : 'Today&#39;s family group usage',
-        '7d': lang === 'zh' ? '近 7 天家庭组总用量' : 'Last 7 days family group usage',
-        cycle: lang === 'zh' ? '本周期家庭组总用量' : 'Current cycle family group usage',
-        '30d': lang === 'zh' ? '近 30 天家庭组总用量' : 'Last 30 days family group usage',
-      };
-  document.getElementById('heroEyebrow').innerHTML = periodNames[d.period] || t('heroSpend');
-
-  const maxSeats = d.rules.maxMembers || 6;
-  document.getElementById('rulesLine').textContent = isPoolMode
-    ? (lang === 'zh'
-        ? 'Google 家庭组（上限 ' + maxSeats + ' 人）· 共享总池 ' + Number(s.poolTotalCredits || 0).toLocaleString() + ' Credits · 按成员配额比例 (%) 核算，金额仅作参考（每月 ' + d.rules.cycleResetDay + ' 日重置，点击表头排序或点击行展开详情）'
-        : 'Google Family Group (up to ' + maxSeats + ') · Shared pool ' + Number(s.poolTotalCredits || 0).toLocaleString() + ' Credits · Tracked by percentage share (resets day ' + d.rules.cycleResetDay + ')')
-    : (lang === 'zh'
-        ? 'Google 家庭组（上限 ' + maxSeats + ' 人）· 按组内使用占比 (%) 与分配份额对比核算，金额仅作参考（每月 ' + d.rules.cycleResetDay + ' 日重置，点击表头排序或点击行展开详情）'
-        : 'Google Family Group (up to ' + maxSeats + ') · Evaluated by group usage % vs allocated share %, with USD as reference only (resets day ' + d.rules.cycleResetDay + ')');
-
-  // Notion Callout Banner for Shared Credits Reconciliation & Runway
+  const tb = d.tokensBreakdown || {};
   const rec = d.creditsReconciliation || {};
   const cyc = d.cycleInfo || {};
+  const isPoolMode = s.quotaMode === 'pool';
+  const maxSeats = d.rules.maxMembers || 6;
+
+  // KPI 1: Hero Usage / Pool %
+  const periodNames = isPoolMode
+    ? {
+        today: lang === 'zh' ? '今日共享总池已用' : 'Today pool used',
+        '7d': lang === 'zh' ? '近 7 天共享总池已用' : '7d pool used',
+        cycle: lang === 'zh' ? '本周期共享总池已用' : 'Cycle pool used',
+        '30d': lang === 'zh' ? '近 30 天共享总池已用' : '30d pool used',
+      }
+    : {
+        today: lang === 'zh' ? '今日家庭组总用量' : 'Today family usage',
+        '7d': lang === 'zh' ? '近 7 天家庭组总用量' : '7-day family usage',
+        cycle: lang === 'zh' ? '本周期家庭组总用量' : 'Cycle family usage',
+        '30d': lang === 'zh' ? '近 30 天家庭组总用量' : '30-day family usage',
+      };
+  document.getElementById('heroEyebrow').textContent = periodNames[d.period] || t('heroSpend');
+  document.getElementById('heroPacingReset').textContent = cyc.nextResetLabel
+    ? (lang === 'zh' ? cyc.nextResetLabel + ' 重置 (' + cyc.daysRemaining + 'd)' : 'Resets ' + cyc.nextResetLabel)
+    : '';
+
+  if (isPoolMode) {
+    document.getElementById('heroTotalUsd').textContent = (s.poolUsedPct ?? 0) + '%';
+    document.getElementById('heroCapContext').textContent = lang === 'zh'
+      ? '总池 ' + Number(s.poolTotalCredits || 0).toLocaleString() + ' Credits · 折算参考 ' + fmtUsd(s.totalUsd)
+      : Number(s.poolTotalCredits || 0).toLocaleString() + ' Credits · ref ' + fmtUsd(s.totalUsd);
+  } else {
+    document.getElementById('heroTotalUsd').textContent = fmtTok(s.totalTokens) + ' Tokens';
+    const planExtra = Number(d.rules?.monthlyPlanCost || 0) > 0
+      ? ' · ' + (lang === 'zh' ? '月费 ' : 'plan ') + fmtMoney(d.rules.monthlyPlanCost, d.rules.monthlyPlanCurrency)
+      : '';
+    document.getElementById('heroCapContext').textContent = lang === 'zh'
+      ? (s.totalSteps || 0) + ' 轮 · 参考 ' + fmtUsd(s.totalUsd) + planExtra
+      : (s.totalSteps || 0) + ' steps · ref ' + fmtUsd(s.totalUsd) + planExtra;
+  }
+
+  // KPI 2: Quota Balance & Online Seats
+  const overCnt = Number(s.overQuotaCount) || 0;
+  const warnCnt = Number(s.warnQuotaCount) || 0;
+  const quotaCls = overCnt > 0 ? 'ntag-over' : warnCnt > 0 ? 'ntag-warn' : 'ntag-good';
+  const quotaText = overCnt > 0
+    ? (lang === 'zh' ? overCnt + ' 人超出份额' : overCnt + ' over share')
+    : warnCnt > 0
+      ? (lang === 'zh' ? warnCnt + ' 人略超份额' : warnCnt + ' above share')
+      : (lang === 'zh' ? '份额均衡' : 'Balanced');
+  document.getElementById('kpiSeatsBadge').textContent =
+    (lang === 'zh' ? '在线 ' : 'Online ') + (s.onlineCount || 0) + '/' + (s.memberCount || 0) + ' (' + maxSeats + ')';
+  document.getElementById('kpiQuotaMain').innerHTML =
+    '<span class="ntag ' + quotaCls + '" style="font-size:12.5px;padding:3px 10px">' + esc(quotaText) + '</span>';
+  const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
+  const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
+  document.getElementById('kpiQuotaSub').textContent = hasCustomQuota
+    ? (lang === 'zh' ? '按自定义配额比例核算' : 'Custom percentage split')
+    : (lang === 'zh' ? '自动均分 · 每人 ' + equalShareLbl : 'Auto-equal · ' + equalShareLbl + ' each');
+
+  // KPI 3: Cache Hit & Client Split %
+  document.getElementById('kpiCacheVal').textContent = tb.totalTokens > 0 ? (tb.cacheHitPct || 0) + '%' : '—';
+  document.getElementById('kpiClientSplit').textContent = s.totalUsd > 0
+    ? 'IDE ' + (tb.desktopSharePct || 0) + '% · CLI ' + (tb.cliSharePct || 0) + '%'
+    : '';
+  document.getElementById('kpiCacheSub').textContent = tb.cacheSavedUsd > 0
+    ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd)
+    : (lang === 'zh' ? 'Input + Cache 复用效率' : 'Prompt cache efficiency');
+
+  // KPI 4: Shared AI Credits
+  document.getElementById('kpiCreditsVal').textContent = rec.latest
+    ? String(rec.latest.balance)
+    : (s.poolTotalCredits > 0 ? String(s.poolTotalCredits) : '—');
+  const creditsSubEl = document.getElementById('kpiCreditsSub');
+  creditsSubEl.style.color = rec.runsOutBeforeReset ? 'var(--warn)' : 'var(--muted)';
+  creditsSubEl.textContent = rec.estimatedDaysLeft !== null && rec.estimatedDaysLeft !== undefined
+    ? (lang === 'zh' ? '预计可撑 ' + rec.estimatedDaysLeft + ' 天' : '~' + rec.estimatedDaysLeft + 'd runway')
+    : rec.latest
+      ? (rec.latest.note || fmtAgo(rec.latest.recorded_at))
+      : (lang === 'zh' ? '点击登记余额对账' : 'Click to log balance');
+
+  // Rules caption in Member Panel Header
+  document.getElementById('rulesLine').textContent = lang === 'zh'
+    ? '上限 ' + maxSeats + ' 人 · 每月 ' + d.rules.cycleResetDay + ' 日重置 · 点击表头排序 / 点击成员展开'
+    : 'Max ' + maxSeats + ' · resets day ' + d.rules.cycleResetDay + ' · click row to expand';
+
+  // Reconciliation Callout Strip
   const banner = document.getElementById('reconcileBanner');
-  const okSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2L7.1 10.1L11 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const warnSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4V9.5M8 11.4V11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+  const okSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.2L7.1 10.1L11 6.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const warnSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.4V9.5M8 11.4V11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
   if (rec.unattributedWarning) {
     banner.className = 'callout show warn-box';
     const offlineNames = (rec.offlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
     const zeroOnlineNames = (rec.zeroReportedOnlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
+    const mismatchExtra = (rec.mismatchDuringWindow || []).length
+      ? (lang === 'zh' ? ' · 切其他号免计：' : ' · non-family paused: ') + esc(rec.mismatchDuringWindow.map((x) => x.name).join('、'))
+      : '';
     banner.innerHTML = warnSvg +
-      '<div><div class="callout-strong">' + (lang === 'zh' ? '共享 AI Credits 对账异常（检测到未归因消耗）' : 'Unattributed shared Credits drop detected') + '</div><div>' +
+      '<div><span class="callout-strong">' + (lang === 'zh' ? '共享池对账异常：' : 'Unattributed drop: ') + '</span>' +
       (lang === 'zh'
-        ? '共享池减少 ' + rec.deltaCredits + ' Credits（约参考 ' + fmtUsd(rec.expectedUsdFromDrop) + '），同窗口全员仅上报 ' + fmtUsd(rec.reportedUsd) + '。期间离线：' + esc(offlineNames) + '；在线但 0 上报：' + esc(zeroOnlineNames)
-        : 'Shared pool dropped ' + rec.deltaCredits + ' credits (~' + fmtUsd(rec.expectedUsdFromDrop) + ') vs ' + fmtUsd(rec.reportedUsd) + ' reported. Offline: ' + esc(offlineNames) + '; online with $0: ' + esc(zeroOnlineNames)) +
-      '</div></div>';
+        ? '减少 ' + rec.deltaCredits + ' Credits（约参考 ' + fmtUsd(rec.expectedUsdFromDrop) + '），仅上报 ' + fmtUsd(rec.reportedUsd) + ' · 离线：' + esc(offlineNames) + ' · 0 上报：' + esc(zeroOnlineNames)
+        : 'Dropped ' + rec.deltaCredits + ' credits vs ' + fmtUsd(rec.reportedUsd) + ' reported') +
+      mismatchExtra +
+      '</div>';
   } else if (rec.hasSnapshots && rec.previous) {
     const runwayEarly = Boolean(rec.runsOutBeforeReset);
     banner.className = runwayEarly ? 'callout show amber-box' : 'callout show';
     const runwayText = rec.dailyBurnCredits > 0 && rec.estimatedDaysLeft !== null
-      ? (lang === 'zh'
-          ? ' · 日均约 -' + rec.dailyBurnCredits + ' Credits，按当前节奏预计可撑 <strong class="num">' + rec.estimatedDaysLeft + ' 天</strong>' + (runwayEarly ? '（早于 ' + esc(cyc.nextResetLabel || '') + ' 重置日，建议留意节奏）' : '')
-          : ' · ~' + rec.dailyBurnCredits + '/day burn, est. <strong class="num">' + rec.estimatedDaysLeft + 'd</strong> runway' + (runwayEarly ? ' (before ' + esc(cyc.nextResetLabel || '') + ' reset)' : ''))
+      ? (lang === 'zh' ? ' · 日均 -' + rec.dailyBurnCredits + ' Credits，预计可撑 ' + rec.estimatedDaysLeft + ' 天' : ' · ~' + rec.estimatedDaysLeft + 'd left')
       : '';
     banner.innerHTML = (runwayEarly ? warnSvg : okSvg) +
-      '<div><span class="callout-strong">' + (lang === 'zh' ? (runwayEarly ? '共享池续航提醒' : '共享池已对账') : (runwayEarly ? 'Shared Credits pacing notice' : 'Shared pool reconciled')) + '</span> · ' +
+      '<div class="mono" style="font-size:11.5px"><span class="callout-strong" style="font-family:var(--font-sans)">' + (lang === 'zh' ? (runwayEarly ? '续航提醒' : '共享池已对账') : 'Pool reconciled') + '</span> · ' +
       (lang === 'zh'
-        ? '当前余额 <strong class="num">' + rec.latest.balance + '</strong> Credits（较上次 ' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + '，同窗口上报参考 ' + fmtUsd(rec.reportedUsd) + '）' + runwayText
-        : 'Balance <strong class="num">' + rec.latest.balance + '</strong> credits (delta ' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + ', reported ref ' + fmtUsd(rec.reportedUsd) + ')' + runwayText) +
+        ? '余额 ' + rec.latest.balance + ' Credits (' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + ' · 同窗参考 ' + fmtUsd(rec.reportedUsd) + ')' + runwayText
+        : 'Balance ' + rec.latest.balance + ' credits' + runwayText) +
       '</div>';
   } else {
     banner.className = 'callout';
   }
-
-  // Hero Summary (Percentage / Tokens primary, USD muted secondary reference)
-  const tb = d.tokensBreakdown || {};
-  if (isPoolMode) {
-    document.getElementById('heroTotalUsd').textContent = (s.poolUsedPct ?? 0) + '%';
-    const measuredStr = s.measuredPoolUsedPct !== null && s.measuredPoolUsedPct !== undefined
-      ? (lang === 'zh' ? ' · 快照实测已用 ' + s.measuredPoolUsedPct + '%' : ' · measured ' + s.measuredPoolUsedPct + '%')
-      : '';
-    document.getElementById('heroCapContext').textContent = lang === 'zh'
-      ? '总池 ' + Number(s.poolTotalCredits || 0).toLocaleString() + ' Credits' + measuredStr + ' · 折算参考 ' + fmtUsd(s.totalUsd)
-      : 'of ' + Number(s.poolTotalCredits || 0).toLocaleString() + ' Credits' + measuredStr + ' · ref ' + fmtUsd(s.totalUsd);
-  } else {
-    document.getElementById('heroTotalUsd').textContent = fmtTok(s.totalTokens) + ' Tokens';
-    document.getElementById('heroCapContext').textContent = lang === 'zh'
-      ? (s.totalSteps || 0) + ' 轮对话 · 折算参考 ' + fmtUsd(s.totalUsd)
-      : (s.totalSteps || 0) + ' steps · ref ' + fmtUsd(s.totalUsd);
-  }
-
-  const pacingParts = [];
-  if (cyc.nextResetLabel) {
-    pacingParts.push(lang === 'zh' ? '距 ' + cyc.nextResetLabel + ' 重置剩 ' + cyc.daysRemaining + ' 天' : cyc.daysRemaining + 'd until ' + cyc.nextResetLabel + ' reset');
-  }
-  if (isPoolMode && cyc.projectedCyclePoolPct !== null && cyc.projectedCyclePoolPct !== undefined && cyc.projectedCyclePoolPct > 0) {
-    pacingParts.push((lang === 'zh' ? '预计本周期消耗总池 ' : 'Est. cycle pool ') + cyc.projectedCyclePoolPct + '%');
-  }
-  if (s.totalUsd > 0 && (tb.desktopSharePct > 0 || tb.cliSharePct > 0)) {
-    pacingParts.push((lang === 'zh' ? '桌面 IDE ' : 'IDE ') + (tb.desktopSharePct || 0) + '% · CLI ' + (tb.cliSharePct || 0) + '%');
-  }
-  if (Number(d.rules?.monthlyPlanCost || 0) > 0) {
-    pacingParts.push((lang === 'zh' ? '月费分摊基准 ' : 'Plan ') + fmtMoney(d.rules.monthlyPlanCost, d.rules.monthlyPlanCurrency));
-  }
-  if (cyc.dailyAvgUsd > 0) {
-    pacingParts.push((lang === 'zh' ? '日均参考 ' : 'Avg ref ') + fmtUsd(cyc.dailyAvgUsd) + (lang === 'zh' ? '/天' : '/day'));
-  }
-  document.getElementById('heroPacing').innerHTML = pacingParts.map((p) => '<span>' + esc(p) + '</span>').join('<span class="pacing-sep">·</span>');
-
-  const overCnt = Number(s.overQuotaCount) || 0;
-  const warnCnt = Number(s.warnQuotaCount) || 0;
-  const quotaTagCls = overCnt > 0 ? 'ntag-over' : warnCnt > 0 ? 'ntag-warn' : 'ntag-good';
-  const quotaSummary = overCnt > 0
-    ? (lang === 'zh' ? overCnt + ' 人超份额' : overCnt + ' over share')
-    : warnCnt > 0
-      ? (lang === 'zh' ? warnCnt + ' 人偏高' : warnCnt + ' above share')
-      : (lang === 'zh' ? '份额均衡' : 'Balanced');
-  const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
-  const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
-  const quotaSub = hasCustomQuota
-    ? (lang === 'zh' ? '按自定义比例核算' : 'Custom quota split')
-    : (lang === 'zh' ? '自动均分 · 每人 ' + equalShareLbl : 'Equal split · ' + equalShareLbl + ' each');
-
-  const creditsSub = rec.estimatedDaysLeft !== null && rec.estimatedDaysLeft !== undefined
-    ? (lang === 'zh' ? '预计可撑 ' + rec.estimatedDaysLeft + ' 天' : '~' + rec.estimatedDaysLeft + 'd left')
-    : rec.latest
-      ? (rec.latest.note || fmtAgo(rec.latest.recorded_at))
-      : (lang === 'zh' ? '点击登记对账 →' : 'Log balance →');
-
-  document.getElementById('heroStats').innerHTML =
-    '<div class="prop-cell">' +
-      '<span class="prop-k">' + esc(lang === 'zh' ? '配额状态' : 'Quota status') + '</span>' +
-      '<span class="prop-v"><span class="ntag ' + quotaTagCls + '">' + esc(quotaSummary) + '</span></span>' +
-      '<span class="prop-s num">' + esc(quotaSub) + '</span>' +
-    '</div>' +
-    '<div class="prop-cell">' +
-      '<span class="prop-k">' + esc(lang === 'zh' ? '缓存命中' : 'Cache hit') + '</span>' +
-      '<span class="prop-v num">' + (tb.totalTokens > 0 ? (tb.cacheHitPct || 0) + '%' : '—') + '</span>' +
-      '<span class="prop-s num">' + (tb.cacheSavedUsd > 0 ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd) : (lang === 'zh' ? '暂无缓存读' : 'No cache yet')) + '</span>' +
-    '</div>' +
-    '<div class="prop-cell">' +
-      '<span class="prop-k">' + esc(lang === 'zh' ? '在线成员' : 'Online') + '</span>' +
-      '<span class="prop-v num">' + s.onlineCount + ' / ' + s.memberCount + '</span>' +
-      '<span class="prop-s">' + esc(lang === 'zh' ? d.rules.offlineAlertHours + 'h 内同步' : 'within ' + d.rules.offlineAlertHours + 'h') + '</span>' +
-    '</div>' +
-    '<button type="button" class="prop-cell clickable" id="creditsPropBtn" title="' + esc(lang === 'zh' ? '点击打开共享池对账面板' : 'Open Credits reconciliation') + '">' +
-      '<span class="prop-k">' + esc(lang === 'zh' ? '共享 Credits' : 'Shared Credits') + '</span>' +
-      '<span class="prop-v num">' + (rec.latest ? esc(String(rec.latest.balance)) : (s.poolTotalCredits > 0 ? esc(String(s.poolTotalCredits)) : '—')) + '</span>' +
-      '<span class="prop-s" style="' + (rec.runsOutBeforeReset ? 'color:var(--warn)' : '') + '">' + esc(creditsSub) + '</span>' +
-    '</button>';
-
-  document.getElementById('creditsPropBtn')?.addEventListener('click', () => {
-    pendingAdminTab = 'credits';
-    document.getElementById('adminBtn').click();
-    if (adminKey) activateAdminTab('credits');
-  });
 
   // Proportional Share Ribbon
   const ribbon = document.getElementById('shareRibbon');
@@ -2098,46 +2148,43 @@ function renderBoard(d) {
   const activeSpenders = (d.members || []).filter((m) => m.usedUsd > 0);
   if (!activeSpenders.length) {
     ribbon.innerHTML = '';
-    legend.innerHTML = '<span style="color:var(--ink-3)">' + (lang === 'zh' ? '当前窗口暂无用量分布' : 'No usage recorded in this window yet') + '</span>';
+    legend.innerHTML = '<span style="color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无用量记录' : 'No usage recorded in this window yet') + '</span>';
   } else {
     ribbon.innerHTML = activeSpenders.map((m) =>
-      '<div class="ribbon-seg" data-jump-member="' + esc(m.id) + '" style="width:' + Math.max(1.5, m.sharePct) + '%;background:' + esc(m.color) + '" title="' + esc(m.name) + ' · ' + fmtPct(m.sharePct, m.usedUsd) + ' / ' + (lang === 'zh' ? '份额 ' : 'quota ') + (m.quotaPct ?? 100) + '% (' + (lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd) + ')"></div>'
+      '<div class="ribbon-seg" data-jump-member="' + esc(m.id) + '" style="width:' + Math.max(1.5, m.sharePct) + '%;background:' + esc(m.color) + '" title="' + esc(m.name) + ' · ' + fmtPct(m.sharePct, m.usedUsd) + ' / ' + (lang === 'zh' ? '份额 ' : 'quota ') + (m.quotaPct ?? 100) + '%"></div>'
     ).join('');
     legend.innerHTML = activeSpenders.slice(0, 6).map((m) =>
-      '<span class="legend-item"><span class="dot" style="background:' + esc(m.color) + '"></span><span>' + esc(m.name) + '</span><strong class="num" style="color:var(--ink);font-weight:600">' + fmtPct(m.sharePct, m.usedUsd) + '</strong>' +
-      (s.memberCount > 1 ? '<span class="num" style="color:var(--ink-3)">(' + (lang === 'zh' ? '份额 ' : 'quota ') + (m.quotaPct ?? 0) + '%)</span>' : '') +
+      '<span class="legend-item"><span class="dot" style="background:' + esc(m.color) + '"></span><span>' + esc(m.name) + '</span><strong class="mono" style="color:var(--ink);font-weight:500">' + fmtPct(m.sharePct, m.usedUsd) + '</strong>' +
+      (s.memberCount > 1 ? '<span class="mono" style="color:var(--muted)">(' + (m.quotaPct ?? 0) + '%)</span>' : '') +
       '</span>'
     ).join('');
   }
 
-  // Cache member metadata & render sortable table
   lastBoardMembers = {};
   (d.members || []).forEach((m) => { lastBoardMembers[m.id] = m; });
   renderMemberRows(d);
-
-  // Synced SVG Activity / Daily Trend Chart
   renderActivityChart(d);
 
-  // Model Mix Breakdown (Percentage primary, USD secondary reference)
+  // Model Mix Breakdown using Cursor AI-Timeline Pastel Palette
   const ml = document.getElementById('modelList');
-  const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Unmapped model enum priced at conservative fallback rate';
+  const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
   if (!d.modelBreakdown || d.modelBreakdown.length === 0) {
-    ml.innerHTML = '<div style="color:var(--ink-3);font-size:13px">' + (lang === 'zh' ? '当前窗口暂无模型使用记录' : 'No model usage in this window yet') + '</div>';
+    ml.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:12px 0">' + (lang === 'zh' ? '当前窗口暂无模型使用记录' : 'No model usage in this window yet') + '</div>';
   } else {
-    ml.innerHTML = d.modelBreakdown.slice(0, 6).map((m, i) => {
-      const c = NOTION_MODEL_COLORS[i % NOTION_MODEL_COLORS.length];
-      const barPct = m.usd > 0 ? Math.max(1.5, Math.min(100, m.sharePct)) : 0;
+    ml.innerHTML = d.modelBreakdown.slice(0, 5).map((m, i) => {
+      const c = CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length];
+      const barPct = m.usd > 0 ? Math.max(2, Math.min(100, m.sharePct)) : 0;
       return '<div>' +
         '<div class="model-row">' +
-          '<span class="model-name"><span class="dot" style="width:7px;height:7px;background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est.</span>' : '') + '</span>' +
-          '<span class="num" style="font-size:12.5px"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--ink-3)">(' + (lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usd) + ')</span></span>' +
+          '<span class="model-name"><span class="dot" style="background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
+          '<span class="mono" style="font-size:11.5px;flex-shrink:0"><strong style="color:var(--ink);font-weight:500">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
         '</div>' +
-        '<div class="meter-track"><div class="meter-fill" style="width:' + barPct + '%;background:' + c + ';opacity:0.85"></div></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + barPct + '%;background:' + c + '"></div></div>' +
       '</div>';
     }).join('');
   }
 
-  // Compact Token Composition Strip inside Model Mix box
+  // Token Composition Strip using Cursor Timeline Pastels (#9fc9a2 mint, #9fbbe0 blue, #dfa88f peach)
   const tokEl = document.getElementById('tokenMixBar');
   if (tb.totalTokens > 0) {
     const inPct = Math.round((tb.inputTokens / tb.totalTokens) * 1000) / 10;
@@ -2146,18 +2193,18 @@ function renderBoard(d) {
     tokEl.innerHTML =
       '<div class="tok-strip">' +
         '<div class="tok-strip-head">' +
-          '<span style="font-weight:500;color:var(--ink-2)">' + esc(lang === 'zh' ? 'Token 构成与缓存效率' : 'Token mix & cache efficiency') + '</span>' +
-          '<span class="num" style="color:var(--good);font-weight:600">' + (tb.cacheHitPct || 0) + '% ' + esc(lang === 'zh' ? '缓存命中' : 'cache hit') + '</span>' +
+          '<span style="font-weight:500;color:var(--body)">' + esc(lang === 'zh' ? 'Token 构成' : 'Token mix') + '</span>' +
+          '<span class="mono" style="color:var(--good)">' + (tb.cacheHitPct || 0) + '% ' + esc(lang === 'zh' ? '缓存命中' : 'cache hit') + '</span>' +
         '</div>' +
         '<div class="tok-bar">' +
-          (tb.cacheReadTokens > 0 ? '<span style="width:' + Math.max(1, cachePct) + '%;background:#448361;opacity:0.85" title="Cache Read ' + fmtTok(tb.cacheReadTokens) + '"></span>' : '') +
-          (tb.inputTokens > 0 ? '<span style="width:' + Math.max(1, inPct) + '%;background:#2383e2;opacity:0.85" title="Input ' + fmtTok(tb.inputTokens) + '"></span>' : '') +
-          (tb.outputTokens > 0 ? '<span style="width:' + Math.max(1, outPct) + '%;background:#d9730d;opacity:0.85" title="Output ' + fmtTok(tb.outputTokens) + '"></span>' : '') +
+          (tb.cacheReadTokens > 0 ? '<span style="width:' + Math.max(1, cachePct) + '%;background:var(--tl-grep)" title="Cache Read ' + fmtTok(tb.cacheReadTokens) + '"></span>' : '') +
+          (tb.inputTokens > 0 ? '<span style="width:' + Math.max(1, inPct) + '%;background:var(--tl-read)" title="Input ' + fmtTok(tb.inputTokens) + '"></span>' : '') +
+          (tb.outputTokens > 0 ? '<span style="width:' + Math.max(1, outPct) + '%;background:var(--tl-thinking)" title="Output ' + fmtTok(tb.outputTokens) + '"></span>' : '') +
         '</div>' +
-        '<div class="tok-legend num">' +
-          '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:#448361"></span>Cache ' + fmtTok(tb.cacheReadTokens) + '</span>' +
-          '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:#2383e2"></span>In ' + fmtTok(tb.inputTokens) + '</span>' +
-          '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:#d9730d"></span>Out ' + fmtTok(tb.outputTokens) + '</span>' +
+        '<div class="tok-legend mono">' +
+          '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-grep)"></span>Cache ' + fmtTok(tb.cacheReadTokens) + '</span>' +
+          '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-read)"></span>In ' + fmtTok(tb.inputTokens) + '</span>' +
+          '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-thinking)"></span>Out ' + fmtTok(tb.outputTokens) + '</span>' +
         '</div>' +
       '</div>';
   } else {
@@ -2185,45 +2232,34 @@ function showInvite(uri, name) {
   const box = document.getElementById('newInviteOut');
   box.style.display = 'block';
   box.innerHTML =
-    '<div style="margin-bottom:6px;color:var(--ink);font-family:inherit;font-weight:600">' + esc(name) + ' — ' +
+    '<div style="margin-bottom:6px;color:var(--ink);font-family:var(--font-sans);font-weight:600">' + esc(name) + ' — ' +
     (lang === 'zh' ? '专属邀请码（仅显示一次）' : 'Personal invite (shown once)') + '</div>' +
-    '<div id="inviteUriText" style="color:var(--ink-2)">' + esc(uri) + '</div>' +
+    '<div id="inviteUriText" style="color:var(--body)">' + esc(uri) + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
       '<button class="btn btn-sm btn-primary" id="copyCliCmdBtn">' + esc(lang === 'zh' ? '复制一行接入命令 (IDE+CLI)' : 'Copy 1-line setup (IDE+CLI)') + '</button>' +
       '<button class="btn btn-sm" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
-      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制 IDE 扩展链接' : 'Copy IDE extension link') + '</button>' +
+      '<button class="btn btn-sm" id="copyIdeLinkBtn">' + esc(lang === 'zh' ? '复制 IDE 扩展链接' : 'Copy IDE link') + '</button>' +
     '</div>';
   document.getElementById('copyCliCmdBtn').addEventListener('click', async (ev) => {
-    try {
-      await copyText(cliOneLiner);
-      ev.currentTarget.textContent = t('copied');
-    } catch {
-      ev.currentTarget.textContent = 'Select & Copy';
-    }
+    try { await copyText(cliOneLiner); ev.currentTarget.textContent = t('copied'); }
+    catch { ev.currentTarget.textContent = 'Select & Copy'; }
   });
   document.getElementById('copyInviteBtn').addEventListener('click', async (ev) => {
-    try {
-      await copyText(latestInviteUri);
-      ev.currentTarget.textContent = t('copied');
-    } catch {
-      ev.currentTarget.textContent = 'Select & Copy';
-    }
+    try { await copyText(latestInviteUri); ev.currentTarget.textContent = t('copied'); }
+    catch { ev.currentTarget.textContent = 'Select & Copy'; }
   });
   document.getElementById('copyIdeLinkBtn').addEventListener('click', async (ev) => {
-    try {
-      await copyText(ideLaunchUri);
-      ev.currentTarget.textContent = t('copied');
-    } catch {
-      ev.currentTarget.textContent = 'Select & Copy';
-    }
+    try { await copyText(ideLaunchUri); ev.currentTarget.textContent = t('copied'); }
+    catch { ev.currentTarget.textContent = 'Select & Copy'; }
   });
 }
 
 async function loadAdmin() {
   const data = await adminReq('/api/admin/overview');
   document.getElementById('adminAuthBox').style.display = 'none';
-  document.getElementById('adminContent').style.display = 'flex';
+  document.getElementById('adminContent').style.display = 'block';
   document.getElementById('adminLockBtn').style.display = 'inline-flex';
+  updateAdminHeaderTitle();
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
   document.getElementById('setPoolTotalCredits').value = data.settings.poolTotalCredits ?? 0;
@@ -2254,9 +2290,7 @@ async function loadAdmin() {
   const maxMembers = data.maxMembers || 6;
   const seatsHint = document.getElementById('memberSeatsHint');
   if (seatsHint) {
-    seatsHint.textContent = lang === 'zh'
-      ? adminMembersCache.length + ' / ' + maxMembers + ' 位（Google 家庭组上限）'
-      : adminMembersCache.length + ' / ' + maxMembers + ' (Google Family limit)';
+    seatsHint.textContent = adminMembersCache.length + ' / ' + maxMembers + (lang === 'zh' ? ' 席位' : ' seats');
   }
   const activeAdminMembers = adminMembersCache.filter((m) => m.active);
   const pinnedSum = activeAdminMembers.reduce((s, m) => s + (m.quota_pct != null ? Number(m.quota_pct) || 0 : 0), 0);
@@ -2266,11 +2300,11 @@ async function loadAdmin() {
       allocHint.textContent = '';
     } else if (pinnedSum <= 0) {
       const eq = Math.round((100 / activeAdminMembers.length) * 10) / 10;
-      allocHint.textContent = lang === 'zh' ? '当前全员自动均分（每人 ' + eq + '%）' : 'Auto-equal (' + eq + '% each)';
+      allocHint.textContent = lang === 'zh' ? '当前自动均分 (' + eq + '%/人)' : 'Auto-equal (' + eq + '% each)';
     } else {
       allocHint.textContent = lang === 'zh'
-        ? '已指定 ' + Math.round(pinnedSum * 10) / 10 + '%，留空成员自动均分剩余份额'
-        : Math.round(pinnedSum * 10) / 10 + '% pinned; blank members split remainder';
+        ? '已指定 ' + Math.round(pinnedSum * 10) / 10 + '%，留空成员均分剩余'
+        : Math.round(pinnedSum * 10) / 10 + '% pinned; blank split remainder';
     }
   }
   const createBtn = document.getElementById('createMemberBtn');
@@ -2282,7 +2316,7 @@ async function loadAdmin() {
 
   const list = document.getElementById('adminMemberList');
   if (!adminMembersCache.length) {
-    list.innerHTML = '<div style="color:var(--ink-3);font-size:12.5px">' + (lang === 'zh' ? '暂无家庭成员' : 'No family members yet') + '</div>';
+    list.innerHTML = '<div style="color:var(--muted);font-size:12px">' + (lang === 'zh' ? '暂无家庭成员' : 'No family members yet') + '</div>';
   } else {
     list.innerHTML = adminMembersCache.map((m) => {
       const paused = !m.active;
@@ -2290,23 +2324,37 @@ async function loadAdmin() {
       const effPct = m.effective_quota_pct ?? (m.quota_pct ?? 0);
       const qHint = m.active
         ? (lang === 'zh'
-            ? '份额 ' + effPct + '%' + (m.is_auto_quota ? '（均分）' : '（自定义）')
-            : 'Quota ' + effPct + '%' + (m.is_auto_quota ? ' (equal)' : ' (custom)'))
+            ? '份额 ' + effPct + '%' + (m.is_auto_quota ? ' (均分)' : ' (指定)')
+            : 'Quota ' + effPct + '%' + (m.is_auto_quota ? ' (eq)' : ' (pin)'))
         : '';
+      const emailInfo = m.email_hint ? ' · ' + m.email_hint : '';
+      const acctAdminTag = m.account_status === 'verified'
+        ? ' <span class="ntag ntag-good">' + esc(t('acctVerified')) + '</span>'
+        : m.account_status === 'mismatch'
+          ? ' <span class="ntag ntag-warn">' + esc(t('acctMismatch')) + '</span>'
+          : m.account_status === 'unknown'
+            ? ' <span class="ntag ntag-gray">' + esc(t('acctPending')) + '</span>'
+            : '';
+      const editEmailPh = m.email_hint
+        ? (lang === 'zh'
+            ? '已绑 ' + m.email_hint + '（填新邮箱更换，填 - 解绑，留空不变）'
+            : 'Bound ' + m.email_hint + ' (new email to replace, "-" to unbind)')
+        : (lang === 'zh' ? '如：alice@gmail.com（仅存 SHA-256 指纹）' : 'e.g. alice@gmail.com (SHA-256 only)');
       return '<div class="member-admin-card" data-mid="' + esc(m.id) + '">' +
         '<div class="member-admin-row">' +
           '<div style="display:flex;align-items:center;gap:9px">' +
             '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
             '<div><strong style="font-weight:600">' + esc(m.name) + '</strong>' +
               (isMgr ? ' <span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
+              acctAdminTag +
               (paused ? ' <span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
-              '<div style="font-size:11.5px;color:var(--ink-3)" class="num">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + '</div>' +
+              '<div style="font-size:11px;color:var(--muted)" class="mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + '</div>' +
             '</div>' +
           '</div>' +
-          '<div style="display:flex;gap:3px;flex-wrap:wrap">' +
-            '<button class="btn btn-sm btn-ghost" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
-            '<button class="btn btn-sm btn-ghost" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
-            '<button class="btn btn-sm btn-ghost" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
+          '<div style="display:flex;gap:4px;flex-wrap:wrap">' +
+            '<button class="btn btn-sm" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
+            '<button class="btn btn-sm" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
+            '<button class="btn btn-sm" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
             '<button class="btn btn-sm btn-danger" data-act="delete" data-id="' + esc(m.id) + '">' + esc(t('del')) + '</button>' +
           '</div>' +
         '</div>' +
@@ -2316,12 +2364,14 @@ async function loadAdmin() {
             '<div class="field"><label>' + esc(t('roleLbl')) + '</label><select data-f="role"><option value="member"' + (!isMgr ? ' selected' : '') + '>' + esc(t('roleMember')) + '</option><option value="manager"' + (isMgr ? ' selected' : '') + '>' + esc(t('roleManager')) + '</option></select></div>' +
           '</div>' +
           '<div class="row-2">' +
-            '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" type="number" min="1" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空 = 自动均分剩余份额' : 'Blank = auto-equal split') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
-            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#2383e2') + '" style="height:34px;padding:3px;" /></div>' +
+            '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="1" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空 = 自动均分剩余份额' : 'Blank = auto-equal split') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
+            '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#f54e00') + '" style="height:36px;padding:3px" /></div>' +
           '</div>' +
-          '<div style="display:flex;gap:6px">' +
+          '<div class="field"><label>' + esc(t('emailLbl')) + '</label><input data-f="email" class="mono" autocomplete="off" placeholder="' + esc(editEmailPh) + '" value="" /></div>' +
+          '<div style="display:flex;gap:6px;align-items:center">' +
             '<button class="btn btn-sm btn-primary" data-act="save-edit" data-id="' + esc(m.id) + '">' + esc(t('saveMember')) + '</button>' +
             '<button class="btn btn-sm" data-act="cancel-edit" data-id="' + esc(m.id) + '">' + esc(t('cancel')) + '</button>' +
+            '<span data-edit-err="' + esc(m.id) + '" style="font-size:11.5px;color:var(--danger)"></span>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -2332,11 +2382,11 @@ async function loadAdmin() {
   const snaps = data.snapshots || [];
   const snapEl = document.getElementById('adminSnapshotsList');
   if (!snaps.length) {
-    snapEl.innerHTML = '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '暂无水位记录' : 'No snapshots yet') + '</div>';
+    snapEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '暂无水位记录' : 'No snapshots yet') + '</div>';
   } else {
     snapEl.innerHTML = snaps.slice(0, 10).map((s) =>
-      '<div class="log-row"><div><strong class="num">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' — ' + esc(s.note) : '') +
-      '<div style="font-size:11px;color:var(--ink-3)">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
+      '<div class="log-row"><div><strong class="mono">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' — ' + esc(s.note) : '') +
+      '<div style="font-size:11px;color:var(--muted)" class="mono">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
       '<button class="btn btn-sm btn-danger" data-del-snap="' + esc(s.id) + '">✕</button></div>'
     ).join('');
   }
@@ -2351,11 +2401,11 @@ async function loadAdmin() {
     return map[k] || k;
   };
   if (!intEvents.length) {
-    intEl.innerHTML = '<div style="font-size:12.5px;color:var(--good)">' + (lang === 'zh' ? '暂无异常记录，服务端高水位单调锁运行中。' : 'No integrity anomalies detected. High-water lock active.') + '</div>';
+    intEl.innerHTML = '<div style="font-size:12px;color:var(--good)">' + (lang === 'zh' ? '暂无异常记录，服务端高水位单调锁运行中。' : 'No integrity anomalies detected. High-water lock active.') + '</div>';
   } else {
     intEl.innerHTML = intEvents.slice(0, 15).map((ev) =>
       '<div class="log-row"><div><span class="ntag ' + (ev.severity === 'high' ? 'ntag-over' : 'ntag-warn') + '" title="' + esc(ev.kind) + '">' + esc(intKindLabel(ev.kind)) + '</span> ' + esc(ev.summary) +
-      '<div style="font-size:11px;color:var(--ink-3);margin-top:3px">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
+      '<div style="font-size:11px;color:var(--muted);margin-top:3px" class="mono">' + esc(new Date(ev.detected_at).toLocaleString()) + '</div></div>' +
       '<button class="btn btn-sm btn-danger" data-del-int="' + esc(ev.id) + '">✕</button></div>'
     ).join('');
   }
@@ -2364,10 +2414,10 @@ async function loadAdmin() {
   const alerts = data.alerts || [];
   const alertEl = document.getElementById('adminAlertsList');
   if (!alerts.length) {
-    alertEl.innerHTML = '<div style="font-size:12.5px;color:var(--ink-3)">' + (lang === 'zh' ? '暂无通知记录' : 'No alerts sent yet') + '</div>';
+    alertEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '暂无通知记录' : 'No alerts sent yet') + '</div>';
   } else {
     alertEl.innerHTML = alerts.slice(0, 12).map((a) =>
-      '<div class="log-row"><div><div style="font-weight:500">' + esc(a.summary) + '</div><div style="font-size:11px;color:var(--ink-3);margin-top:2px">' + esc(a.kind) + ' · ' + esc(new Date(a.sent_at).toLocaleString()) + '</div></div></div>'
+      '<div class="log-row"><div><div style="font-weight:500">' + esc(a.summary) + '</div><div style="font-size:11px;color:var(--muted);margin-top:2px" class="mono">' + esc(a.kind) + ' · ' + esc(new Date(a.sent_at).toLocaleString()) + '</div></div></div>'
     ).join('');
   }
 }
@@ -2390,18 +2440,26 @@ document.getElementById('newMemberColor').addEventListener('input', (e) => {
   syncColorPresetRing(e.target.value);
 });
 
-// Side Peek tab switching
+// Settings modal sidebar switching
 function activateAdminTab(tab) {
+  currentAdminTab = tab;
   document.querySelectorAll('#adminTabs button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === tab));
   document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'pane-' + tab));
+  updateAdminHeaderTitle();
 }
 document.getElementById('adminTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-tab]');
   if (!btn) return;
+  if (!adminKey) return;
   activateAdminTab(btn.getAttribute('data-tab'));
 });
 
-// Click ribbon segment to expand member row
+document.getElementById('creditsPropBtn')?.addEventListener('click', () => {
+  pendingAdminTab = 'credits';
+  document.getElementById('adminBtn').click();
+  if (adminKey) activateAdminTab('credits');
+});
+
 document.getElementById('shareRibbon').addEventListener('click', (e) => {
   const seg = e.target.closest('.ribbon-seg');
   if (!seg) return;
@@ -2411,7 +2469,6 @@ document.getElementById('shareRibbon').addEventListener('click', (e) => {
   fetchBoard();
 });
 
-// Leaderboard row drill-down
 document.getElementById('memberRows').addEventListener('click', (e) => {
   const row = e.target.closest('tr.member-row');
   if (!row) return;
@@ -2421,7 +2478,6 @@ document.getElementById('memberRows').addEventListener('click', (e) => {
   fetchBoard();
 });
 
-// Admin member actions
 document.getElementById('adminMemberList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
@@ -2440,19 +2496,28 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   if (act === 'save-edit') {
     const form = document.getElementById('edit-form-' + id);
     if (!form) return;
+    const errSpan = form.querySelector('[data-edit-err="' + id + '"]');
+    if (errSpan) errSpan.textContent = '';
     const val = (f) => form.querySelector('[data-f="' + f + '"]').value;
     const numOrNull = (f) => { const v = val(f).trim(); return v === '' ? null : Number(v); };
-    await adminReq('/api/admin/members/' + encodeURIComponent(id), {
-      method: 'PATCH',
-      body: JSON.stringify({
-        name: val('name').trim(),
-        role: val('role'),
-        color: val('color'),
-        quotaPct: numOrNull('quotaPct'),
-      }),
-    });
-    await loadAdmin();
-    await fetchBoard();
+    const emailInput = val('email').trim();
+    const patchBody = {
+      name: val('name').trim(),
+      role: val('role'),
+      color: val('color'),
+      quotaPct: numOrNull('quotaPct'),
+    };
+    if (emailInput !== '') patchBody.email = emailInput;
+    try {
+      await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify(patchBody),
+      });
+      await loadAdmin();
+      await fetchBoard();
+    } catch (err) {
+      if (errSpan) errSpan.textContent = err.message;
+    }
     return;
   }
   if (act === 'toggle') {
@@ -2521,10 +2586,7 @@ document.getElementById('checkOfflineBtn').addEventListener('click', async () =>
   await loadAdmin();
 });
 
-// View tabs, source filter, chart mode, manual refresh & table sorting
-document.getElementById('refreshBtn')?.addEventListener('click', () => {
-  fetchBoard();
-});
+document.getElementById('refreshBtn')?.addEventListener('click', () => fetchBoard());
 
 document.querySelectorAll('#periodTabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -2614,6 +2676,7 @@ document.getElementById('themeBtn').addEventListener('click', () => {
 });
 document.getElementById('adminBtn').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.add('open');
+  updateAdminHeaderTitle();
   if (adminKey) loadAdmin().catch(() => { adminKey = ''; });
 });
 document.getElementById('closeAdmin').addEventListener('click', () => {
@@ -2629,6 +2692,7 @@ document.getElementById('adminLockBtn').addEventListener('click', () => {
   document.getElementById('adminAuthBox').style.display = 'block';
   document.getElementById('adminLockBtn').style.display = 'none';
   document.getElementById('adminKeyInput').value = '';
+  updateAdminHeaderTitle();
 });
 document.getElementById('adminLoginBtn').addEventListener('click', async () => {
   adminKey = document.getElementById('adminKeyInput').value.trim();
@@ -2644,6 +2708,7 @@ document.getElementById('adminLoginBtn').addEventListener('click', async () => {
 document.getElementById('adminKeyInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('adminLoginBtn').click();
 });
+
 document.getElementById('poolPresets')?.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-pool-preset]');
   if (!btn) return;
@@ -2657,6 +2722,7 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
   if (!name) return;
   const rawQuota = document.getElementById('newQuotaPct').value.trim();
   const quotaPct = rawQuota === '' ? null : Number(rawQuota);
+  const rawEmail = (document.getElementById('newMemberEmail')?.value || '').trim();
   try {
     const res = await adminReq('/api/admin/members', {
       method: 'POST',
@@ -2665,10 +2731,12 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
         role: document.getElementById('newMemberRole').value,
         color: document.getElementById('newMemberColor').value,
         quotaPct,
+        ...(rawEmail ? { email: rawEmail } : {}),
       }),
     });
     document.getElementById('newMemberName').value = '';
     document.getElementById('newQuotaPct').value = '';
+    if (document.getElementById('newMemberEmail')) document.getElementById('newMemberEmail').value = '';
     showInvite(res.inviteUri, res.member.name);
     await loadAdmin();
     await fetchBoard();

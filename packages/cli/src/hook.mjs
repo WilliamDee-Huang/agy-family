@@ -13,9 +13,12 @@ import { pathToFileURL } from 'node:url';
 import {
   buildSyncPayload,
   decodeInviteInput,
+  extractEmailFromHookPayload,
   fetchBoardSummary,
   getOrCreateSharedDeviceId,
+  hashEmailSha256,
   pushSyncPayload,
+  writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 
 export const FAMILY_HOOK_NAME = 'agy-family';
@@ -497,7 +500,14 @@ function formatStatusMarkdown(board, cfg) {
     const qPct = m.quotaPct ?? (s.memberCount > 0 ? Math.round((100 / s.memberCount) * 10) / 10 : 100);
     const qUsed = m.quotaUsedPct ?? (qPct > 0 ? Math.round(((m.sharePct || 0) / qPct) * 1000) / 10 : 0);
     const qStatus = m.quotaStatus || 'ok';
-    const statusStr = qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线';
+    const acctBadge =
+      m.accountStatus === 'mismatch'
+        ? ' · ⏸非家庭号免计'
+        : m.accountStatus === 'verified'
+          ? ' · ✓家庭组号'
+          : '';
+    const statusStr =
+      (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + acctBadge;
     const progress = `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
     lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${m.sharePct ?? 0}%** | ${fmtUsd(m.usedUsd)} |`);
   }
@@ -522,6 +532,12 @@ export async function handlePreInvocation(
   if (!payload || typeof payload !== 'object') return {};
   if (typeof payload.invocationNum === 'number' && payload.invocationNum !== 0) {
     return {};
+  }
+
+  const hookEmail = extractEmailFromHookPayload(payload);
+  if (hookEmail) {
+    const h = hashEmailSha256(hookEmail);
+    if (h) writeActiveAccountCache(h, { home, slot: 'cli', source: 'hook', now });
   }
 
   const cfgPath = join(clientConfigDir(home), 'client.json');
@@ -602,17 +618,22 @@ export async function handlePreInvocation(
         url: parsed.url,
         token: parsed.token,
         viewKey: parsed.viewKey || '',
+        expectedEmailHash: parsed.expectedEmailHash || '',
         memberName: parsed.memberName || '',
         boardTitle: parsed.boardTitle || '',
         joinedAt: now,
       };
       writeJsonAtomic(cfgPath, nextCfg, 0o600);
+      rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
       const syncOut = syncRunner
         ? await syncRunner({ cfg: nextCfg, fullSync: true, home })
         : await runHeadlessSync({ cfg: nextCfg, fullSync: true, home, fetchFn });
       if (syncOut?.member?.id) {
         nextCfg.memberId = syncOut.member.id;
         nextCfg.memberName = syncOut.member.name || nextCfg.memberName;
+        if (syncOut.member.expectedEmailHash !== undefined) {
+          nextCfg.expectedEmailHash = syncOut.member.expectedEmailHash || '';
+        }
         writeJsonAtomic(cfgPath, nextCfg, 0o600);
       }
       return buildZeroTokenMarkdownResponse(
@@ -626,6 +647,7 @@ export async function handlePreInvocation(
   if (cmd.kind === 'leave') {
     if (existsSync(cfgPath)) rmSync(cfgPath, { force: true });
     if (existsSync(lastResPath)) rmSync(lastResPath, { force: true });
+    rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
     return buildZeroTokenMarkdownResponse('✅ 已退出家庭组并清除本地邀请 Token（~/.config/agy-family/client.json）。');
   }
 
@@ -654,8 +676,14 @@ export async function handlePreInvocation(
         ? await syncRunner({ cfg, fullSync: cmd.fullSync, home })
         : await runHeadlessSync({ cfg, fullSync: cmd.fullSync, home, fetchFn });
       const m = res?.member || {};
+      if (res?.pausedByAccountMismatch || m.accountStatus === 'mismatch') {
+        return buildZeroTokenMarkdownResponse(
+          `⏸ **已切换至非家庭组 Google 账号**：本轮对话增量已自动排除免计，不会计入家庭组看板（切回家庭组绑定账号后自动恢复同步）。`,
+        );
+      }
+      const acctSuffix = m.accountStatus === 'verified' ? ' · `✓ 家庭组号`' : '';
       return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}** 今日占比 \`${m.sharePct ?? 0}%\`（分配份额 \`${m.quotaPct ?? 100}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`,
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}**${acctSuffix} 今日占比 \`${m.sharePct ?? 0}%\`（分配份额 \`${m.quotaPct ?? 100}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`,
       );
     } catch (err) {
       return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
@@ -673,22 +701,27 @@ export async function handlePreInvocation(
 
 export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(), fetchFn = globalThis.fetch, lookbackDays = 31 } = {}) {
   const dir = clientConfigDir(home);
+  const cfgPath = join(dir, 'client.json');
   const scanCachePath = join(dir, 'scan-cache.json');
   const syncedHashesPath = join(dir, 'synced-hashes.json');
+  const accountLedgerPath = join(dir, 'account-ledger.json');
   const lastPayloadPath = join(dir, 'last-payload.json');
   const lastResPath = join(dir, 'last-result.json');
 
   const cache = fullSync ? null : readJsonSafe(scanCachePath);
   const prevHashes = fullSync ? null : readJsonSafe(syncedHashesPath);
+  const prevLedger = readJsonSafe(accountLedgerPath);
   const deviceId = getOrCreateSharedDeviceId({ home, fallbackId: cfg.deviceId });
 
-  const { payload, scan, nextSyncedHashes } = await buildSyncPayload({
+  const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.2.2',
+    clientVersion: '0.2.3',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
+    expectedEmailHash: cfg.expectedEmailHash || '',
+    accountLedger: prevLedger,
     fullSync,
     lookbackDays,
   });
@@ -696,11 +729,35 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
     throw new Error('Local SQLite reader unavailable (requires Node.js >= 22.13).');
   }
   writeJsonAtomic(scanCachePath, scan.nextCache, 0o600);
+  if (nextAccountLedger) {
+    writeJsonAtomic(accountLedgerPath, nextAccountLedger, 0o600);
+  }
   writeJsonAtomic(lastPayloadPath, payload, 0o600);
 
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload, fetchFn });
   writeJsonAtomic(syncedHashesPath, nextSyncedHashes, 0o600);
   writeJsonAtomic(lastResPath, res, 0o600);
+
+  if (res?.member) {
+    const serverExpected = res.member.expectedEmailHash || '';
+    if (
+      (res.member.id && cfg.memberId !== res.member.id) ||
+      (res.member.expectedEmailHash !== undefined && (cfg.expectedEmailHash || '') !== serverExpected)
+    ) {
+      const existing = readJsonSafe(cfgPath) || cfg;
+      writeJsonAtomic(
+        cfgPath,
+        {
+          ...existing,
+          deviceId,
+          memberId: res.member.id || existing.memberId,
+          memberName: res.member.name || existing.memberName || '',
+          expectedEmailHash: serverExpected,
+        },
+        0o600,
+      );
+    }
+  }
   return res;
 }
 

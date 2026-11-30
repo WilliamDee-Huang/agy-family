@@ -5,6 +5,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { aggregateHourlyBuckets, DEFAULT_LOOKBACK_DAYS } from './buckets.mjs';
+import {
+  applyAccountAttributionFilter,
+  detectLocalActiveAccountHash,
+  normalizeSha256Hex,
+} from './account.mjs';
 import { normalizeBaseUrl } from './invite.mjs';
 import { scanLocalUsage } from './scanner.mjs';
 
@@ -77,13 +82,19 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.2.2',
+  clientVersion = '0.2.3',
   home,
   roots = null,
   sourceFilter = 'all',
   reader = null,
   fileCache = null,
   syncedHashes = null,
+  expectedEmailHash = '',
+  activeEmailHash = null,
+  hintEmail = '',
+  ideStateDbPath = '',
+  sqlJsModule = null,
+  accountLedger = null,
   fullSync = false,
   lookbackDays = DEFAULT_LOOKBACK_DAYS,
   now = Date.now(),
@@ -92,8 +103,50 @@ export async function buildSyncPayload({
   const sinceMs = now - Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS) * 24 * 60 * 60 * 1000;
   const allBuckets = aggregateHourlyBuckets(scan.entries, { sinceMs, now });
 
+  const detected =
+    activeEmailHash !== null && activeEmailHash !== undefined
+      ? {
+          emailHash: normalizeSha256Hex(activeEmailHash) || null,
+          source: 'explicit',
+          bySource: {
+            desktop: normalizeSha256Hex(activeEmailHash) || null,
+            cli: normalizeSha256Hex(activeEmailHash) || null,
+          },
+        }
+      : await detectLocalActiveAccountHash({
+          home,
+          clientKind,
+          hintEmail,
+          ideStateDbPath,
+          sqlJsModule,
+          now,
+        });
+
+  const attr = applyAccountAttributionFilter(allBuckets, {
+    expectedEmailHash,
+    activeEmailHash: detected.emailHash || '',
+    activeBySource: detected.bySource,
+    syncedHashes,
+    ledger: accountLedger,
+    now,
+  });
+
   const useDelta = !fullSync && syncedHashes && typeof syncedHashes === 'object';
-  const diff = diffSyncBuckets(allBuckets, useDelta ? syncedHashes : null, { fullSync: !useDelta });
+  const diff = diffSyncBuckets(attr.buckets, useDelta ? syncedHashes : null, { fullSync: !useDelta });
+  const nextSyncedHashes =
+    attr.hasMismatchSource && syncedHashes && typeof syncedHashes === 'object'
+      ? { ...syncedHashes, ...diff.nextSyncedHashes }
+      : diff.nextSyncedHashes;
+
+  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
+  const effectiveReportedHash =
+    diff.buckets.length > 0 && cleanExpected && attr.accountStatus === 'mismatch'
+      ? cleanExpected
+      : detected.emailHash || null;
+  const effectiveStatus =
+    diff.buckets.length > 0 && cleanExpected && attr.accountStatus === 'mismatch'
+      ? 'verified'
+      : attr.accountStatus;
 
   const payload = {
     schemaVersion: 1,
@@ -101,22 +154,34 @@ export async function buildSyncPayload({
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.2.2').slice(0, 24),
+      version: String(clientVersion || '0.2.3').slice(0, 24),
+    },
+    account: {
+      emailHash: effectiveReportedHash,
+      source: detected.source || 'none',
+      status: effectiveStatus,
     },
     syncedAt: now,
     lookbackDays: Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS),
-    odometer: scan.odometer || { dbFiles: 0, allTimeSteps: 0, allTimeTokens: 0 },
+    odometer:
+      attr.pausedByMismatch && diff.buckets.length === 0
+        ? null
+        : scan.odometer || { dbFiles: 0, allTimeSteps: 0, allTimeTokens: 0 },
     buckets: diff.buckets,
   };
 
   return {
     payload,
     scan,
-    nextSyncedHashes: diff.nextSyncedHashes,
+    nextSyncedHashes,
+    nextAccountLedger: attr.nextLedger,
+    detectedAccount: detected,
     stats: {
       totalBuckets: diff.totalBuckets,
       changedBuckets: diff.changedBuckets,
       deltaSaved: Math.max(0, diff.totalBuckets - diff.changedBuckets),
+      accountStatus: effectiveStatus,
+      pausedByMismatch: attr.pausedByMismatch && diff.buckets.length === 0,
     },
   };
 }

@@ -6,7 +6,7 @@
 // - Live bottom-right budget status bar + accurate daily/weekly/cycle 80%/100% soft reminders + 1-click payload audit
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import initSqlJs from 'sql.js';
 import * as vscode from 'vscode';
 import {
@@ -16,6 +16,7 @@ import {
   decodeInviteInput,
   getOrCreateSharedDeviceId,
   pushSyncPayload,
+  writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 
 const SECRET_TOKEN_KEY = 'agyFamily.memberToken';
@@ -30,10 +31,13 @@ const STATE_LAST_RESULT = 'agyFamily.lastResult';
 const STATE_LAST_ERROR = 'agyFamily.lastError';
 const STATE_LAST_SYNCED_AT = 'agyFamily.lastSyncedAt';
 const STATE_SYNCED_HASHES = 'agyFamily.syncedHashes';
+const STATE_EXPECTED_EMAIL_HASH = 'agyFamily.expectedEmailHash';
+const STATE_ACCOUNT_LEDGER = 'agyFamily.accountLedger';
 const STATE_ALERTED_KEYS = 'agyFamily.alertedKeys';
 const STATE_WELCOMED = 'agyFamily.welcomed';
 
 let readerPromise = null;
+let sqlJsModulePromise = null;
 let syncTimer = null;
 let fileScanCache = {};
 
@@ -45,14 +49,27 @@ function tr(zh, en) {
   return isZh() ? zh : en;
 }
 
+async function getSqlJsModule() {
+  if (!sqlJsModulePromise) {
+    sqlJsModulePromise = (async () => {
+      try {
+        const wasmPath = join(__dirname, 'sql-wasm.wasm');
+        const wasmBinary = readFileSync(wasmPath);
+        return await initSqlJs({ wasmBinary });
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return sqlJsModulePromise;
+}
+
 async function getSqliteReader() {
   if (!readerPromise) {
     readerPromise = (async () => {
       const nativeReader = await createNodeSqliteReader();
       if (nativeReader) return nativeReader;
-      const wasmPath = join(__dirname, 'sql-wasm.wasm');
-      const wasmBinary = readFileSync(wasmPath);
-      const SQL = await initSqlJs({ wasmBinary });
+      const SQL = await getSqlJsModule();
       return createSqlJsReader(SQL);
     })();
   }
@@ -141,6 +158,25 @@ function renderStatusBar(item, context) {
   const qStatus = m.quotaStatus || m.capStatus || 'ok';
   const icon = qStatus === 'over' ? '$(warning)' : qStatus === 'warn' ? '$(bell)' : '$(pulse)';
 
+  if (lastRes.pausedByAccountMismatch || m.accountStatus === 'mismatch') {
+    item.text = tr(`$(debug-pause) 非家庭组号 · 免计`, `$(debug-pause) Other acct · paused`);
+    item.tooltip = new vscode.MarkdownString(
+      `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
+        `- ${tr('家庭成员', 'Member')}: **${m.name}**\n` +
+        `- ${tr('账号状态', 'Account')}: **${tr('已切换至非家庭组 Google 账号（自动免计）', 'Non-family Google account (usage excluded)')}**\n` +
+        `- ${tr('说明', 'Note')}: ${tr('当前账号产生的对话不会计入家庭组看板，切回绑定邮箱后自动恢复统计。', 'Usage on this account is skipped; switch back to your family email to resume.')}\n` +
+        `- ${tr('上次核验', 'Last check')}: ${fmtRelativeTime(lastSyncedAt)}`,
+    );
+    item.backgroundColor = undefined;
+    item.show();
+    return;
+  }
+
+  const acctLine =
+    m.accountStatus === 'verified'
+      ? `- ${tr('家庭组账号', 'Family Account')}: **${tr('✓ 已核验绑定邮箱', '✓ Verified SHA-256')}**\n`
+      : '';
+
   if (m.quotaPct !== undefined && m.quotaPct !== null) {
     const isPool = m.quotaMode === 'pool';
     item.text = isPool
@@ -149,6 +185,7 @@ function renderStatusBar(item, context) {
     item.tooltip = new vscode.MarkdownString(
       `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
         `- ${tr('家庭成员', 'Member')}: **${m.name}**\n` +
+        acctLine +
         `- ${tr('今日使用占比', 'Today Share')}: **${m.sharePct ?? 0}%** (${tr('分配份额', 'Quota')} **${m.quotaPct}%**)\n` +
         (isPool
           ? `- ${tr('个人池份额已用', 'Personal Pool Used')}: **${m.quotaUsedPct ?? 0}%** (${tr('占总池', 'of total pool')} ${m.poolUsedPct ?? 0}%)\n`
@@ -269,19 +306,35 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     const cfg = vscode.workspace.getConfiguration('agyFamily');
     const lookbackDays = Math.max(1, Math.min(90, Number(cfg.get('lookbackDays', 31)) || 31));
     const prevHashes = fullSync ? null : context.globalState.get(STATE_SYNCED_HASHES, null);
-    const extVersion = context.extension?.packageJSON?.version || '0.2.2';
+    const expectedEmailHash = context.globalState.get(STATE_EXPECTED_EMAIL_HASH, '') || '';
+    const accountLedger = context.globalState.get(STATE_ACCOUNT_LEDGER, null);
+    const ideStateDbPath = context.globalStorageUri?.fsPath
+      ? resolve(context.globalStorageUri.fsPath, '..', 'state.vscdb')
+      : '';
+    const sqlJsModule = reader.name === 'sql.js' ? await getSqlJsModule() : null;
+    const extVersion = context.extension?.packageJSON?.version || '0.2.3';
 
-    const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
+    const { payload, scan, nextSyncedHashes, nextAccountLedger, detectedAccount, stats } = await buildSyncPayload({
       deviceId: getOrCreateDeviceId(context),
       clientKind: 'extension',
       clientVersion: extVersion,
       reader,
       fileCache: fileScanCache,
       syncedHashes: prevHashes,
+      expectedEmailHash,
+      ideStateDbPath,
+      sqlJsModule,
+      accountLedger,
       fullSync,
       lookbackDays,
     });
     fileScanCache = scan.nextCache;
+    if (detectedAccount?.bySource?.desktop && detectedAccount.source === 'ide-state') {
+      writeActiveAccountCache(detectedAccount.bySource.desktop, { slot: 'desktop', source: 'ide-state' });
+    }
+    if (nextAccountLedger) {
+      await context.globalState.update(STATE_ACCOUNT_LEDGER, nextAccountLedger);
+    }
     await context.globalState.update(STATE_LAST_PAYLOAD, payload);
 
     const res = await pushSyncPayload({ url, token, payload });
@@ -295,15 +348,27 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     if (res?.member?.name) {
       await context.globalState.update(STATE_MEMBER_NAME, res.member.name);
     }
+    if (res?.member?.expectedEmailHash !== undefined) {
+      await context.globalState.update(STATE_EXPECTED_EMAIL_HASH, res.member.expectedEmailHash || undefined);
+    }
     renderStatusBar(statusBarItem, context);
     await maybeNotifyCap(context, res);
 
     if (interactive) {
+      if (res.pausedByAccountMismatch || res.member?.accountStatus === 'mismatch') {
+        vscode.window.showInformationMessage(
+          tr(
+            'agy-family：当前登录非家庭组绑定账号，期间对话已自动免计（切回家庭组邮箱后自动恢复统计）。',
+            'agy-family: Active Google account differs from your bound family email; usage excluded.',
+          ),
+        );
+        return res;
+      }
       const modeTag = payload.syncMode === 'delta' ? tr('增量', 'delta') : tr('全量', 'full');
       vscode.window.showInformationMessage(
         tr(
-          `agy-family 同步成功（${modeTag} ${res.acceptedBuckets}/${stats.totalBuckets} 桶）· 今日 $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)} / $${Number(res.member?.dailyCapUsd || 0).toFixed(2)}`,
-          `agy-family synced (${modeTag} ${res.acceptedBuckets}/${stats.totalBuckets} buckets) · Today $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)} / $${Number(res.member?.dailyCapUsd || 0).toFixed(2)}`,
+          `agy-family 同步成功（${modeTag} ${res.acceptedBuckets}/${stats.totalBuckets} 桶）· 今日占比 ${res.member?.sharePct ?? 0}%（参考 $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)}）`,
+          `agy-family synced (${modeTag} ${res.acceptedBuckets}/${stats.totalBuckets} buckets) · Today share ${res.member?.sharePct ?? 0}% (ref $${Number(res.member?.dailyUsedUsd || 0).toFixed(2)})`,
         ),
       );
     }
@@ -334,6 +399,8 @@ async function applyInviteAndJoin(context, statusBarItem, raw) {
   const parsed = decodeInviteInput(raw);
   await context.globalState.update(STATE_BOARD_URL, parsed.url);
   await context.globalState.update(STATE_VIEW_KEY, parsed.viewKey || undefined);
+  await context.globalState.update(STATE_EXPECTED_EMAIL_HASH, parsed.expectedEmailHash || undefined);
+  await context.globalState.update(STATE_ACCOUNT_LEDGER, undefined);
   await context.globalState.update(STATE_MEMBER_ID, undefined);
   await context.globalState.update(STATE_MEMBER_NAME, parsed.memberName || '');
   await context.globalState.update(STATE_BOARD_TITLE, parsed.boardTitle || 'agy-family');
@@ -443,6 +510,8 @@ export function activate(context) {
     await context.globalState.update(STATE_LAST_RESULT, undefined);
     await context.globalState.update(STATE_LAST_ERROR, undefined);
     await context.globalState.update(STATE_SYNCED_HASHES, undefined);
+    await context.globalState.update(STATE_EXPECTED_EMAIL_HASH, undefined);
+    await context.globalState.update(STATE_ACCOUNT_LEDGER, undefined);
     renderStatusBar(statusBarItem, context);
     vscode.window.showInformationMessage(tr('已退出 agy-family 并清除本地凭证。', 'Disconnected from agy-family.'));
   });

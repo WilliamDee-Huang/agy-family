@@ -378,6 +378,7 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
       unattributedWarning: false,
       offlineDuringWindow: [],
       zeroReportedOnlineDuringWindow: [],
+      mismatchDuringWindow: [],
     };
   }
 
@@ -399,6 +400,7 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
       unattributedWarning: false,
       offlineDuringWindow: [],
       zeroReportedOnlineDuringWindow: [],
+      mismatchDuringWindow: [],
     };
   }
 
@@ -447,10 +449,23 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
     .filter((m) => m.active && (!m.last_seen_at || m.last_seen_at < previous.recorded_at))
     .map((m) => ({ id: m.id, name: m.name, lastSeenAt: m.last_seen_at || null }));
 
-  // Also surface "Ghost Online" members: sent heartbeats during the window yet reported 0 steps / $0.
+  // Also surface "Ghost Online" members: sent heartbeats during the window yet reported 0 steps / $0
+  // (excluding members known to be paused on a non-family Google account, who are surfaced separately).
+  const mismatchDuringWindow = (members || [])
+    .filter(
+      (m) =>
+        m.active &&
+        m.expected_email_hash &&
+        m.last_account_status === 'mismatch' &&
+        m.last_seen_at &&
+        m.last_seen_at >= previous.recorded_at,
+    )
+    .map((m) => ({ id: m.id, name: m.name, lastSeenAt: m.last_seen_at || null }));
+
   const zeroReportedOnlineDuringWindow = (members || [])
     .filter((m) => {
       if (!m.active || !m.last_seen_at || m.last_seen_at < previous.recorded_at) return false;
+      if (m.expected_email_hash && m.last_account_status === 'mismatch') return false;
       const rep = reportedByMember.get(m.id);
       return !rep || (rep.steps === 0 && rep.usd === 0);
     })
@@ -471,6 +486,7 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
     unattributedWarning,
     offlineDuringWindow,
     zeroReportedOnlineDuringWindow,
+    mismatchDuringWindow,
   };
 }
 
@@ -509,7 +525,7 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
   const trendDaysCount = Math.max(1, Math.min(31, Math.floor((todayStartMs - trendStartMs) / DAY_MS) + 1));
 
   const membersRaw = await db.all(
-    'SELECT id, name, role, color, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
@@ -736,6 +752,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       lastSeenAt: agg.lastSeenAt,
       lastClientKind: agg.lastClientKind,
       online: !isOffline,
+      accountBound: Boolean(raw.expected_email_hash),
+      accountStatus: raw.expected_email_hash ? raw.last_account_status || 'unknown' : 'unbound',
       integrityFlags7d: integrityByMember.get(raw.id) || 0,
     };
   });
@@ -926,7 +944,7 @@ export async function checkOfflineMembersAndAlert(
 
 export async function buildMemberDetailPayload(db, memberId, { period = 'today', envDefaults = {}, now = Date.now() } = {}) {
   const member = await db.get(
-    'SELECT id, name, role, color, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
     [memberId],
   );
   if (!member) return null;
@@ -1150,6 +1168,8 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     color: member.color || '#2383e2',
     period: win.period,
     online,
+    accountBound: Boolean(member.expected_email_hash),
+    accountStatus: member.expected_email_hash ? member.last_account_status || 'unknown' : 'unbound',
     lastSeenAt: member.last_seen_at || null,
     lastClientKind: member.last_client_kind || null,
     lastClientVersion: member.last_client_version || null,
@@ -1192,6 +1212,7 @@ export function buildBoardCsv(board) {
   const header = [
     'Member',
     'Online',
+    'Account Status',
     'Period',
     'Share %',
     'Quota Share %',
@@ -1219,6 +1240,7 @@ export function buildBoardCsv(board) {
       [
         m.name,
         m.online ? 'online' : 'offline',
+        m.accountStatus || 'unbound',
         board.period,
         Number(m.sharePct || 0).toFixed(1),
         Number(m.quotaPct || 0).toFixed(1),

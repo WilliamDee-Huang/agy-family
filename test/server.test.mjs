@@ -774,6 +774,131 @@ test('Percentage-first quota allocation: auto-equal split, mixed pinned + auto s
   db.close();
 });
 
+test('Google Family email SHA-256 binding: skips non-family sync buckets, verifies matching hash, and never leaks emails on public board', async () => {
+  const { hashEmailSha256, decodeInviteInput } = await import('../packages/core/src/index.mjs');
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 10, 29, 11, 0, 0);
+  const hourMs = Date.UTC(2026, 10, 29, 10, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'fam-acct-key',
+    publicBaseUrl: 'https://fam.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'fam-acct-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://fam.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const expectedHash = hashEmailSha256('Alice.Member@gmail.com');
+  const wrongHash = hashEmailSha256('other.account@gmail.com');
+
+  // 1. Invalid email rejected cleanly
+  const badEmail = await req('/api/admin/members', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: { name: 'Bad', email: 'not-an-email' },
+  });
+  assert.equal(badEmail.status, 400);
+
+  // 2. Create member with bound Google Family email -> invite embeds SHA-256 hash, admin overview shows masked hint only
+  const created = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Alice', role: 'member', email: 'Alice.Member@gmail.com' },
+    })
+  ).json();
+  assert.equal(created.member.accountBound, true);
+  assert.equal(created.member.emailHint, 'al***@gmail.com');
+  assert.equal(decodeInviteInput(created.inviteUri).expectedEmailHash, expectedHash);
+
+  // 3. Sync from non-family Google account (`wrongHash`) -> server rejects/skips buckets and marks status = 'mismatch'
+  const mismatchSync = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${created.token}` },
+      body: {
+        deviceId: 'dev_alice_mac',
+        account: { emailHash: wrongHash, source: 'cli-token', status: 'mismatch' },
+        buckets: [
+          {
+            hourMs,
+            source: 'cli',
+            model: 'Gemini 4 Neon',
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            cacheReadTokens: 0,
+            steps: 10,
+          },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(mismatchSync.ok, true);
+  assert.equal(mismatchSync.acceptedBuckets, 0);
+  assert.equal(mismatchSync.pausedByAccountMismatch, true);
+  assert.equal(mismatchSync.member.accountStatus, 'mismatch');
+  assert.equal(mismatchSync.member.expectedEmailHash, expectedHash);
+  assert.equal(mismatchSync.member.dailyUsedUsd, 0);
+
+  // 4. Public board shows accountStatus='mismatch' and NEVER leaks email, email_hint, or expected_email_hash
+  const boardMismatch = await (await req('/api/board?period=today')).json();
+  const aliceMismatch = boardMismatch.members[0];
+  assert.equal(aliceMismatch.accountBound, true);
+  assert.equal(aliceMismatch.accountStatus, 'mismatch');
+  assert.equal(aliceMismatch.usedUsd, 0);
+  const rawBoardStr = JSON.stringify(boardMismatch);
+  assert.equal(rawBoardStr.includes('alice.member@gmail.com'), false);
+  assert.equal(rawBoardStr.includes('al***@gmail.com'), false);
+  assert.equal(rawBoardStr.includes(expectedHash), false);
+
+  // 5. Switch to bound family email (`expectedHash`) -> server accepts buckets and flips status to 'verified'
+  const verifiedSync = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${created.token}` },
+      body: {
+        deviceId: 'dev_alice_mac',
+        account: { emailHash: expectedHash, source: 'cli-token', status: 'verified' },
+        buckets: [
+          {
+            hourMs,
+            source: 'cli',
+            model: 'Gemini 4 Neon',
+            inputTokens: 500_000,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            steps: 4,
+          },
+        ],
+      },
+    })
+  ).json();
+  assert.equal(verifiedSync.acceptedBuckets, 1);
+  assert.equal(verifiedSync.pausedByAccountMismatch, false);
+  assert.equal(verifiedSync.member.accountStatus, 'verified');
+  assert.equal(verifiedSync.member.dailyUsedUsd, 1.5);
+
+  // 6. Admin can unbind email via "-" without losing historical family usage
+  const unbindRes = await (
+    await req(`/api/admin/members/${created.member.id}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: { email: '-' },
+    })
+  ).json();
+  assert.equal(unbindRes.accountBound, false);
+  assert.equal(unbindRes.accountStatus, 'unbound');
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

@@ -16,6 +16,8 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     role TEXT NOT NULL DEFAULT 'member',
     color TEXT NOT NULL DEFAULT '#2383e2',
     token_hash TEXT NOT NULL UNIQUE,
+    expected_email_hash TEXT,
+    email_hint TEXT,
     quota_pct REAL,
     daily_cap_usd REAL,
     weekly_cap_usd REAL,
@@ -24,7 +26,9 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER,
     last_client_kind TEXT,
-    last_client_version TEXT
+    last_client_version TEXT,
+    last_email_hash TEXT,
+    last_account_status TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS usage_buckets (
     member_id TEXT NOT NULL,
@@ -115,5 +119,17 @@ export async function ensureSchema(db) {
     await db.run('ALTER TABLE members ADD COLUMN quota_pct REAL');
   } catch {
     // Column already exists.
+  }
+  for (const colSql of [
+    'ALTER TABLE members ADD COLUMN expected_email_hash TEXT',
+    'ALTER TABLE members ADD COLUMN email_hint TEXT',
+    'ALTER TABLE members ADD COLUMN last_email_hash TEXT',
+    'ALTER TABLE members ADD COLUMN last_account_status TEXT',
+  ]) {
+    try {
+      await db.run(colSql);
+    } catch {
+      // Column already exists.
+    }
   }
 }

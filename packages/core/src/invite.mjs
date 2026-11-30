@@ -36,11 +36,21 @@ export function normalizeBaseUrl(rawUrl) {
   return parsed.toString().replace(/\/+$/, '');
 }
 
-export function encodeInviteUri({ url, token, memberName = '', boardTitle = '', viewKey = '' }) {
+export function encodeInviteUri({
+  url,
+  token,
+  memberName = '',
+  boardTitle = '',
+  viewKey = '',
+  expectedEmailHash = '',
+}) {
   const cleanUrl = normalizeBaseUrl(url);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Invite token is required.');
   const cleanViewKey = String(viewKey || '').trim().slice(0, 120);
+  const cleanEmailHash = /^[a-f0-9]{64}$/i.test(String(expectedEmailHash || '').trim())
+    ? String(expectedEmailHash).trim().toLowerCase()
+    : '';
   const payload = {
     v: 1,
     u: cleanUrl,
@@ -48,6 +58,7 @@ export function encodeInviteUri({ url, token, memberName = '', boardTitle = '', 
     ...(memberName ? { m: String(memberName).trim().slice(0, 40) } : {}),
     ...(boardTitle ? { b: String(boardTitle).trim().slice(0, 60) } : {}),
     ...(cleanViewKey ? { k: cleanViewKey } : {}),
+    ...(cleanEmailHash ? { e: cleanEmailHash } : {}),
   };
   return `${INVITE_SCHEME}?d=${toBase64Url(JSON.stringify(payload))}`;
 }
@@ -73,12 +84,16 @@ export function decodeInviteInput(rawInput) {
       throw new Error('Invite URI payload could not be decoded.');
     }
     const viewKey = String(obj.k || obj.viewKey || '').trim();
+    const expectedEmailHash = /^[a-f0-9]{64}$/i.test(String(obj.e || obj.expectedEmailHash || '').trim())
+      ? String(obj.e || obj.expectedEmailHash).trim().toLowerCase()
+      : '';
     return {
       url: normalizeBaseUrl(obj.u),
       token: String(obj.t || '').trim(),
       memberName: String(obj.m || '').trim(),
       boardTitle: String(obj.b || '').trim(),
       ...(viewKey ? { viewKey } : {}),
+      ...(expectedEmailHash ? { expectedEmailHash } : {}),
     };
   }
 
@@ -86,12 +101,16 @@ export function decodeInviteInput(rawInput) {
   if (text.startsWith('{')) {
     const obj = JSON.parse(text);
     const viewKey = String(obj.viewKey || obj.k || '').trim();
+    const expectedEmailHash = /^[a-f0-9]{64}$/i.test(String(obj.expectedEmailHash || obj.e || '').trim())
+      ? String(obj.expectedEmailHash || obj.e).trim().toLowerCase()
+      : '';
     return {
       url: normalizeBaseUrl(obj.url || obj.u),
       token: String(obj.token || obj.t || '').trim(),
       memberName: String(obj.memberName || obj.m || '').trim(),
       boardTitle: String(obj.boardTitle || obj.b || '').trim(),
       ...(viewKey ? { viewKey } : {}),
+      ...(expectedEmailHash ? { expectedEmailHash } : {}),
     };
   }
 

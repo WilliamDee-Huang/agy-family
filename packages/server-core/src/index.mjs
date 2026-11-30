@@ -21,7 +21,7 @@ import {
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.2';
+export const SERVER_VERSION = '0.2.3';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -50,6 +50,33 @@ function parseQuotaPctInput(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.min(100, Math.round(n * 10) / 10);
+}
+
+function maskEmailHintServer(cleanEmail) {
+  const at = cleanEmail.indexOf('@');
+  if (at <= 0) return '';
+  const local = cleanEmail.slice(0, at);
+  const domain = cleanEmail.slice(at + 1);
+  if (local.length <= 1) return `***@${domain}`;
+  if (local.length === 2) return `${local[0]}***@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+async function parseMemberEmailInput(rawVal) {
+  if (rawVal === undefined) return { action: 'keep' };
+  if (rawVal === null) return { action: 'clear', hash: null, hint: null };
+  const s = String(rawVal).trim().toLowerCase();
+  if (!s || s === '-' || s === 'clear' || s === 'unbind' || s === 'none') {
+    return { action: 'clear', hash: null, hint: null };
+  }
+  if (/^[a-f0-9]{64}$/.test(s)) {
+    return { action: 'set', hash: s, hint: 'sha256:***' };
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) {
+    throw new HttpError(400, 'Invalid Google Family email format (e.g. alice@gmail.com, or "-" to unbind).');
+  }
+  const hash = await sha256Hex(s);
+  return { action: 'set', hash, hint: maskEmailHintServer(s) };
 }
 
 class HttpError extends Error {
@@ -374,6 +401,20 @@ export function createApp({
           return jsonRes({ error: `Too many buckets in one sync (max ${MAX_BUCKETS_PER_SYNC}).` }, 400);
         }
 
+        const rawReportedHash = String(body.account?.emailHash || '').trim().toLowerCase();
+        const reportedEmailHash = /^[a-f0-9]{64}$/.test(rawReportedHash) ? rawReportedHash : null;
+        const expectedEmailHash = member.expected_email_hash
+          ? String(member.expected_email_hash).trim().toLowerCase()
+          : null;
+        const accountStatus = !expectedEmailHash
+          ? 'unbound'
+          : reportedEmailHash
+            ? reportedEmailHash === expectedEmailHash
+              ? 'verified'
+              : 'mismatch'
+            : 'unknown';
+        const effectiveRawBuckets = accountStatus === 'mismatch' ? [] : buckets;
+
         // Enforce per-member active device ceiling to prevent random deviceId storage flooding
         const knownDevicesRows = await db.all(
           `SELECT DISTINCT device_id FROM (
@@ -410,7 +451,7 @@ export function createApp({
         let minHour = Infinity;
         let maxHour = -Infinity;
 
-        for (const b of buckets) {
+        for (const b of effectiveRawBuckets) {
           if (!b || typeof b !== 'object') continue;
           const hourMs = Math.floor(Number(b.hourMs));
           if (!Number.isFinite(hourMs) || hourMs < minAllowedTs || hourMs > maxAllowedTs) continue;
@@ -503,8 +544,9 @@ export function createApp({
         }
 
         // Check zero-PII device odometer for local DB deletion / history wipe
+        // (skipped while paused on a mismatched non-family Google account)
         let odometerShrinkSummary = null;
-        if (body.odometer && typeof body.odometer === 'object') {
+        if (accountStatus !== 'mismatch' && body.odometer && typeof body.odometer === 'object') {
           const dbFiles = Math.max(0, Math.floor(Number(body.odometer.dbFiles) || 0));
           const allTimeSteps = Math.max(0, Math.floor(Number(body.odometer.allTimeSteps) || 0));
           const allTimeTokens = Math.max(0, Math.floor(Number(body.odometer.allTimeTokens) || 0));
@@ -568,8 +610,8 @@ export function createApp({
         const clientKind = body.client?.kind === 'extension' ? 'extension' : 'cli';
         const clientVersion = String(body.client?.version || '').slice(0, 24);
         writeStmts.push({
-          sql: 'UPDATE members SET last_seen_at = ?, last_client_kind = ?, last_client_version = ? WHERE id = ?',
-          params: [now, clientKind, clientVersion, member.id],
+          sql: 'UPDATE members SET last_seen_at = ?, last_client_kind = ?, last_client_version = ?, last_email_hash = COALESCE(?, last_email_hash), last_account_status = ? WHERE id = ?',
+          params: [now, clientKind, clientVersion, reportedEmailHash, accountStatus, member.id],
         });
 
         await runBatchedWrites(db, writeStmts);
@@ -684,6 +726,7 @@ export function createApp({
         return jsonRes({
           ok: true,
           acceptedBuckets: accepted,
+          pausedByAccountMismatch: accountStatus === 'mismatch',
           integrityBlocked: integrityBlockedCount,
           syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
           syncedAt: now,
@@ -691,6 +734,9 @@ export function createApp({
           member: {
             id: member.id,
             name: member.name,
+            expectedEmailHash,
+            accountBound: Boolean(expectedEmailHash),
+            accountStatus,
             quotaMode: todayBoard.summary.quotaMode,
             quotaPct: todayMember ? todayMember.quotaPct : null,
             isAutoQuota: todayMember ? todayMember.isAutoQuota : true,
@@ -720,13 +766,16 @@ export function createApp({
         if (request.method === 'GET' && path === '/api/admin/overview') {
           const settings = await loadSettings(db, envDefaults);
           const membersRows = await db.all(
-            "SELECT id, name, role, color, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
+            "SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
           );
           const resolvedQuotas = resolveFamilyQuotas((membersRows || []).filter((m) => m.active));
           const members = (membersRows || []).map((m) => {
             const q = resolvedQuotas.get(m.id);
+            const { expected_email_hash, ...rest } = m;
             return {
-              ...m,
+              ...rest,
+              account_bound: Boolean(expected_email_hash),
+              account_status: expected_email_hash ? m.last_account_status || 'unknown' : 'unbound',
               effective_quota_pct: q ? q.quotaPct : 0,
               is_auto_quota: q ? q.isAutoQuota : m.quota_pct === null || m.quota_pct === undefined,
             };
@@ -766,6 +815,10 @@ export function createApp({
           const role = body.role === 'manager' ? 'manager' : 'member';
           const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#2383e2';
           const quotaPct = parseQuotaPctInput(body.quotaPct);
+          const emailParsed = await parseMemberEmailInput(body.email);
+          const expectedEmailHash = emailParsed.action === 'set' ? emailParsed.hash : null;
+          const emailHint = emailParsed.action === 'set' ? emailParsed.hint : null;
+          const initAccountStatus = expectedEmailHash ? 'unknown' : 'unbound';
           const dailyCap = body.dailyCapUsd === null || body.dailyCapUsd === undefined ? null : Math.max(0, Number(body.dailyCapUsd));
           const weeklyCap = body.weeklyCapUsd === null || body.weeklyCapUsd === undefined ? null : Math.max(0, Number(body.weeklyCapUsd));
           const cycleCap = body.cycleCapUsd === null || body.cycleCapUsd === undefined ? null : Math.max(0, Number(body.cycleCapUsd));
@@ -783,9 +836,23 @@ export function createApp({
             });
           }
           stmts.push({
-            sql: `INSERT INTO members (id, name, role, color, token_hash, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-            params: [id, name, role, color, tokenHash, quotaPct, dailyCap, weeklyCap, cycleCap, now],
+            sql: `INSERT INTO members (id, name, role, color, token_hash, expected_email_hash, email_hint, last_account_status, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            params: [
+              id,
+              name,
+              role,
+              color,
+              tokenHash,
+              expectedEmailHash,
+              emailHint,
+              initAccountStatus,
+              quotaPct,
+              dailyCap,
+              weeklyCap,
+              cycleCap,
+              now,
+            ],
           });
           await runBatchedWrites(db, stmts);
 
@@ -797,12 +864,24 @@ export function createApp({
             memberName: name,
             boardTitle: settings.boardTitle,
             viewKey: settings.boardViewKey || '',
+            expectedEmailHash: expectedEmailHash || '',
           });
 
           return adminJsonRes(
             {
               ok: true,
-              member: { id, name, role, color, quotaPct, dailyCapUsd: dailyCap, weeklyCapUsd: weeklyCap, cycleCapUsd: cycleCap },
+              member: {
+                id,
+                name,
+                role,
+                color,
+                quotaPct,
+                accountBound: Boolean(expectedEmailHash),
+                emailHint,
+                dailyCapUsd: dailyCap,
+                weeklyCapUsd: weeklyCap,
+                cycleCapUsd: cycleCap,
+              },
               token,
               inviteUri,
             },
@@ -813,7 +892,10 @@ export function createApp({
         const rotateMatch = path.match(/^\/api\/admin\/members\/([^/]+)\/rotate$/);
         if (request.method === 'POST' && rotateMatch) {
           const id = decodeURIComponent(rotateMatch[1]);
-          const member = await db.get('SELECT id, name, color FROM members WHERE id = ?', [id]);
+          const member = await db.get(
+            'SELECT id, name, color, expected_email_hash, email_hint FROM members WHERE id = ?',
+            [id],
+          );
           if (!member) return adminJsonRes({ error: 'Member not found.' }, 404);
 
           const token = randomToken('agf');
@@ -828,8 +910,14 @@ export function createApp({
             memberName: member.name,
             boardTitle: settings.boardTitle,
             viewKey: settings.boardViewKey || '',
+            expectedEmailHash: member.expected_email_hash || '',
           });
-          return adminJsonRes({ ok: true, member, token, inviteUri });
+          return adminJsonRes({
+            ok: true,
+            member: { id: member.id, name: member.name, color: member.color, emailHint: member.email_hint || null },
+            token,
+            inviteUri,
+          });
         }
 
         const memberMatch = path.match(/^\/api\/admin\/members\/([^/]+)$/);
@@ -856,6 +944,21 @@ export function createApp({
             const nextCycle = body.cycleCapUsd === undefined ? existing.cycle_cap_usd : body.cycleCapUsd === null ? null : Math.max(0, Number(body.cycleCapUsd));
             const nextActive = body.active === undefined ? existing.active : body.active ? 1 : 0;
 
+            const emailParsed = await parseMemberEmailInput(body.email);
+            let nextExpectedHash = existing.expected_email_hash || null;
+            let nextEmailHint = existing.email_hint || null;
+            let nextAccountStatus = existing.last_account_status || (nextExpectedHash ? 'unknown' : 'unbound');
+            if (emailParsed.action === 'clear') {
+              nextExpectedHash = null;
+              nextEmailHint = null;
+              nextAccountStatus = 'unbound';
+            } else if (emailParsed.action === 'set') {
+              nextExpectedHash = emailParsed.hash;
+              nextEmailHint = emailParsed.hint;
+              const lastHash = existing.last_email_hash ? String(existing.last_email_hash).trim().toLowerCase() : '';
+              nextAccountStatus = lastHash ? (lastHash === nextExpectedHash ? 'verified' : 'mismatch') : 'unknown';
+            }
+
             const stmts = [];
             if (nextRole === 'manager') {
               stmts.push({
@@ -864,11 +967,34 @@ export function createApp({
               });
             }
             stmts.push({
-              sql: 'UPDATE members SET name = ?, role = ?, color = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
-              params: [nextName, nextRole, nextColor, nextQuotaPct, nextDaily, nextWeekly, nextCycle, nextActive, id],
+              sql: 'UPDATE members SET name = ?, role = ?, color = ?, expected_email_hash = ?, email_hint = ?, last_account_status = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
+              params: [
+                nextName,
+                nextRole,
+                nextColor,
+                nextExpectedHash,
+                nextEmailHint,
+                nextAccountStatus,
+                nextQuotaPct,
+                nextDaily,
+                nextWeekly,
+                nextCycle,
+                nextActive,
+                id,
+              ],
             });
             await runBatchedWrites(db, stmts);
-            return adminJsonRes({ ok: true, id, name: nextName, role: nextRole, quotaPct: nextQuotaPct, active: Boolean(nextActive) });
+            return adminJsonRes({
+              ok: true,
+              id,
+              name: nextName,
+              role: nextRole,
+              quotaPct: nextQuotaPct,
+              accountBound: Boolean(nextExpectedHash),
+              emailHint: nextEmailHint,
+              accountStatus: nextAccountStatus,
+              active: Boolean(nextActive),
+            });
           }
 
           if (request.method === 'DELETE') {
@@ -929,7 +1055,9 @@ export function createApp({
           );
 
           const settings = await loadSettings(db, envDefaults);
-          const members = await db.all('SELECT id, name, active, last_seen_at FROM members WHERE active = 1');
+          const members = await db.all(
+            'SELECT id, name, active, last_seen_at, expected_email_hash, last_account_status FROM members WHERE active = 1',
+          );
           const reconciliation = await computeCreditsReconciliation(db, members, settings);
 
           if (reconciliation.unattributedWarning) {
