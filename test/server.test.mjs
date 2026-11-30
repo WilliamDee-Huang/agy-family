@@ -1101,6 +1101,29 @@ test('Custom date range & yesterday window: filters both lower and upper bounds 
   const favIco = await req('/favicon.ico');
   assert.equal(favIco.status, 200);
 
+  // 5. Analytics enrichments: period-over-period comparison, stacked byMember, model rate, thinking tokens, auto-distinct colors, pricingTable
+  const todayBoard = await (await req('/api/board?period=today')).json();
+  assert.equal(todayBoard.summary.totalUsd, 9);
+  assert.equal(todayBoard.comparison.labelKey, 'yesterday');
+  assert.equal(todayBoard.comparison.prevTotalUsd, 6);
+  assert.equal(todayBoard.comparison.deltaUsdPct, 50); // ($9 - $6) / $6 = +50%
+  assert.ok(todayBoard.modelBreakdown[0].rate && todayBoard.modelBreakdown[0].rate.input === 3);
+  assert.equal(todayBoard.tokensBreakdown.inputUsd, 9);
+  assert.ok(todayBoard.hourly.some((h) => Array.isArray(h.byMember) && h.byMember.length === 1 && h.byMember[0].name === 'Ranger'));
+
+  const mem2 = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Second', role: 'member' },
+    })
+  ).json();
+  assert.notEqual(mem2.member.color, created.member.color);
+
+  const overview = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(typeof overview.serverVersion === 'string' && overview.serverVersion.length > 0);
+  assert.ok(Array.isArray(overview.pricingTable) && overview.pricingTable.length >= 20);
+
   db.close();
 });
 

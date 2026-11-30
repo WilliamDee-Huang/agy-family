@@ -9,6 +9,7 @@ import { ensureSchema, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import {
   buildBoardCsv,
   buildBoardPayload,
+  buildEffectivePricingTable,
   buildMemberDetailPayload,
   checkOfflineMembersAndAlert,
   computeCreditsReconciliation,
@@ -23,7 +24,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.11';
+export const SERVER_VERSION = '0.3.0';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -837,12 +838,21 @@ export function createApp({
           } catch {
             integrityEvents = [];
           }
-          return adminJsonRes({ settings, members, maxMembers: MAX_FAMILY_MEMBERS, snapshots, alerts, integrityEvents });
+          return adminJsonRes({
+            settings,
+            serverVersion: SERVER_VERSION,
+            pricingTable: buildEffectivePricingTable(settings),
+            members,
+            maxMembers: MAX_FAMILY_MEMBERS,
+            snapshots,
+            alerts,
+            integrityEvents,
+          });
         }
 
         if (request.method === 'POST' && path === '/api/admin/members') {
-          const countRow = await db.get('SELECT COUNT(*) AS cnt FROM members');
-          if ((Number(countRow?.cnt) || 0) >= MAX_FAMILY_MEMBERS) {
+          const existingRows = await db.all('SELECT color FROM members');
+          if ((existingRows || []).length >= MAX_FAMILY_MEMBERS) {
             return adminJsonRes(
               {
                 error: `Google 家庭组最多支持 ${MAX_FAMILY_MEMBERS} 位成员（1 位家庭组管理员 + 5 位家庭成员）。`,
@@ -856,7 +866,10 @@ export function createApp({
           const name = String(body.name || '').trim().slice(0, 40);
           if (!name) return adminJsonRes({ error: 'Member name is required.' }, 400);
           const role = body.role === 'manager' ? 'manager' : 'member';
-          const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#2383e2';
+          const defaultPalette = ['#f54e00', '#1f8a65', '#3b7dd8', '#8b5cf6', '#c08532', '#cf2d56'];
+          const usedColors = new Set((existingRows || []).map((r) => String(r.color || '').toLowerCase()));
+          const nextAutoColor = defaultPalette.find((c) => !usedColors.has(c)) || defaultPalette[(existingRows || []).length % defaultPalette.length];
+          const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : nextAutoColor;
           const quotaPct = parseQuotaPctInput(body.quotaPct);
           const emailParsed = await parseMemberEmailInput(body.email);
           const expectedEmailHash = emailParsed.action === 'set' ? emailParsed.hash : null;

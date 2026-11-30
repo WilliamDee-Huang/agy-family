@@ -2,10 +2,14 @@
 // 24h activity timeline, member drill-down, CSV settlement export, and shared AI Credits reconciliation.
 
 import {
+  BUILTIN_RATES_MAP,
   estimateCacheSavedUsd,
   estimateUsageUsd,
   fetchRemotePricingCache,
   isKnownModelRate,
+  isValidRateEntry,
+  lookupRates,
+  normalizeModelKey,
   PRICING_RETRY_COOLDOWN_MS,
   PRICING_TTL_MS,
 } from '../../core/src/pricing.mjs';
@@ -16,24 +20,76 @@ import { sendDedupedAlert } from './webhooks.mjs';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-export function computeBucketUsdServer(row, settings = {}) {
-  const inp = Number(row.input_tokens) || 0;
-  const out = Number(row.output_tokens) || 0;
-  const cached = Number(row.cache_read_tokens) || 0;
-  if (inp + out + cached <= 0) {
-    return Number(row.est_usd) || 0;
-  }
+export function computeBucketCostParts(row, settings = {}) {
+  const inp = Math.max(0, Number(row.input_tokens) || 0);
+  const out = Math.max(0, Number(row.output_tokens) || 0);
+  const cached = Math.max(0, Number(row.cache_read_tokens) || 0);
   const modName = normalizeModelName(row.model);
-  return estimateUsageUsd({
-    model: modName,
-    input: inp,
-    output: out,
-    cacheRead: cached,
+  const rate = lookupRates(modName, {
     customPricing: settings.customPricing || null,
     pricingCache: settings.pricingCache || null,
     useLocalSources: false,
     fallback: true,
   });
+  if (inp + out + cached <= 0) {
+    const est = Number(row.est_usd) || 0;
+    return {
+      usd: est,
+      inputUsd: 0,
+      outputUsd: 0,
+      cacheReadUsd: 0,
+      rate: rate
+        ? { input: rate.input, output: rate.output, cacheRead: rate.cacheRead, source: rate.source, isEstimated: Boolean(rate.isFallback) }
+        : null,
+    };
+  }
+  const inputUsd = (inp * (rate?.input || 0)) / 1_000_000;
+  const outputUsd = (out * (rate?.output || 0)) / 1_000_000;
+  const cacheReadUsd = (cached * (rate?.cacheRead || 0)) / 1_000_000;
+  const usd = Math.round((inputUsd + outputUsd + cacheReadUsd) * 10_000) / 10_000;
+  return {
+    usd,
+    inputUsd,
+    outputUsd,
+    cacheReadUsd,
+    rate: rate
+      ? { input: rate.input, output: rate.output, cacheRead: rate.cacheRead, source: rate.source, isEstimated: Boolean(rate.isFallback) }
+      : null,
+  };
+}
+
+export function buildEffectivePricingTable(settings = {}) {
+  const merged = new Map();
+  const addLayer = (mapObj, sourceLabel, isCustom) => {
+    if (!mapObj || typeof mapObj !== 'object') return;
+    for (const [rawKey, entry] of Object.entries(mapObj)) {
+      const id = normalizeModelKey(rawKey);
+      if (!id || !isValidRateEntry(entry)) continue;
+      const prev = merged.get(id);
+      merged.set(id, {
+        id,
+        label: (entry.label && String(entry.label).trim()) || prev?.label || rawKey,
+        input: Number(entry.input),
+        output: Number(entry.output),
+        cacheRead: Number(entry.cacheRead ?? 0),
+        source: sourceLabel,
+        isCustom: Boolean(isCustom),
+      });
+    }
+  };
+  addLayer(BUILTIN_RATES_MAP, 'builtin', false);
+  const cacheSrc = settings.pricingCache?.source || 'models.dev';
+  addLayer(settings.pricingCache?.rates, cacheSrc, false);
+  addLayer(settings.customPricing, 'custom', true);
+
+  return Array.from(merged.values()).sort((a, b) => {
+    if (a.isCustom !== b.isCustom) return a.isCustom ? -1 : 1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
+export function computeBucketUsdServer(row, settings = {}) {
+  return computeBucketCostParts(row, settings).usd;
 }
 
 export async function syncServerPricingCache(
@@ -703,12 +759,44 @@ export async function buildBoardPayload(
   const trendDaysCount = Math.max(1, Math.min(45, Math.floor((trendEndDayStartMs - trendStartMs) / DAY_MS) + 1));
   const trendEndMs = trendStartMs + trendDaysCount * DAY_MS - 1;
 
+  // Previous comparison window of equal duration for period-over-period delta badge
+  let prevStartMs = win.startMs - DAY_MS;
+  let prevEndMs = win.startMs - 1;
+  let comparisonLabelKey = 'yesterday';
+  if (win.period === 'today') {
+    prevStartMs = todayStartMs - DAY_MS;
+    prevEndMs = todayStartMs - 1;
+    comparisonLabelKey = 'yesterday';
+  } else if (win.period === 'yesterday') {
+    prevStartMs = win.startMs - DAY_MS;
+    prevEndMs = win.startMs - 1;
+    comparisonLabelKey = 'prevDay';
+  } else if (win.period === '7d') {
+    prevStartMs = win.startMs - 7 * DAY_MS;
+    prevEndMs = win.startMs - 1;
+    comparisonLabelKey = 'prev7d';
+  } else if (win.period === '30d') {
+    prevStartMs = win.startMs - 30 * DAY_MS;
+    prevEndMs = win.startMs - 1;
+    comparisonLabelKey = 'prev30d';
+  } else if (win.period === 'cycle') {
+    const span = Math.max(DAY_MS, win.endMs - win.startMs + 1);
+    prevStartMs = win.startMs - span;
+    prevEndMs = win.startMs - 1;
+    comparisonLabelKey = 'prevCycle';
+  } else {
+    const span = Math.max(DAY_MS, (win.days || 1) * DAY_MS);
+    prevStartMs = win.startMs - span;
+    prevEndMs = win.startMs - 1;
+    comparisonLabelKey = 'prevRange';
+  }
+
   const membersRaw = await db.all(
     'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
-  const queryStart = Math.min(win.startMs, trendStartMs, cycleInfo.cycleStartMs, now - 24 * HOUR_MS);
+  const queryStart = Math.min(win.startMs, trendStartMs, cycleInfo.cycleStartMs, prevStartMs, now - 24 * HOUR_MS);
   const buckets = await db.all(
     'SELECT member_id, device_id, bucket_hour_ms, source, model, input_tokens, output_tokens, cache_read_tokens, thinking_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
     [queryStart],
@@ -721,9 +809,13 @@ export async function buildBoardPayload(
       name: m.name,
       color: m.color || '#2383e2',
       usedUsd: 0,
+      inputUsd: 0,
+      outputUsd: 0,
+      cacheReadUsd: 0,
       inputTokens: 0,
       outputTokens: 0,
       cacheReadTokens: 0,
+      thinkingTokens: 0,
       cacheSavedUsd: 0,
       usedTokens: 0,
       steps: 0,
@@ -732,6 +824,7 @@ export async function buildBoardPayload(
       sources: { desktop: 0, cli: 0 },
       lastSeenAt: m.last_seen_at || null,
       lastClientKind: m.last_client_kind || null,
+      lastClientVersion: m.last_client_version || null,
     });
   }
 
@@ -741,12 +834,12 @@ export async function buildBoardPayload(
   if (win.period === 'yesterday' || (win.period === 'custom' && win.days === 1)) {
     for (let i = 0; i < 24; i++) {
       const h = win.startMs + i * HOUR_MS;
-      hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0 });
+      hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0, _members: new Map() });
     }
   } else {
     for (let i = 23; i >= 0; i--) {
       const h = curHour - i * HOUR_MS;
-      hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0 });
+      hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0, _members: new Map() });
     }
   }
 
@@ -756,25 +849,54 @@ export async function buildBoardPayload(
     const dayUtc = trendStartMs + i * DAY_MS;
     const localD = new Date(dayUtc + offsetMs);
     const label = `${String(localD.getUTCMonth() + 1).padStart(2, '0')}-${String(localD.getUTCDate()).padStart(2, '0')}`;
-    dailyTrendMap.set(dayUtc, { dayStartMs: dayUtc, label, usd: 0, tokens: 0, steps: 0, desktopUsd: 0, cliUsd: 0 });
+    dailyTrendMap.set(dayUtc, {
+      dayStartMs: dayUtc,
+      label,
+      usd: 0,
+      tokens: 0,
+      steps: 0,
+      desktopUsd: 0,
+      cliUsd: 0,
+      _members: new Map(),
+    });
   }
 
   const globalModels = new Map();
   let totalUsd = 0;
+  let totalInputUsd = 0;
+  let totalOutputUsd = 0;
+  let totalCacheReadUsd = 0;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalCacheReadTokens = 0;
+  let totalThinkingTokens = 0;
   let totalCacheSavedUsd = 0;
   let totalTokens = 0;
   let totalSteps = 0;
   let totalDesktopUsd = 0;
   let totalCliUsd = 0;
   let cycleUsedUsd = 0;
+  let prevTotalUsd = 0;
+  let prevTotalTokens = 0;
 
   const rateLookupOpts = {
     customPricing: settings.customPricing || null,
     pricingCache: settings.pricingCache || null,
     useLocalSources: false,
+  };
+
+  const addSlotMember = (slot, memberObj, usd, tok) => {
+    if (!slot || !memberObj || (usd <= 0 && tok <= 0)) return;
+    const prev = slot._members.get(memberObj.id) || {
+      id: memberObj.id,
+      name: memberObj.name,
+      color: memberObj.color,
+      usd: 0,
+      tokens: 0,
+    };
+    prev.usd = roundUsd(prev.usd + usd);
+    prev.tokens += tok;
+    slot._members.set(memberObj.id, prev);
   };
 
   for (const b of buckets || []) {
@@ -784,17 +906,21 @@ export async function buildBoardPayload(
     const inp = Number(b.input_tokens) || 0;
     const out = Number(b.output_tokens) || 0;
     const cached = Number(b.cache_read_tokens) || 0;
+    const thinking = Number(b.thinking_tokens) || 0;
     const tok = inp + out + cached;
-    const usd = computeBucketUsdServer(b, settings);
+    const parts = computeBucketCostParts(b, settings);
+    const usd = parts.usd;
     const steps = Number(b.steps) || 0;
     const modName = normalizeModelName(b.model);
     const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached, ...rateLookupOpts });
+    const memberObj = byMember.get(b.member_id) || null;
 
     if (hourlyMap.has(b.bucket_hour_ms)) {
       const slot = hourlyMap.get(b.bucket_hour_ms);
       slot.usd = roundUsd(slot.usd + usd);
       slot.tokens += tok;
       slot.steps += steps;
+      addSlotMember(slot, memberObj, usd, tok);
     }
 
     if (b.bucket_hour_ms >= trendStartMs && b.bucket_hour_ms <= trendEndMs) {
@@ -807,41 +933,75 @@ export async function buildBoardPayload(
         dSlot.steps += steps;
         if (src === 'cli') dSlot.cliUsd = roundUsd(dSlot.cliUsd + usd);
         else dSlot.desktopUsd = roundUsd(dSlot.desktopUsd + usd);
+        addSlotMember(dSlot, memberObj, usd, tok);
       }
     }
 
-    if (b.bucket_hour_ms >= cycleInfo.cycleStartMs && byMember.has(b.member_id)) {
+    if (b.bucket_hour_ms >= cycleInfo.cycleStartMs && memberObj) {
       cycleUsedUsd += usd;
+    }
+
+    if (b.bucket_hour_ms >= prevStartMs && b.bucket_hour_ms <= prevEndMs && memberObj) {
+      prevTotalUsd += usd;
+      prevTotalTokens += tok;
     }
 
     if (b.bucket_hour_ms < win.startMs || b.bucket_hour_ms > win.endMs) continue;
 
-    const entry = byMember.get(b.member_id);
-    if (!entry) continue;
+    if (!memberObj) continue;
 
-    entry.usedUsd += usd;
-    entry.inputTokens += inp;
-    entry.outputTokens += out;
-    entry.cacheReadTokens += cached;
-    entry.cacheSavedUsd += savedUsd;
-    entry.usedTokens += tok;
-    entry.steps += steps;
-    entry.devices.add(b.device_id);
+    memberObj.usedUsd += usd;
+    memberObj.inputUsd += parts.inputUsd;
+    memberObj.outputUsd += parts.outputUsd;
+    memberObj.cacheReadUsd += parts.cacheReadUsd;
+    memberObj.inputTokens += inp;
+    memberObj.outputTokens += out;
+    memberObj.cacheReadTokens += cached;
+    memberObj.thinkingTokens += thinking;
+    memberObj.cacheSavedUsd += savedUsd;
+    memberObj.usedTokens += tok;
+    memberObj.steps += steps;
+    memberObj.devices.add(b.device_id);
     if (src === 'cli') {
-      entry.sources.cli += usd;
+      memberObj.sources.cli += usd;
       totalCliUsd += usd;
     } else {
-      entry.sources.desktop += usd;
+      memberObj.sources.desktop += usd;
       totalDesktopUsd += usd;
     }
 
-    entry.models.set(modName, roundUsd((entry.models.get(modName) || 0) + usd));
-    globalModels.set(modName, roundUsd((globalModels.get(modName) || 0) + usd));
+    memberObj.models.set(modName, roundUsd((memberObj.models.get(modName) || 0) + usd));
+    const gm = globalModels.get(modName) || {
+      model: modName,
+      usd: 0,
+      tokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      thinkingTokens: 0,
+      steps: 0,
+      isEstimated: !isKnownModelRate(modName, rateLookupOpts),
+      rate: parts.rate
+        ? { input: parts.rate.input, output: parts.rate.output, cacheRead: parts.rate.cacheRead, source: parts.rate.source }
+        : null,
+    };
+    gm.usd = roundUsd(gm.usd + usd);
+    gm.tokens += tok;
+    gm.inputTokens += inp;
+    gm.outputTokens += out;
+    gm.cacheReadTokens += cached;
+    gm.thinkingTokens += thinking;
+    gm.steps += steps;
+    globalModels.set(modName, gm);
 
     totalUsd += usd;
+    totalInputUsd += parts.inputUsd;
+    totalOutputUsd += parts.outputUsd;
+    totalCacheReadUsd += parts.cacheReadUsd;
     totalInputTokens += inp;
     totalOutputTokens += out;
     totalCacheReadTokens += cached;
+    totalThinkingTokens += thinking;
     totalCacheSavedUsd += savedUsd;
     totalTokens += tok;
     totalSteps += steps;
@@ -915,10 +1075,14 @@ export async function buildBoardPayload(
       role: raw.role === 'manager' ? 'manager' : 'member',
       color: raw.color || '#2383e2',
       usedUsd,
+      inputUsd: roundUsd(agg.inputUsd),
+      outputUsd: roundUsd(agg.outputUsd),
+      cacheReadUsd: roundUsd(agg.cacheReadUsd),
       usedTokens: agg.usedTokens,
       inputTokens: agg.inputTokens,
       outputTokens: agg.outputTokens,
       cacheReadTokens: agg.cacheReadTokens,
+      thinkingTokens: agg.thinkingTokens,
       cacheHitPct,
       cacheSavedUsd: roundUsd(agg.cacheSavedUsd),
       estPlanSplit,
@@ -944,6 +1108,7 @@ export async function buildBoardPayload(
       topModels,
       lastSeenAt: agg.lastSeenAt,
       lastClientKind: agg.lastClientKind,
+      lastClientVersion: agg.lastClientVersion,
       online: !isOffline,
       accountBound: Boolean(raw.expected_email_hash),
       accountStatus: raw.expected_email_hash ? raw.last_account_status || 'unknown' : 'unbound',
@@ -959,21 +1124,26 @@ export async function buildBoardPayload(
   const overQuotaCount = members.filter((m) => m.quotaStatus === 'over').length;
   const warnQuotaCount = members.filter((m) => m.quotaStatus === 'warn').length;
   const onlineCount = members.filter((m) => m.online).length;
+  const activeUsedCount = members.filter((m) => m.usedUsd > 0).length;
+  const isLowSampleRelative = quotaMode === 'relative' && (totalUsd < 5.0 || activeUsedCount <= 1);
 
-  const modelBreakdown = Array.from(globalModels.entries())
-    .map(([model, usd]) => ({
-      model,
-      usd,
-      isEstimated: !isKnownModelRate(model, rateLookupOpts),
-      sharePct: totalUsd > 0 ? Math.round((usd / totalUsd) * 1000) / 10 : 0,
+  const modelBreakdown = Array.from(globalModels.values())
+    .map((m) => ({
+      ...m,
+      sharePct: totalUsd > 0 ? Math.round((m.usd / totalUsd) * 1000) / 10 : 0,
     }))
     .sort((a, b) => b.usd - a.usd);
 
   const globalCacheDenom = totalInputTokens + totalCacheReadTokens;
   const globalCacheHitPct = globalCacheDenom > 0 ? Math.round((totalCacheReadTokens / globalCacheDenom) * 1000) / 10 : 0;
+  const thinkingShareOfOutPct = totalOutputTokens > 0 ? roundPct((totalThinkingTokens / totalOutputTokens) * 100) : 0;
   const globalSrcTotal = totalDesktopUsd + totalCliUsd;
   const desktopSharePct = globalSrcTotal > 0 ? roundPct((totalDesktopUsd / globalSrcTotal) * 100) : 0;
   const cliSharePct = globalSrcTotal > 0 ? roundPct(Math.max(0, 100 - desktopSharePct)) : 0;
+
+  prevTotalUsd = roundUsd(prevTotalUsd);
+  const deltaUsdPct = prevTotalUsd > 0 ? roundPct(((totalUsd - prevTotalUsd) / prevTotalUsd) * 100) : null;
+  const deltaTokensPct = prevTotalTokens > 0 ? roundPct(((totalTokens - prevTotalTokens) / prevTotalTokens) * 100) : null;
 
   const windowDaysForAvg =
     win.period === 'today' ? 1 : win.period === '7d' ? 7 : win.period === '30d' ? 30 : Math.max(1, cycleInfo.daysElapsedExact);
@@ -993,14 +1163,20 @@ export async function buildBoardPayload(
       ? roundPct(((poolTotalCredits - Math.max(0, Number(creditsReconciliation.latest.balance))) / poolTotalCredits) * 100)
       : null;
 
-  const hourlyList = Array.from(hourlyMap.values());
+  const finalizeSlotMembers = (slot) => {
+    const byMem = Array.from(slot._members.values()).sort((a, b) => b.usd - a.usd || b.tokens - a.tokens);
+    const { _members, ...rest } = slot;
+    return { ...rest, byMember: byMem };
+  };
+
+  const hourlyList = Array.from(hourlyMap.values()).map(finalizeSlotMembers);
   const hourlyTotalUsd = hourlyList.reduce((s, h) => s + (Number(h.usd) || 0), 0);
   for (const h of hourlyList) {
     h.sharePct = hourlyTotalUsd > 0 ? roundPct(((Number(h.usd) || 0) / hourlyTotalUsd) * 100) : 0;
     h.poolPct = poolTotalCredits > 0 ? roundPct((((Number(h.usd) || 0) * creditsPerUsd) / poolTotalCredits) * 100) : null;
   }
 
-  const dailyTrendList = Array.from(dailyTrendMap.values());
+  const dailyTrendList = Array.from(dailyTrendMap.values()).map(finalizeSlotMembers);
   const trendTotalUsd = dailyTrendList.reduce((s, d) => s + (Number(d.usd) || 0), 0);
   for (const d of dailyTrendList) {
     d.sharePct = trendTotalUsd > 0 ? roundPct(((Number(d.usd) || 0) / trendTotalUsd) * 100) : 0;
@@ -1060,16 +1236,30 @@ export async function buildBoardPayload(
       memberCount: members.length,
       maxMembers: MAX_FAMILY_MEMBERS,
       onlineCount,
+      activeUsedCount,
+      isLowSampleRelative,
       warnQuotaCount,
       overQuotaCount,
       warnCapCount,
       overCapCount,
       integrityFlags7d: (integrityRows || []).length,
     },
+    comparison: {
+      prevTotalUsd,
+      prevTotalTokens,
+      deltaUsdPct,
+      deltaTokensPct,
+      labelKey: comparisonLabelKey,
+    },
     tokensBreakdown: {
       inputTokens: totalInputTokens,
       outputTokens: totalOutputTokens,
       cacheReadTokens: totalCacheReadTokens,
+      thinkingTokens: totalThinkingTokens,
+      thinkingShareOfOutPct,
+      inputUsd: roundUsd(totalInputUsd),
+      outputUsd: roundUsd(totalOutputUsd),
+      cacheReadUsd: roundUsd(totalCacheReadUsd),
       totalTokens,
       cacheHitPct: globalCacheHitPct,
       cacheSavedUsd: totalCacheSavedUsd,
@@ -1242,9 +1432,13 @@ export async function buildMemberDetailPayload(
   const deviceMap = new Map();
   const sources = { desktopUsd: 0, cliUsd: 0 };
   let periodUsd = 0;
+  let periodInputUsd = 0;
+  let periodOutputUsd = 0;
+  let periodCacheReadUsd = 0;
   let periodInputTokens = 0;
   let periodOutputTokens = 0;
   let periodCacheReadTokens = 0;
+  let periodThinkingTokens = 0;
   let periodCacheSavedUsd = 0;
   let periodTokens = 0;
   let periodSteps = 0;
@@ -1259,8 +1453,10 @@ export async function buildMemberDetailPayload(
     const inp = Number(b.input_tokens) || 0;
     const out = Number(b.output_tokens) || 0;
     const cached = Number(b.cache_read_tokens) || 0;
+    const thinking = Number(b.thinking_tokens) || 0;
     const tok = inp + out + cached;
-    const usd = computeBucketUsdServer(b, settings);
+    const parts = computeBucketCostParts(b, settings);
+    const usd = parts.usd;
     const steps = Number(b.steps) || 0;
     const modName = normalizeModelName(b.model);
     const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached, ...detailRateOpts });
@@ -1307,9 +1503,13 @@ export async function buildMemberDetailPayload(
     deviceMap.set(devId, dev);
 
     periodUsd = roundUsd(periodUsd + usd);
+    periodInputUsd += parts.inputUsd;
+    periodOutputUsd += parts.outputUsd;
+    periodCacheReadUsd += parts.cacheReadUsd;
     periodInputTokens += inp;
     periodOutputTokens += out;
     periodCacheReadTokens += cached;
+    periodThinkingTokens += thinking;
     periodCacheSavedUsd = roundUsd(periodCacheSavedUsd + savedUsd);
     periodTokens += tok;
     periodSteps += steps;
@@ -1318,11 +1518,22 @@ export async function buildMemberDetailPayload(
       model: modName,
       usd: 0,
       tokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      thinkingTokens: 0,
       steps: 0,
       isEstimated: !isKnownModelRate(modName, detailRateOpts),
+      rate: parts.rate
+        ? { input: parts.rate.input, output: parts.rate.output, cacheRead: parts.rate.cacheRead, source: parts.rate.source }
+        : null,
     };
     prev.usd = roundUsd(prev.usd + usd);
     prev.tokens += tok;
+    prev.inputTokens += inp;
+    prev.outputTokens += out;
+    prev.cacheReadTokens += cached;
+    prev.thinkingTokens += thinking;
     prev.steps += steps;
     models.set(modName, prev);
   }
@@ -1405,6 +1616,11 @@ export async function buildMemberDetailPayload(
       inputTokens: periodInputTokens,
       outputTokens: periodOutputTokens,
       cacheReadTokens: periodCacheReadTokens,
+      thinkingTokens: periodThinkingTokens,
+      thinkingShareOfOutPct: periodOutputTokens > 0 ? roundPct((periodThinkingTokens / periodOutputTokens) * 100) : 0,
+      inputUsd: roundUsd(periodInputUsd),
+      outputUsd: roundUsd(periodOutputUsd),
+      cacheReadUsd: roundUsd(periodCacheReadUsd),
       totalTokens: periodTokens,
       cacheHitPct,
       cacheSavedUsd: periodCacheSavedUsd,

@@ -466,6 +466,133 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .delta-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: var(--r-pill);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    background: var(--surface-strong);
+    color: var(--body);
+  }
+  .delta-badge.up { background: rgba(245, 78, 0, 0.11); color: #b93d00; }
+  .delta-badge.down { background: var(--good-bg); color: var(--good); }
+  [data-theme="dark"] .delta-badge.up { color: #ff8c57; }
+  .empty-quick-btn {
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 9px;
+    border-radius: var(--r-pill);
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .empty-quick-btn:hover { background: var(--hover); border-color: var(--primary); color: var(--primary); }
+  .focus-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    background: rgba(245, 78, 0, 0.1);
+    color: var(--primary);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid rgba(245, 78, 0, 0.25);
+    white-space: nowrap;
+  }
+  .focus-chip:hover { background: rgba(245, 78, 0, 0.16); }
+  .model-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .adv-details {
+    margin: 12px 0;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-md);
+    background: var(--canvas-soft);
+    overflow: hidden;
+  }
+  .adv-details > summary {
+    padding: 9px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink);
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    user-select: none;
+  }
+  .adv-details > summary::-webkit-details-marker { display: none; }
+  .adv-details > summary::after {
+    content: "▾";
+    color: var(--muted);
+    transition: transform 0.15s ease;
+  }
+  .adv-details[open] > summary::after { transform: rotate(180deg); }
+  .adv-details-body {
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--hairline);
+    background: var(--surface-card);
+  }
+  .pricing-editor {
+    display: none;
+    margin-bottom: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-md);
+    background: var(--surface-card);
+    padding: 10px 12px;
+  }
+  .pricing-editor.open { display: block; animation: agf-pane-in 0.16s ease; }
+  .pricing-list {
+    max-height: 220px;
+    overflow-y: auto;
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .pricing-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    font-size: 11.5px;
+  }
+  .pricing-edit-inline {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr auto;
+    gap: 5px;
+    margin-top: 6px;
+    align-items: center;
+  }
+  .pricing-edit-inline input {
+    padding: 4px 6px;
+    font-size: 11.5px;
+    border-radius: 5px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    width: 100%;
+  }
 
   .header-actions {
     display: flex;
@@ -1577,6 +1704,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div class="kpi-val-row">
         <div class="kpi-val" id="heroTotalUsd">0 Tokens</div>
+        <span class="delta-badge mono" id="heroDeltaBadge" style="display:none"></span>
       </div>
       <div class="kpi-sub mono" id="heroCapContext"></div>
     </div>
@@ -1603,8 +1731,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
     <button type="button" class="kpi-card clickable" id="creditsPropBtn">
       <div class="kpi-head">
-        <span data-i18n="kpiCredits">共享 AI Credits</span>
-        <span style="font-size:11px;color:var(--primary)" data-i18n="manageLink">对账设置</span>
+        <span id="kpiCreditsTitle" data-i18n="kpiCredits">共享 AI Credits</span>
+        <span id="kpiCreditsLink" style="font-size:11px;color:var(--primary)" data-i18n="manageLink">对账设置</span>
       </div>
       <div class="kpi-val-row">
         <div class="kpi-val" id="kpiCreditsVal">—</div>
@@ -1647,7 +1775,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       <div class="panel-card">
         <div class="panel-load-line" aria-hidden="true"></div>
         <div class="panel-head">
-          <h2 class="panel-h2" id="chartHeading" data-i18n="hourlyTitle">最近 24 小时用量占比节律</h2>
+          <div style="display:flex;align-items:center;gap:8px;min-width:0">
+            <h2 class="panel-h2" id="chartHeading" data-i18n="hourlyTitle">最近 24 小时用量占比节律</h2>
+            <button type="button" id="telemetryFocusChip" class="focus-chip" style="display:none"></button>
+          </div>
           <div class="seg-group" id="chartModeTabs">
             <button data-mode="hourly" class="active" data-i18n="chart24h">24 小时</button>
             <button data-mode="daily" data-i18n="chartDaily">按日走势</button>
@@ -1676,7 +1807,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.11 · MIT</span>
+    <span class="mono">agy-family v0.3.0 · MIT</span>
   </footer>
 </main>
 
@@ -1790,7 +1921,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div style="font-size:12px;color:var(--body);background:var(--canvas-soft);border:1px solid var(--hairline);border-radius:var(--r-md);padding:9px 12px;margin-bottom:12px;line-height:1.5" data-i18n="rulesNote">
             遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作参考；填写共享总池 Credits 后可追踪个人池额度百分比。
           </div>
-          <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
+          <div class="row-2">
+            <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
+            <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" class="mono" type="number" min="1" max="28" /></div>
+          </div>
           <div class="field">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
               <label data-i18n="poolTotalLbl" style="margin:0">月度共享总池 Credits（0 = 纯组内占比模式）</label>
@@ -1801,25 +1935,6 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
               </div>
             </div>
             <input id="setPoolTotalCredits" class="mono" type="number" min="0" step="100" placeholder="0" />
-          </div>
-          <div class="row-3">
-            <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" class="mono" type="number" min="1" max="28" /></div>
-            <div class="field"><label data-i18n="warnPct">池预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
-            <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" class="mono" type="number" min="1" max="720" /></div>
-          </div>
-          <div class="row-2">
-            <div class="field">
-              <label data-i18n="tzLbl">统计时区</label>
-              <select id="setTimezone">
-                <option value="480">UTC+8 (北京 / 新加坡 / 香港)</option>
-                <option value="540">UTC+9 (东京 / 首尔)</option>
-                <option value="0">UTC+0 (伦敦 / UTC)</option>
-                <option value="-300">UTC-5 (美东 EST)</option>
-                <option value="-480">UTC-8 (美西 PST)</option>
-                <option value="60">UTC+1 (中欧 CET)</option>
-              </select>
-            </div>
-            <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" class="mono" type="number" min="1" step="1" /></div>
           </div>
           <div class="row-2">
             <div class="field"><label data-i18n="planCostLbl">月订阅总费（可选，按占比算分摊）</label><input id="setPlanCost" class="mono" type="number" min="0" step="0.01" placeholder="如：249.99 或 1800" /></div>
@@ -1833,40 +1948,75 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
               </select>
             </div>
           </div>
-          <div class="field">
-            <label data-i18n="viewKeyLbl">家庭组查看密码（留空则公开，新邀请码自动携带）</label>
-            <input id="setViewKey" class="mono" placeholder="留空不加密" />
-          </div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:10px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px solid var(--hairline);flex-wrap:wrap">
             <div>
               <div style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="pricingTierLbl">三级缓存定价（自定义 → models.dev / LiteLLM 实时同步 → 内置兜底）</div>
               <div id="pricingCacheStatus" class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">—</div>
             </div>
-            <button type="button" class="btn btn-sm" id="syncPricingBtn" data-i18n="syncPricingBtn">同步最新定价</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" id="togglePricingEditorBtn">查看 / 自定义单价</button>
+              <button type="button" class="btn btn-sm" id="syncPricingBtn" data-i18n="syncPricingBtn">同步最新定价</button>
+            </div>
           </div>
 
-          <div class="sec-h" data-i18n="notifySubhead">群通知（Webhook）</div>
-          <div class="row-2">
-            <div class="field">
-              <label data-i18n="webhookTypeLbl">平台</label>
-              <select id="setWebhookType">
-                <option value="auto">自动识别</option>
-                <option value="feishu">飞书 / Lark</option>
-                <option value="dingtalk">钉钉</option>
-                <option value="wecom">企业微信</option>
-                <option value="telegram">Telegram</option>
-                <option value="discord">Discord</option>
-                <option value="generic">Generic JSON</option>
-              </select>
+          <div id="pricingEditorBox" class="pricing-editor">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <input id="pricingSearchInput" placeholder="搜索模型（如 gemini-4 / opus / flash）" style="flex:1;min-width:160px;padding:5px 8px;font-size:12px;border-radius:6px;border:1px solid var(--hairline-strong);background:var(--canvas-soft);color:var(--ink)" />
+              <span class="mono" style="font-size:11px;color:var(--muted)">$/1M · In / Out / Cache</span>
             </div>
-            <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" class="mono" placeholder="https://..." /></div>
+            <div id="pricingEditorList" class="pricing-list"></div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+
+          <details class="adv-details" id="advancedRulesDetails">
+            <summary id="advancedRulesSummary">高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）</summary>
+            <div class="adv-details-body">
+              <div class="row-3">
+                <div class="field"><label data-i18n="warnPct">池预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
+                <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" class="mono" type="number" min="1" max="720" /></div>
+                <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" class="mono" type="number" min="1" step="1" /></div>
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label data-i18n="tzLbl">统计时区</label>
+                  <select id="setTimezone">
+                    <option value="480">UTC+8 (北京 / 新加坡 / 香港)</option>
+                    <option value="540">UTC+9 (东京 / 首尔)</option>
+                    <option value="0">UTC+0 (伦敦 / UTC)</option>
+                    <option value="-300">UTC-5 (美东 EST)</option>
+                    <option value="-480">UTC-8 (美西 PST)</option>
+                    <option value="60">UTC+1 (中欧 CET)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label data-i18n="viewKeyLbl">家庭组查看密码（留空公开）</label>
+                  <input id="setViewKey" class="mono" placeholder="留空不加密" />
+                </div>
+              </div>
+              <div class="sec-h" style="margin-top:6px" data-i18n="notifySubhead">群通知（Webhook）</div>
+              <div class="row-2">
+                <div class="field">
+                  <label data-i18n="webhookTypeLbl">平台</label>
+                  <select id="setWebhookType">
+                    <option value="auto">自动识别</option>
+                    <option value="feishu">飞书 / Lark</option>
+                    <option value="dingtalk">钉钉</option>
+                    <option value="wecom">企业微信</option>
+                    <option value="telegram">Telegram</option>
+                    <option value="discord">Discord</option>
+                    <option value="generic">Generic JSON</option>
+                  </select>
+                </div>
+                <div class="field"><label>HTTPS Webhook URL</label><input id="setWebhookUrl" class="mono" placeholder="https://..." /></div>
+              </div>
+              <button class="btn btn-sm" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
+            </div>
+          </details>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">
             <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="save">保存配置</button>
-            <button class="btn" id="testWebhookBtn" data-i18n="testWebhook">发送测试通知</button>
+            <span id="settingsMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
           </div>
-          <div id="settingsMsg" class="msg-line" style="color:var(--good)"></div>
         </div>
 
         <!-- Tab 3: Credits Reconciliation -->
@@ -2006,8 +2156,13 @@ let chartModeManual = false;
 let lastBoardData = null;
 let adminKey = sessionStorage.getItem('agf_admin_key') || '';
 let expandedMemberId = null;
+let focusedMemberDetail = null;
 let latestInviteUri = '';
 let adminMembersCache = [];
+let adminPricingTable = [];
+let adminCustomPricing = {};
+let adminServerVersion = '';
+let editingPriceId = '';
 let lastBoardMembers = {};
 let pendingAdminTab = '';
 let currentAdminTab = 'members';
@@ -2132,6 +2287,10 @@ function applyI18n() {
   if (yb) yb.textContent = lang === 'zh' ? '昨日' : 'Yesterday';
   const ab = document.getElementById('calApplyBtn');
   if (ab) ab.textContent = lang === 'zh' ? '应用' : 'Apply';
+  const tpBtn = document.getElementById('togglePricingEditorBtn');
+  if (tpBtn) tpBtn.textContent = lang === 'zh' ? '查看 / 自定义单价' : 'View / Edit rates';
+  const advSum = document.getElementById('advancedRulesSummary');
+  if (advSum) advSum.textContent = lang === 'zh' ? '高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）' : 'Advanced & Notifications (Timezone / Warn / View Key / Webhook)';
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
   renderGuideBody();
@@ -2331,11 +2490,34 @@ async function fetchBoard(opts) {
   }
 }
 
+function fmtRateShort(r) {
+  if (!r) return '';
+  const fmtN = (n) => {
+    const v = Number(n) || 0;
+    return v >= 1 ? (Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)) : String(Math.round(v * 1000) / 1000);
+  };
+  return '$' + fmtN(r.input) + '/$' + fmtN(r.output) + '/$' + fmtN(r.cacheRead);
+}
+
+function updateFocusChip() {
+  const chip = document.getElementById('telemetryFocusChip');
+  if (!chip) return;
+  if (focusedMemberDetail && expandedMemberId === focusedMemberDetail.id) {
+    chip.style.display = 'inline-flex';
+    chip.textContent = (lang === 'zh' ? '仅看：' : 'Focus: ') + focusedMemberDetail.name + ' ×';
+    chip.title = lang === 'zh' ? '点击恢复全家庭组视图' : 'Click to show full family group';
+  } else {
+    chip.style.display = 'none';
+  }
+}
+
 function renderActivityChart(d) {
   const svg = document.getElementById('hourlyChart');
   const tip = document.getElementById('chartTip');
   const head = document.getElementById('chartHeading');
   const isDaily = chartMode === 'daily';
+  const focus = focusedMemberDetail && expandedMemberId === focusedMemberDetail.id ? focusedMemberDetail : null;
+  updateFocusChip();
 
   document.querySelectorAll('#chartModeTabs button').forEach((b) => {
     b.classList.toggle('active', b.getAttribute('data-mode') === chartMode);
@@ -2343,8 +2525,8 @@ function renderActivityChart(d) {
 
   if (head) {
     if (isDaily) {
-      const nDays = (d.dailyTrend || []).length || 7;
-      if (d.period === 'custom' && d.window?.fromDate) {
+      const nDays = ((focus ? focus.daily7d : d.dailyTrend) || []).length || 7;
+      if (!focus && d.period === 'custom' && d.window?.fromDate) {
         const sLbl = fmtShortDate(d.window.fromDate);
         const eLbl = fmtShortDate(d.window.toDate || d.window.fromDate);
         head.textContent = lang === 'zh'
@@ -2353,9 +2535,9 @@ function renderActivityChart(d) {
       } else {
         head.textContent = lang === 'zh' ? '近 ' + nDays + ' 天每日占比走势' : 'Daily usage share (' + nDays + 'd)';
       }
-    } else if (d.period === 'yesterday') {
+    } else if (!focus && d.period === 'yesterday') {
       head.textContent = lang === 'zh' ? '昨日 24 小时用量占比节律' : 'Yesterday 24h usage rhythm';
-    } else if (d.period === 'custom' && d.window?.days === 1 && d.window?.fromDate) {
+    } else if (!focus && d.period === 'custom' && d.window?.days === 1 && d.window?.fromDate) {
       const sLbl = fmtShortDate(d.window.fromDate);
       head.textContent = lang === 'zh' ? sLbl + ' 24 小时用量占比节律' : sLbl + ' 24h usage rhythm';
     } else {
@@ -2363,7 +2545,9 @@ function renderActivityChart(d) {
     }
   }
 
-  const list = isDaily ? (d.dailyTrend || []) : (d.hourly || []);
+  const list = focus
+    ? (isDaily ? (focus.daily7d || []) : (focus.hourly || []))
+    : (isDaily ? (d.dailyTrend || []) : (d.hourly || []));
   if (!list.length) {
     svg.innerHTML = '';
     return;
@@ -2404,12 +2588,32 @@ function renderActivityChart(d) {
     const lbl = isDaily
       ? item.label
       : String(new Date(item.hourMs + offsetMs).getUTCHours()).padStart(2, '0') + ':00';
-    const fill = item.usd > 0 ? 'var(--ink)' : 'var(--surface-strong)';
-    const opacity = item.usd > 0 ? '0.84' : '1';
+
+    const byMem = !focus && Array.isArray(item.byMember) && item.byMember.length > 0 ? item.byMember : null;
+    let barRects = '';
+    let memTip = '';
+    if (item.usd > 0 && byMem) {
+      let curBottom = padT + plotH;
+      const segTotal = byMem.reduce((acc, bm) => acc + (Number(bm.usd) || 0), 0) || item.usd;
+      barRects = byMem.map((bm, bi) => {
+        const sh = bi === byMem.length - 1
+          ? Math.max(1.5, curBottom - y)
+          : Math.max(1.5, (Number(bm.usd || 0) / segTotal) * bh);
+        const sy = Math.max(y, curBottom - sh);
+        curBottom = sy;
+        return '<rect class="h-bar-rect" x="' + x.toFixed(1) + '" y="' + sy.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1.5, sh).toFixed(1) + '" rx="' + (bi === byMem.length - 1 ? '2' : '0') + '" fill="' + esc(bm.color || 'var(--ink)') + '" fill-opacity="0.88"/>';
+      }).join('');
+      memTip = byMem.slice(0, 3).map((bm) => bm.name + ' ' + fmtUsd(bm.usd)).join(' / ');
+    } else {
+      const fill = item.usd > 0 ? (focus ? esc(focus.color || 'var(--primary)') : 'var(--ink)') : 'var(--surface-strong)';
+      const opacity = item.usd > 0 ? '0.86' : '1';
+      barRects = '<rect class="h-bar-rect" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + fill + '" fill-opacity="' + opacity + '"/>';
+    }
+
     parts.push(
-      '<g class="h-bar-g" data-lbl="' + esc(lbl) + '" data-pct="' + pctVal + '" data-usd="' + item.usd + '" data-tok="' + item.tokens + '" data-steps="' + item.steps + '">' +
+      '<g class="h-bar-g" data-lbl="' + esc(lbl) + '" data-pct="' + pctVal + '" data-usd="' + item.usd + '" data-tok="' + (item.tokens || 0) + '" data-steps="' + (item.steps || 0) + '" data-mem="' + esc(memTip) + '">' +
         '<rect x="' + (padL + i * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:pointer"/>' +
-        '<rect class="h-bar-rect" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + fill + '" fill-opacity="' + opacity + '"/>' +
+        barRects +
       '</g>'
     );
     if (i % tickStep === 0 || i === list.length - 1) {
@@ -2429,7 +2633,11 @@ function renderActivityChart(d) {
     const usd = Number(g.getAttribute('data-usd') || 0);
     const tok = Number(g.getAttribute('data-tok') || 0);
     const st = Number(g.getAttribute('data-steps') || 0);
-    tip.textContent = lbl + ' · ' + fmtPct(pct, usd) + ' · ' + fmtTok(tok) + ' tok · ' + st + (lang === 'zh' ? ' 轮 (参考 ' : ' steps (ref ') + fmtUsd(usd) + ')';
+    const memStr = g.getAttribute('data-mem') || '';
+    tip.textContent = lbl + ' · ' + fmtPct(pct, usd) +
+      (tok > 0 ? ' · ' + fmtTok(tok) : '') +
+      ' · ' + st + (lang === 'zh' ? ' 轮 (' : ' steps (') + fmtUsd(usd) + ')' +
+      (memStr ? ' · ' + memStr : '');
     tip.classList.add('show');
   };
   svg.onmouseleave = () => tip.classList.remove('show');
@@ -2477,13 +2685,22 @@ async function loadMemberDetail(memberId) {
       '</div>';
     };
 
+    const costPartsStr = (tb.totalTokens || 0) > 0
+      ? (lang === 'zh'
+          ? '新输入 ' + fmtTok(tb.inputTokens) + ' (' + fmtUsd(tb.inputUsd) + ') · 输出 ' + fmtTok(tb.outputTokens) + ' (' + fmtUsd(tb.outputUsd) + ') · 缓存 ' + fmtTok(tb.cacheReadTokens) + ' (' + fmtUsd(tb.cacheReadUsd) + ')'
+          : 'In ' + fmtTok(tb.inputTokens) + ' (' + fmtUsd(tb.inputUsd) + ') · Out ' + fmtTok(tb.outputTokens) + ' (' + fmtUsd(tb.outputUsd) + ') · Cache ' + fmtTok(tb.cacheReadTokens) + ' (' + fmtUsd(tb.cacheReadUsd) + ')')
+      : 'In 0 · Out 0 · Cache 0';
+    const thinkLine = (tb.thinkingTokens || 0) > 0
+      ? '<div style="color:var(--muted);margin-top:2px">' + (lang === 'zh' ? '思考占比 ' : 'Thinking ') + (tb.thinkingShareOfOutPct || 0) + '% (' + fmtTok(tb.thinkingTokens) + ')</div>'
+      : '';
     const cacheBox =
       '<div class="detail-sub-box mono">' +
         '<div style="display:flex;justify-content:space-between;margin-bottom:2px">' +
           '<span>' + (lang === 'zh' ? '缓存命中率' : 'Cache hit') + '</span>' +
           '<strong style="color:var(--good)">' + (tb.cacheHitPct || 0) + '%</strong>' +
         '</div>' +
-        '<div style="color:var(--muted)">In ' + fmtTok(tb.inputTokens) + ' · Out ' + fmtTok(tb.outputTokens) + ' · Cache ' + fmtTok(tb.cacheReadTokens) + '</div>' +
+        '<div style="color:var(--muted);line-height:1.45">' + esc(costPartsStr) + '</div>' +
+        thinkLine +
       '</div>';
 
     const mColor = (lastBoardMembers[memberId] && lastBoardMembers[memberId].color) || 'var(--primary)';
@@ -2507,25 +2724,27 @@ async function loadMemberDetail(memberId) {
 
     const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
     const modRows = (d.modelBreakdown || []).length
-      ? d.modelBreakdown.slice(0, 5).map((m, i) =>
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;margin-bottom:5px">' +
+      ? d.modelBreakdown.slice(0, 5).map((m, i) => {
+          const rTip = m.rate ? (lang === 'zh' ? '单价 (每 1M In/Out/Cache)：' : 'Rate/1M: ') + fmtRateShort(m.rate) : '';
+          return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;margin-bottom:5px" title="' + esc(rTip) + '">' +
             '<span class="model-name"><span class="dot" style="width:6px;height:6px;background:' + CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length] + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
             '<span class="mono"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
-          '</div>'
-        ).join('')
+          '</div>';
+        }).join('')
       : '<div style="font-size:11.5px;color:var(--muted)">' + (lang === 'zh' ? '暂无记录' : 'No usage') + '</div>';
 
     const auditNote = (d.recentIntegrityEvents || []).length
       ? '<div class="detail-sub-box" style="color:var(--danger)">' + esc(d.recentIntegrityEvents[0].summary) + '</div>'
       : '';
 
+    const verTxt = d.lastClientVersion ? ' · v' + d.lastClientVersion : '';
     const srcSummary = (d.sources?.desktopUsd > 0 || d.sources?.cliUsd > 0)
-      ? (lang === 'zh' ? '桌面 ' : 'IDE ') + (d.sources?.desktopPct || 0) + '% / CLI ' + (d.sources?.cliPct || 0) + '% · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev')
-      : (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev');
+      ? (lang === 'zh' ? '桌面 ' : 'IDE ') + (d.sources?.desktopPct || 0) + '% / CLI ' + (d.sources?.cliPct || 0) + '% · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev') + verTxt
+      : (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev') + verTxt;
 
     box.innerHTML =
       '<div class="detail-grid agf-reveal">' +
-        '<div class="detail-col"><h4>' + (lang === 'zh' ? '多窗口占比与缓存' : 'Window shares & cache') + '</h4>' +
+        '<div class="detail-col"><h4>' + (lang === 'zh' ? '多窗口占比与费用构成' : 'Window shares & cost') + '</h4>' +
           shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
           shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
           shareWinItem(lang === 'zh' ? '本周期' : 'Cycle', q.cycle, caps.cycleUsedUsd) +
@@ -2538,6 +2757,12 @@ async function loadMemberDetail(memberId) {
         '</div>' +
         '<div class="detail-col"><h4>' + (lang === 'zh' ? '模型使用占比' : 'Model share') + '</h4>' + modRows + auditNote + '</div>' +
       '</div>';
+
+    focusedMemberDetail = d;
+    if (lastBoardData) {
+      renderActivityChart(lastBoardData);
+      renderModelBreakdown(lastBoardData);
+    }
   } catch (e) {
     box.innerHTML = '<div style="font-size:12px;color:var(--danger)">' + esc(e.message) + '</div>';
   }
@@ -2612,15 +2837,19 @@ function renderMemberRows(d) {
   const triSvg = '<svg width="8" height="8" viewBox="0 0 10 10" fill="currentColor"><path d="M3 1.8L7.8 5L3 8.2V1.8Z"/></svg>';
   const sorted = getSortedMembers(d.members);
   const isPoolMode = d.summary?.quotaMode === 'pool';
+  const isLowSample = Boolean(d.summary?.isLowSampleRelative);
   const memberCount = Number(d.summary?.memberCount) || sorted.length || 1;
 
   tbody.innerHTML = sorted.map((m) => {
-    const qStatus = m.quotaStatus || 'ok';
+    const rawQStatus = m.quotaStatus || 'ok';
+    const qStatus = isLowSample && !isPoolMode ? 'ok' : rawQStatus;
     const qPct = m.quotaPct ?? 100;
     const qUsed = Number(m.quotaUsedPct) || 0;
     const barW = memberCount <= 1 && !isPoolMode
       ? (m.usedUsd > 0 ? 100 : 0)
-      : Math.min(100, qUsed);
+      : isPoolMode
+        ? Math.min(100, qUsed)
+        : Math.min(100, m.usedUsd > 0 ? m.sharePct : 0);
     const isExpanded = expandedMemberId === m.id;
     const isMe = Boolean(myMemberId && m.id === myMemberId);
     const roleTag = m.role === 'manager' ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '';
@@ -2644,6 +2873,7 @@ function renderMemberRows(d) {
     const quotaSuffix = m.isAutoQuota ? '' : (lang === 'zh' ? ' (指定)' : ' (pin)');
     let meterLeft = '';
     let meterRight = '';
+    let meterTip = '';
     if (isPoolMode) {
       meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (lang === 'zh' ? '已用 ' : 'Used ') + qUsed + '%</span>';
       meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '份额 ' : '') + qPct + '%' + esc(quotaSuffix) + '</span>';
@@ -2651,8 +2881,13 @@ function renderMemberRows(d) {
       meterLeft = '<span class="meter-pct mono" style="color:var(--good)">' + (lang === 'zh' ? '份额 100%' : '100%') + '</span>';
       meterRight = '<span class="meter-cap">' + (lang === 'zh' ? '单成员独享' : 'Solo') + '</span>';
     } else {
-      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (m.usedUsd > 0 ? (lang === 'zh' ? '相对 ' : 'Rel ') + qUsed + '%' : '0%') + '</span>';
-      meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '份额 ' : '') + qPct + '%' + esc(quotaSuffix) + '</span>';
+      meterLeft = '<span class="meter-pct mono ' + esc(qStatus) + '">' + (m.usedUsd > 0 ? (lang === 'zh' ? '占 ' : 'Share ') + fmtPct(m.sharePct, m.usedUsd) : '0%') + '</span>';
+      meterRight = '<span class="meter-cap mono">' + (lang === 'zh' ? '目标 ' : 'Target ') + qPct + '%' + esc(quotaSuffix) + '</span>';
+      if (m.usedUsd > 0) {
+        meterTip = lang === 'zh'
+          ? '占全组 ' + m.sharePct + '% / 目标份额 ' + qPct + '%（约为目标的 ' + qUsed + '%）'
+          : m.sharePct + '% of group vs ' + qPct + '% target (' + qUsed + '% of target)';
+      }
     }
 
     const topMod = m.topModels && m.topModels[0];
@@ -2690,7 +2925,7 @@ function renderMemberRows(d) {
           '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span></div>' +
         '</div>' +
       '</div></td>' +
-      '<td><div class="meter-box">' +
+      '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +
         '<div class="meter-top">' + meterLeft + meterRight + '</div>' +
         '<div class="meter-track"><div class="meter-fill ' + esc(qStatus) + '" style="width:' + barW + '%"></div></div>' +
       '</div></td>' +
@@ -2766,24 +3001,50 @@ function renderBoard(d) {
       : (s.totalSteps || 0) + ' steps · ref ' + fmtUsd(s.totalUsd) + planExtra;
   }
 
+  const deltaEl = document.getElementById('heroDeltaBadge');
+  if (deltaEl) {
+    const cmp = d.comparison || {};
+    const dPct = cmp.deltaUsdPct;
+    const cmpLblMap = lang === 'zh'
+      ? { yesterday: '较昨日', prevDay: '较前日', prev7d: '较前7天', prev30d: '较前30天', prevCycle: '较上周期', prevRange: '较上期' }
+      : { yesterday: 'vs yest', prevDay: 'vs prev', prev7d: 'vs prev 7d', prev30d: 'vs prev 30d', prevCycle: 'vs prev', prevRange: 'vs prev' };
+    if (dPct !== null && dPct !== undefined && Number(cmp.prevTotalUsd || 0) >= 0.05 && Number(s.totalUsd || 0) > 0) {
+      const sign = dPct > 0 ? '↑ +' : dPct < 0 ? '↓ ' : '';
+      deltaEl.className = 'delta-badge mono' + (dPct > 5 ? ' up' : dPct < -5 ? ' down' : '');
+      deltaEl.textContent = sign + Math.round(dPct) + '% ' + (cmpLblMap[cmp.labelKey] || '');
+      deltaEl.style.display = 'inline-flex';
+    } else {
+      deltaEl.style.display = 'none';
+    }
+  }
+
   // KPI 2: Quota Balance & Online Seats
   const overCnt = Number(s.overQuotaCount) || 0;
   const warnCnt = Number(s.warnQuotaCount) || 0;
-  const quotaCls = overCnt > 0 ? 'ntag-over' : warnCnt > 0 ? 'ntag-warn' : 'ntag-good';
-  const quotaText = overCnt > 0
+  const isLowSample = Boolean(s.isLowSampleRelative);
+  let quotaCls = overCnt > 0 ? 'ntag-over' : warnCnt > 0 ? 'ntag-warn' : 'ntag-good';
+  let quotaText = overCnt > 0
     ? (lang === 'zh' ? overCnt + ' 人超出份额' : overCnt + ' over share')
     : warnCnt > 0
       ? (lang === 'zh' ? warnCnt + ' 人略超份额' : warnCnt + ' above share')
       : (lang === 'zh' ? '份额均衡' : 'Balanced');
+  if (isLowSample && !isPoolMode && (overCnt > 0 || warnCnt > 0 || s.totalUsd === 0)) {
+    quotaCls = s.totalUsd > 0 ? 'ntag-gray' : 'ntag-good';
+    quotaText = s.totalUsd > 0
+      ? (lang === 'zh' ? '早期样本 · 暂不预警' : 'Early sample')
+      : (lang === 'zh' ? '当前窗口无消耗' : 'No usage yet');
+  }
   document.getElementById('kpiSeatsBadge').textContent =
     (lang === 'zh' ? '在线 ' : 'Online ') + (s.onlineCount || 0) + '/' + (s.memberCount || 0) + ' (' + maxSeats + ')';
   document.getElementById('kpiQuotaMain').innerHTML =
     '<span class="ntag ' + quotaCls + '" style="font-size:12.5px;padding:3px 10px">' + esc(quotaText) + '</span>';
   const hasCustomQuota = (d.members || []).some((m) => !m.isAutoQuota);
   const equalShareLbl = s.memberCount > 0 ? (Math.round((100 / s.memberCount) * 10) / 10) + '%' : '100%';
-  document.getElementById('kpiQuotaSub').textContent = hasCustomQuota
-    ? (lang === 'zh' ? '按自定义配额比例核算' : 'Custom percentage split')
-    : (lang === 'zh' ? '自动均分 · 每人 ' + equalShareLbl : 'Auto-equal · ' + equalShareLbl + ' each');
+  document.getElementById('kpiQuotaSub').textContent = isLowSample && !isPoolMode && s.totalUsd > 0
+    ? (lang === 'zh' ? '总额达 $5 且多人活跃后启用份额预警' : 'Alerts activate once spend ≥ $5')
+    : hasCustomQuota
+      ? (lang === 'zh' ? '按自定义配额比例核算' : 'Custom percentage split')
+      : (lang === 'zh' ? '自动均分 · 每人 ' + equalShareLbl : 'Auto-equal · ' + equalShareLbl + ' each');
 
   // KPI 3: Cache Hit & Client Split %
   document.getElementById('kpiCacheVal').textContent = tb.totalTokens > 0 ? (tb.cacheHitPct || 0) + '%' : '—';
@@ -2791,20 +3052,38 @@ function renderBoard(d) {
     ? 'IDE ' + (tb.desktopSharePct || 0) + '% · CLI ' + (tb.cliSharePct || 0) + '%'
     : '';
   document.getElementById('kpiCacheSub').textContent = tb.cacheSavedUsd > 0
-    ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd)
+    ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd) + ((tb.thinkingTokens || 0) > 0 ? (lang === 'zh' ? ' · 思考 ' : ' · Think ') + fmtTok(tb.thinkingTokens) : '')
     : (lang === 'zh' ? 'Input + Cache 复用效率' : 'Prompt cache efficiency');
 
-  // KPI 4: Shared AI Credits
-  document.getElementById('kpiCreditsVal').textContent = rec.latest
-    ? String(rec.latest.balance)
-    : (s.poolTotalCredits > 0 ? String(s.poolTotalCredits) : '—');
+  // KPI 4: Smart Adaptive Card — Shared AI Credits (if configured) OR Cycle Pace & Projection!
+  const k4Title = document.getElementById('kpiCreditsTitle');
+  const k4Link = document.getElementById('kpiCreditsLink');
+  const k4Val = document.getElementById('kpiCreditsVal');
   const creditsSubEl = document.getElementById('kpiCreditsSub');
-  creditsSubEl.style.color = rec.runsOutBeforeReset ? 'var(--warn)' : 'var(--muted)';
-  creditsSubEl.textContent = rec.estimatedDaysLeft !== null && rec.estimatedDaysLeft !== undefined
-    ? (lang === 'zh' ? '预计可撑 ' + rec.estimatedDaysLeft + ' 天' : '~' + rec.estimatedDaysLeft + 'd runway')
-    : rec.latest
-      ? (rec.latest.note || fmtAgo(rec.latest.recorded_at))
-      : (lang === 'zh' ? '点击登记余额对账' : 'Click to log balance');
+  const hasCreditsMode = Boolean(rec.latest || s.poolTotalCredits > 0);
+  if (hasCreditsMode) {
+    if (k4Title) k4Title.textContent = t('kpiCredits');
+    if (k4Link) k4Link.textContent = t('manageLink');
+    k4Val.textContent = rec.latest ? String(rec.latest.balance) : String(s.poolTotalCredits);
+    creditsSubEl.style.color = rec.runsOutBeforeReset ? 'var(--warn)' : 'var(--muted)';
+    creditsSubEl.textContent = rec.estimatedDaysLeft !== null && rec.estimatedDaysLeft !== undefined
+      ? (lang === 'zh' ? '预计可撑 ' + rec.estimatedDaysLeft + ' 天' : '~' + rec.estimatedDaysLeft + 'd runway')
+      : rec.latest
+        ? (rec.latest.note || fmtAgo(rec.latest.recorded_at))
+        : (lang === 'zh' ? '点击登记余额对账' : 'Click to log balance');
+  } else {
+    if (k4Title) k4Title.textContent = lang === 'zh' ? '本周期预计' : 'Cycle projection';
+    if (k4Link) {
+      k4Link.textContent = cyc.dailyAvgUsd > 0
+        ? (lang === 'zh' ? '日均 ' : 'Avg ') + fmtUsd(cyc.dailyAvgUsd) + (lang === 'zh' ? '/天' : '/d')
+        : (lang === 'zh' ? 'Credits 对账' : 'Log credits');
+    }
+    k4Val.textContent = cyc.cycleUsedUsd > 0 ? fmtUsd(cyc.projectedCycleUsd) : '$0.00';
+    creditsSubEl.style.color = 'var(--muted)';
+    creditsSubEl.textContent = lang === 'zh'
+      ? '本周期已用 ' + fmtUsd(cyc.cycleUsedUsd) + ' · 第 ' + (cyc.daysElapsed || 1) + '/' + (cyc.daysTotal || 30) + ' 天'
+      : 'Cycle used ' + fmtUsd(cyc.cycleUsedUsd) + ' · day ' + (cyc.daysElapsed || 1) + '/' + (cyc.daysTotal || 30);
+  }
 
   // Rules caption in Member Panel Header
   document.getElementById('rulesLine').textContent = lang === 'zh'
@@ -2852,7 +3131,11 @@ function renderBoard(d) {
   const activeSpenders = (d.members || []).filter((m) => m.usedUsd > 0);
   if (!activeSpenders.length) {
     ribbon.innerHTML = '';
-    legend.innerHTML = '<span style="color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无用量记录' : 'No usage recorded in this window yet') + '</span>';
+    const jumpBtns = d.period === 'today'
+      ? ' <button type="button" class="empty-quick-btn" data-quick-period="yesterday">' + (lang === 'zh' ? '查看昨日' : 'Yesterday') + '</button>' +
+        ' <button type="button" class="empty-quick-btn" data-quick-period="7d">' + (lang === 'zh' ? '查看近 7 天' : 'Last 7d') + '</button>'
+      : ' <button type="button" class="empty-quick-btn" data-quick-period="30d">' + (lang === 'zh' ? '查看近 30 天' : 'Last 30d') + '</button>';
+    legend.innerHTML = '<span style="color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无用量记录' : 'No usage recorded in this window yet') + '</span>' + jumpBtns;
   } else {
     ribbon.innerHTML = activeSpenders.map((m) =>
       '<div class="ribbon-seg" data-jump-member="' + esc(m.id) + '" style="width:' + Math.max(1.5, m.sharePct) + '%;background:' + esc(m.color) + '" title="' + esc(m.name) + ' · ' + fmtPct(m.sharePct, m.usedUsd) + ' / ' + (lang === 'zh' ? '份额 ' : 'quota ') + (m.quotaPct ?? 100) + '%"></div>'
@@ -2868,29 +3151,39 @@ function renderBoard(d) {
   (d.members || []).forEach((m) => { lastBoardMembers[m.id] = m; });
   renderMemberRows(d);
   renderActivityChart(d);
+  renderModelBreakdown(d);
+}
 
-  // Model Mix Breakdown using Cursor AI-Timeline Pastel Palette
+function renderModelBreakdown(d) {
+  const focus = focusedMemberDetail && expandedMemberId === focusedMemberDetail.id ? focusedMemberDetail : null;
+  const models = focus ? (focus.modelBreakdown || []) : (d.modelBreakdown || []);
+  const tb = focus ? (focus.tokensBreakdown || {}) : (d.tokensBreakdown || {});
+
   const subCap = document.getElementById('modelSubCaption');
   if (subCap) {
     const pSrc = d.rules?.pricingSource || 'builtin';
-    subCap.textContent = lang === 'zh'
-      ? '三级定价 (' + pSrc + ') · 金额仅作参考'
-      : '3-tier (' + pSrc + ') · USD as ref';
+    subCap.textContent = focus
+      ? (lang === 'zh' ? focus.name + ' · 三级定价 (' + pSrc + ')' : focus.name + ' · ' + pSrc)
+      : (lang === 'zh' ? '三级定价 (' + pSrc + ') · $/1M In/Out/Cache' : '3-tier (' + pSrc + ') · $/1M');
   }
   const ml = document.getElementById('modelList');
   const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
-  if (!d.modelBreakdown || d.modelBreakdown.length === 0) {
+  if (!models.length) {
     ml.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:12px 0">' + (lang === 'zh' ? '当前窗口暂无模型使用记录' : 'No model usage in this window yet') + '</div>';
   } else {
-    ml.innerHTML = d.modelBreakdown.slice(0, 5).map((m, i) => {
+    ml.innerHTML = models.slice(0, 5).map((m, i) => {
       const c = CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length];
       const barPct = m.usd > 0 ? Math.max(2, Math.min(100, m.sharePct)) : 0;
-      return '<div>' +
+      const rateStr = m.rate ? fmtRateShort(m.rate) : '';
+      const metaLeft = (m.tokens > 0 ? fmtTok(m.tokens) : '') + (m.steps > 0 ? (m.tokens > 0 ? ' · ' : '') + m.steps + (lang === 'zh' ? ' 轮' : ' steps') : '');
+      const rowTitle = rateStr ? (lang === 'zh' ? '生效单价 (每 1M In/Out/Cache)：' : 'Rate per 1M: ') + rateStr : '';
+      return '<div title="' + esc(rowTitle) + '">' +
         '<div class="model-row">' +
           '<span class="model-name"><span class="dot" style="background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
           '<span class="mono" style="font-size:11.5px;flex-shrink:0"><strong style="color:var(--ink);font-weight:500">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
         '</div>' +
         '<div class="meter-track"><div class="meter-fill" style="width:' + barPct + '%;background:' + c + '"></div></div>' +
+        (metaLeft || rateStr ? '<div class="model-meta mono"><span>' + esc(metaLeft) + '</span><span>' + esc(rateStr) + '</span></div>' : '') +
       '</div>';
     }).join('');
   }
@@ -2901,6 +3194,9 @@ function renderBoard(d) {
     const inPct = Math.round((tb.inputTokens / tb.totalTokens) * 1000) / 10;
     const outPct = Math.round((tb.outputTokens / tb.totalTokens) * 1000) / 10;
     const cachePct = Math.max(0, Math.round((tb.cacheReadTokens / tb.totalTokens) * 1000) / 10);
+    const thinkPart = (tb.thinkingTokens || 0) > 0
+      ? '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-edit)"></span>Think ' + fmtTok(tb.thinkingTokens) + '</span>'
+      : '';
     tokEl.innerHTML =
       '<div class="tok-strip">' +
         '<div class="tok-strip-head">' +
@@ -2908,14 +3204,15 @@ function renderBoard(d) {
           '<span class="mono" style="color:var(--good)">' + (tb.cacheHitPct || 0) + '% ' + esc(lang === 'zh' ? '缓存命中' : 'cache hit') + '</span>' +
         '</div>' +
         '<div class="tok-bar">' +
-          (tb.cacheReadTokens > 0 ? '<span style="width:' + Math.max(1, cachePct) + '%;background:var(--tl-grep)" title="Cache Read ' + fmtTok(tb.cacheReadTokens) + '"></span>' : '') +
-          (tb.inputTokens > 0 ? '<span style="width:' + Math.max(1, inPct) + '%;background:var(--tl-read)" title="Input ' + fmtTok(tb.inputTokens) + '"></span>' : '') +
-          (tb.outputTokens > 0 ? '<span style="width:' + Math.max(1, outPct) + '%;background:var(--tl-thinking)" title="Output ' + fmtTok(tb.outputTokens) + '"></span>' : '') +
+          (tb.cacheReadTokens > 0 ? '<span style="width:' + Math.max(1, cachePct) + '%;background:var(--tl-grep)" title="Cache Read ' + fmtTok(tb.cacheReadTokens) + ' (' + fmtUsd(tb.cacheReadUsd) + ')"></span>' : '') +
+          (tb.inputTokens > 0 ? '<span style="width:' + Math.max(1, inPct) + '%;background:var(--tl-read)" title="Input ' + fmtTok(tb.inputTokens) + ' (' + fmtUsd(tb.inputUsd) + ')"></span>' : '') +
+          (tb.outputTokens > 0 ? '<span style="width:' + Math.max(1, outPct) + '%;background:var(--tl-thinking)" title="Output ' + fmtTok(tb.outputTokens) + ' (' + fmtUsd(tb.outputUsd) + ')"></span>' : '') +
         '</div>' +
         '<div class="tok-legend mono">' +
           '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-grep)"></span>Cache ' + fmtTok(tb.cacheReadTokens) + '</span>' +
           '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-read)"></span>In ' + fmtTok(tb.inputTokens) + '</span>' +
           '<span class="legend-item"><span class="dot" style="width:6px;height:6px;background:var(--tl-thinking)"></span>Out ' + fmtTok(tb.outputTokens) + '</span>' +
+          thinkPart +
         '</div>' +
       '</div>';
   } else {
@@ -3045,6 +3342,22 @@ async function loadAdmin() {
   }
 
   adminMembersCache = data.members || [];
+  adminPricingTable = data.pricingTable || [];
+  adminCustomPricing = (data.settings.customPricing && typeof data.settings.customPricing === 'object') ? { ...data.settings.customPricing } : {};
+  adminServerVersion = data.serverVersion || '';
+  if (document.getElementById('pricingEditorBox')?.classList.contains('open')) {
+    renderPricingEditor();
+  }
+
+  // Auto-select the next unused palette color for the "Add member" form
+  const memberPalette = ['#f54e00', '#1f8a65', '#3b7dd8', '#8b5cf6', '#c08532', '#cf2d56'];
+  const usedColorSet = new Set(adminMembersCache.map((m) => String(m.color || '').toLowerCase()));
+  const nextAutoColor = memberPalette.find((c) => !usedColorSet.has(c)) || memberPalette[adminMembersCache.length % memberPalette.length];
+  const colorInputEl = document.getElementById('newMemberColor');
+  if (colorInputEl) {
+    colorInputEl.value = nextAutoColor;
+    syncColorPresetRing(nextAutoColor);
+  }
   const maxMembers = data.maxMembers || 6;
   const seatsHint = document.getElementById('memberSeatsHint');
   if (seatsHint) {
@@ -3090,6 +3403,11 @@ async function loadAdmin() {
             : 'Quota ' + effPct + '%' + (m.is_auto_quota ? ' (eq)' : ' (pin)'))
         : '';
       const emailInfo = m.email_hint ? ' · ' + m.email_hint : '';
+      const cliVer = m.last_client_version ? String(m.last_client_version) : '';
+      const isOutdatedCli = Boolean(cliVer && adminServerVersion && cliVer !== adminServerVersion);
+      const verTag = cliVer
+        ? ' <span class="ntag ' + (isOutdatedCli ? 'ntag-warn' : 'ntag-gray') + '" title="' + esc(isOutdatedCli ? (lang === 'zh' ? '服务端已是 v' + adminServerVersion + '，成员可执行 npm i -g agy-family@latest 更新' : 'Server is v' + adminServerVersion) : 'Client version') + '">v' + esc(cliVer) + (isOutdatedCli ? (lang === 'zh' ? ' 旧版' : ' old') : '') + '</span>'
+        : '';
       const acctAdminTag = m.account_status === 'verified'
         ? ' <span class="ntag ntag-good">' + esc(t('acctVerified')) + '</span>'
         : m.account_status === 'mismatch'
@@ -3109,6 +3427,7 @@ async function loadAdmin() {
             '<div><strong style="font-weight:600">' + esc(m.name) + '</strong>' +
               (isMgr ? ' <span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
               acctAdminTag +
+              verTag +
               (paused ? ' <span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
               '<div style="font-size:11px;color:var(--muted)" class="mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + '</div>' +
             '</div>' +
@@ -3224,13 +3543,134 @@ document.getElementById('creditsPropBtn')?.addEventListener('click', () => {
 
 function toggleMemberExpand(id) {
   expandedMemberId = expandedMemberId === id ? null : id;
+  if (!expandedMemberId) {
+    focusedMemberDetail = null;
+  }
   if (lastBoardData) {
     renderMemberRows(lastBoardData);
-    if (expandedMemberId) loadMemberDetail(expandedMemberId);
+    if (expandedMemberId) {
+      loadMemberDetail(expandedMemberId);
+    } else {
+      renderActivityChart(lastBoardData);
+      renderModelBreakdown(lastBoardData);
+    }
   } else {
     fetchBoard();
   }
 }
+
+document.getElementById('telemetryFocusChip')?.addEventListener('click', () => {
+  expandedMemberId = null;
+  focusedMemberDetail = null;
+  if (lastBoardData) {
+    renderMemberRows(lastBoardData);
+    renderActivityChart(lastBoardData);
+    renderModelBreakdown(lastBoardData);
+  }
+});
+
+document.getElementById('shareLegend')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-quick-period]');
+  if (!btn) return;
+  const nextP = btn.getAttribute('data-quick-period') || 'yesterday';
+  period = nextP;
+  customFrom = '';
+  customTo = '';
+  if (!chartModeManual) {
+    chartMode = (period === 'today' || period === 'yesterday') ? 'hourly' : 'daily';
+  }
+  updateRangeTriggerLabel(null);
+  fetchBoard({ triggerBtn: document.getElementById('rangeTrigger') });
+});
+
+function renderPricingEditor() {
+  const listEl = document.getElementById('pricingEditorList');
+  if (!listEl) return;
+  const q = (document.getElementById('pricingSearchInput')?.value || '').trim().toLowerCase();
+  const rows = (adminPricingTable || []).filter((r) => !q || r.id.includes(q) || String(r.label || '').toLowerCase().includes(q));
+  if (!rows.length) {
+    listEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);padding:6px 2px">' + (lang === 'zh' ? '无匹配模型' : 'No matching models') + '</div>';
+    return;
+  }
+  listEl.innerHTML = rows.slice(0, 60).map((r) => {
+    const badgeCls = r.isCustom ? 'ntag-warn' : r.source === 'builtin' ? 'ntag-gray' : 'ntag-good';
+    const badgeTxt = r.isCustom ? (lang === 'zh' ? '自定义' : 'custom') : r.source;
+    const isEditing = editingPriceId === r.id;
+    const editForm = isEditing
+      ? '<div class="pricing-edit-inline" data-edit-row="' + esc(r.id) + '">' +
+          '<input type="number" step="0.01" min="0.001" data-pf="input" value="' + esc(r.input) + '" placeholder="In $/1M" title="Input $/1M" />' +
+          '<input type="number" step="0.01" min="0.001" data-pf="output" value="' + esc(r.output) + '" placeholder="Out $/1M" title="Output $/1M" />' +
+          '<input type="number" step="0.001" min="0" data-pf="cacheRead" value="' + esc(r.cacheRead) + '" placeholder="Cache $/1M" title="Cache Read $/1M" />' +
+          '<button type="button" class="btn btn-sm btn-primary" data-pact="save" data-pid="' + esc(r.id) + '">' + esc(t('saveMember')) + '</button>' +
+        '</div>'
+      : '';
+    return '<div class="pricing-item" style="flex-direction:column;align-items:stretch">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+        '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+          '<strong style="font-weight:500">' + esc(r.label) + '</strong> ' +
+          '<span class="ntag ' + badgeCls + '">' + esc(badgeTxt) + '</span>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
+          '<span class="mono" style="color:var(--body)">' + esc(fmtRateShort(r)) + '</span>' +
+          '<button type="button" class="btn btn-sm" data-pact="edit" data-pid="' + esc(r.id) + '">' + esc(isEditing ? t('cancel') : (lang === 'zh' ? '改价' : 'Edit')) + '</button>' +
+          (r.isCustom ? '<button type="button" class="btn btn-sm btn-danger" data-pact="reset" data-pid="' + esc(r.id) + '">' + (lang === 'zh' ? '恢复' : 'Reset') + '</button>' : '') +
+        '</div>' +
+      '</div>' +
+      editForm +
+    '</div>';
+  }).join('');
+}
+
+document.getElementById('togglePricingEditorBtn')?.addEventListener('click', () => {
+  const box = document.getElementById('pricingEditorBox');
+  if (!box) return;
+  box.classList.toggle('open');
+  if (box.classList.contains('open')) renderPricingEditor();
+});
+document.getElementById('pricingSearchInput')?.addEventListener('input', () => renderPricingEditor());
+document.getElementById('pricingEditorList')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-pact]');
+  if (!btn) return;
+  const act = btn.getAttribute('data-pact');
+  const pid = btn.getAttribute('data-pid');
+  if (!pid) return;
+  if (act === 'edit') {
+    editingPriceId = editingPriceId === pid ? '' : pid;
+    renderPricingEditor();
+    return;
+  }
+  if (act === 'save') {
+    const row = document.querySelector('[data-edit-row="' + pid + '"]');
+    if (!row) return;
+    const inp = Number(row.querySelector('[data-pf="input"]').value);
+    const out = Number(row.querySelector('[data-pf="output"]').value);
+    const cr = Number(row.querySelector('[data-pf="cacheRead"]').value);
+    if (!Number.isFinite(inp) || inp <= 0 || !Number.isFinite(out) || out <= 0 || !Number.isFinite(cr) || cr < 0) {
+      showToast(lang === 'zh' ? '请输入有效的正数单价' : 'Invalid rate values', 'err');
+      return;
+    }
+    const existingEntry = (adminPricingTable || []).find((x) => x.id === pid);
+    const nextCustom = { ...(adminCustomPricing || {}), [pid]: { label: existingEntry?.label || pid, input: inp, output: out, cacheRead: cr, cacheWrite: inp } };
+    await withBtnLoading(btn, async () => {
+      await adminReq('/api/admin/settings', { method: 'PATCH', body: JSON.stringify({ customPricing: nextCustom }) });
+      editingPriceId = '';
+      showToast(lang === 'zh' ? '已保存自定义单价并重算看板' : 'Custom rate saved');
+      await loadAdmin();
+      await fetchBoard({ silent: true });
+    });
+    return;
+  }
+  if (act === 'reset') {
+    const nextCustom = { ...(adminCustomPricing || {}) };
+    delete nextCustom[pid];
+    await withBtnLoading(btn, async () => {
+      await adminReq('/api/admin/settings', { method: 'PATCH', body: JSON.stringify({ customPricing: Object.keys(nextCustom).length ? nextCustom : null }) });
+      showToast(lang === 'zh' ? '已恢复为在线缓存单价' : 'Restored default rate');
+      await loadAdmin();
+      await fetchBoard({ silent: true });
+    });
+  }
+});
 
 document.getElementById('shareRibbon').addEventListener('click', (e) => {
   const seg = e.target.closest('.ribbon-seg');
