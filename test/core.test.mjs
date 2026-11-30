@@ -17,7 +17,9 @@ import {
   hashEmailSha256,
   isKnownModelRate,
   maskEmailHint,
+  normalizeModelName,
   parseStepUsageMetadata,
+  resolveModelEnum,
 } from '../packages/core/src/index.mjs';
 
 function encodeVarint(value) {
@@ -358,11 +360,15 @@ test('delta sync skips unchanged buckets and transmits only modified buckets unt
 });
 
 test('unknown model enums receive conservative fallback pricing and invite URI carries optional viewKey', () => {
+  assert.equal(resolveModelEnum(1525), 'Gemini 4 Hydrogen');
+  assert.equal(resolveModelEnum(1402), 'Claude Opus 5.5');
+  assert.equal(normalizeModelName('Model #1525'), 'Gemini 4 Hydrogen');
   assert.equal(isKnownModelRate('Gemini 4 Neon'), true);
-  assert.equal(isKnownModelRate('Model #1532'), false);
-  const est = estimateUsageUsd({ model: 'Model #1532', input: 500_000, output: 100_000, cacheRead: 0 });
+  assert.equal(isKnownModelRate('Claude Opus 5.5'), true);
+  assert.equal(isKnownModelRate('Model #9999'), false);
+  const est = estimateUsageUsd({ model: 'Model #9999', input: 500_000, output: 100_000, cacheRead: 0 });
   assert.equal(est, 2.0);
-  assert.equal(estimateUsageUsd({ model: 'Model #1532', input: 500_000, fallback: false }), 0);
+  assert.equal(estimateUsageUsd({ model: 'Model #9999', input: 500_000, fallback: false }), 0);
 
   const uriWithKey = encodeInviteUri({
     url: 'https://pool.example.com',

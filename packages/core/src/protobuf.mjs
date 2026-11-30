@@ -3,17 +3,68 @@
 // Never inspects or retains prompts, replies, file paths, or account identifiers.
 
 export const MODEL_ENUM_MAP = Object.freeze({
+  // Gemini 4 Neon (MODEL_PLACEHOLDER_M532..M537)
+  1532: 'Gemini 4 Neon',
+  1533: 'Gemini 4 Neon',
+  1534: 'Gemini 4 Neon',
   1535: 'Gemini 4 Neon',
+  1537: 'Gemini 4 Neon',
+  // Gemini 4 Hydrogen (MODEL_PLACEHOLDER_M525..M531, M578, M669)
+  1525: 'Gemini 4 Hydrogen',
+  1526: 'Gemini 4 Hydrogen',
+  1527: 'Gemini 4 Hydrogen',
+  1528: 'Gemini 4 Hydrogen',
   1530: 'Gemini 4 Hydrogen',
+  1531: 'Gemini 4 Hydrogen',
+  1578: 'Gemini 4 Hydrogen',
+  1669: 'Gemini 4 Hydrogen',
+  // Gemini 4 Carbon (MODEL_PLACEHOLDER_M427, M437, M438, M667)
   1427: 'Gemini 4 Carbon',
+  1437: 'Gemini 4 Carbon',
+  1438: 'Gemini 4 Carbon',
+  1667: 'Gemini 4 Carbon',
+  // Gemini 4 Argon (MODEL_PLACEHOLDER_M417..M419, M681)
   1417: 'Gemini 4 Argon',
+  1418: 'Gemini 4 Argon',
+  1419: 'Gemini 4 Argon',
+  1681: 'Gemini 4 Argon',
+  // Claude 5.5 & 4.x (MODEL_PLACEHOLDER_M400..M405, legacy M26/M35/M37)
+  1400: 'Claude Opus 5.5',
+  1401: 'Claude Opus 5.5',
+  1402: 'Claude Opus 5.5',
+  1403: 'Claude Sonnet 5.5',
+  1404: 'Claude Sonnet 5.5',
+  1405: 'Claude Sonnet 5.5',
+  1026: 'Claude Opus 4.6',
+  1035: 'Claude Sonnet 4.6',
+  1037: 'Claude Opus 4.5',
+  // Gemini 3.8 / 3.5 / 3.1 / 3 Flash
   1318: 'Gemini 3.8 Flash',
   1319: 'Gemini 3.8 Flash',
+  1320: 'Gemini 3.8 Flash',
+  1322: 'Gemini 3.8 Flash',
+  1198: 'Gemini 3.5 Flash Lite',
+  1050: 'Gemini 3.1 Flash Lite',
+  1028: 'Gemini 3.5 Flash Lite',
+  1021: 'Gemini 3.1 Flash Image',
+  1019: 'Gemini 3.5 Flash Lite',
+  1018: 'Gemini 3 Flash',
 });
 
 export function resolveModelEnum(enumId) {
   if (typeof enumId !== 'number' || !Number.isFinite(enumId)) return 'Unknown';
   return MODEL_ENUM_MAP[enumId] || `Model #${enumId}`;
+}
+
+export function normalizeModelName(rawModel) {
+  const s = String(rawModel || '').trim();
+  if (!s) return 'Unknown';
+  const m = s.match(/^Model\s*#(\d+)$/i) || s.match(/^MODEL_PLACEHOLDER_M(\d+)$/i);
+  if (m) {
+    const num = /^MODEL_PLACEHOLDER_M/i.test(s) ? 1000 + Number(m[1]) : Number(m[1]);
+    if (MODEL_ENUM_MAP[num]) return MODEL_ENUM_MAP[num];
+  }
+  return s.slice(0, 64);
 }
 
 export function decodePbFields(buf) {

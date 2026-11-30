@@ -2,6 +2,7 @@
 // 24h activity timeline, member drill-down, CSV settlement export, and shared AI Credits reconciliation.
 
 import { estimateCacheSavedUsd, isKnownModelRate } from '../../core/src/pricing.mjs';
+import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { DEFAULT_SETTINGS, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import { sendDedupedAlert } from './webhooks.mjs';
 
@@ -595,7 +596,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     const tok = inp + out + cached;
     const usd = Number(b.est_usd) || 0;
     const steps = Number(b.steps) || 0;
-    const savedUsd = estimateCacheSavedUsd({ model: b.model, cacheRead: cached });
+    const modName = normalizeModelName(b.model);
+    const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached });
 
     if (hourlyMap.has(b.bucket_hour_ms)) {
       const slot = hourlyMap.get(b.bucket_hour_ms);
@@ -642,8 +644,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       totalDesktopUsd += usd;
     }
 
-    entry.models.set(b.model, roundUsd((entry.models.get(b.model) || 0) + usd));
-    globalModels.set(b.model, roundUsd((globalModels.get(b.model) || 0) + usd));
+    entry.models.set(modName, roundUsd((entry.models.get(modName) || 0) + usd));
+    globalModels.set(modName, roundUsd((globalModels.get(modName) || 0) + usd));
 
     totalUsd += usd;
     totalInputTokens += inp;
@@ -1046,7 +1048,8 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     const tok = inp + out + cached;
     const usd = Number(b.est_usd) || 0;
     const steps = Number(b.steps) || 0;
-    const savedUsd = estimateCacheSavedUsd({ model: b.model, cacheRead: cached });
+    const modName = normalizeModelName(b.model);
+    const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached });
 
     if (hourlyMap.has(b.bucket_hour_ms)) {
       const slot = hourlyMap.get(b.bucket_hour_ms);
@@ -1097,11 +1100,11 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     periodTokens += tok;
     periodSteps += steps;
 
-    const prev = models.get(b.model) || { model: b.model, usd: 0, tokens: 0, steps: 0, isEstimated: !isKnownModelRate(b.model) };
+    const prev = models.get(modName) || { model: modName, usd: 0, tokens: 0, steps: 0, isEstimated: !isKnownModelRate(modName) };
     prev.usd = roundUsd(prev.usd + usd);
     prev.tokens += tok;
     prev.steps += steps;
-    models.set(b.model, prev);
+    models.set(modName, prev);
   }
 
   const modelBreakdown = Array.from(models.values())

@@ -3,6 +3,7 @@
 
 import { encodeInviteUri } from '../../core/src/invite.mjs';
 import { estimateUsageUsd } from '../../core/src/pricing.mjs';
+import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { randomId, randomToken, sha256Hex, timingSafeEqualStr } from './crypto.mjs';
 import { ensureSchema, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import {
@@ -21,7 +22,7 @@ import {
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.5';
+export const SERVER_VERSION = '0.2.6';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -457,7 +458,7 @@ export function createApp({
           if (!Number.isFinite(hourMs) || hourMs < minAllowedTs || hourMs > maxAllowedTs) continue;
           const normalizedHour = Math.floor(hourMs / 3_600_000) * 3_600_000;
           const source = b.source === 'cli' ? 'cli' : 'desktop';
-          const model = String(b.model || 'Unknown').trim().slice(0, 64) || 'Unknown';
+          const model = normalizeModelName(b.model);
           const inputTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.inputTokens) || 0)));
           const outputTokens = Math.min(MAX_TOKENS_PER_BUCKET, Math.max(0, Math.floor(Number(b.outputTokens) || 0)));
           const cacheReadTokens = Math.min(MAX_TOKENS_PER_BUCKET * 4, Math.max(0, Math.floor(Number(b.cacheReadTokens) || 0)));

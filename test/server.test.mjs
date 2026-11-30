@@ -231,7 +231,7 @@ test('end-to-end family board lifecycle: admin CRUD, idempotent multi-device syn
           {
             hourMs: Date.UTC(2026, 10, 29, 9, 0, 0),
             source: 'desktop',
-            model: 'Model #1532', // Unknown enum -> conservative fallback rate ($2/1M input) -> $3.00
+            model: 'Model #9999', // Unknown enum -> conservative fallback rate ($2/1M input) -> $3.00
             inputTokens: 1_500_000,
             outputTokens: 0,
             cacheReadTokens: 0,
@@ -727,7 +727,7 @@ test('Percentage-first quota allocation: auto-equal split, mixed pinned + auto s
           {
             hourMs: Date.UTC(2026, 10, 29, 9, 0, 0),
             source: 'desktop',
-            model: 'Model #1532', // $2 / 1M input -> 10M input = $20
+            model: 'Model #9999', // $2 / 1M input -> 10M input = $20
             inputTokens: 10_000_000,
             outputTokens: 0,
             cacheReadTokens: 0,
