@@ -1238,7 +1238,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.7 · MIT</span>
+    <span class="mono">agy-family v0.2.8 · MIT</span>
   </footer>
 </main>
 

@@ -40,21 +40,44 @@ packages/
 
 ---
 
-## 1. One-Click Manager Deployment (Choose Either)
+## 1. One CLI for Both Joining & Hosting
 
-### Option A: 1-Click Deploy to Cloudflare Workers + D1 (Recommended · Free Tier · Zero CLI)
+Install `agy-family` once — the same CLI handles **joining a family board** and **deploying/managing your own board** (zero `git clone` needed):
+
+```sh
+npm i -g agy-family
+```
+
+- **Join someone's family board** (works for both Antigravity Desktop IDE & `agy` CLI):
+  ```sh
+  agy-family join "agyfam://join?d=..." --daemon
+  ```
+- **Host your own board on Cloudflare Workers + D1 (free tier, 1 command)** — auto-provisions D1, applies migrations, generates `AGY_FAMILY_ADMIN_KEY`, syncs live `models.dev` 3-tier pricing, and with `--self` joins you automatically:
+  ```sh
+  agy-family deploy --self --member "Owner" --email "you@gmail.com" --daemon
+  ```
+- **Invite members, inspect keys, or upgrade anytime**:
+  ```sh
+  agy-family invite "Alice" --email "alice@gmail.com" --quota 20     # Prints ready-to-paste join command
+  agy-family host                                                    # Show board URL, Admin Key & member list
+  npm i -g agy-family@latest && agy-family deploy                    # Idempotent zero-downtime upgrade
+  ```
+- **Self-host locally or on any VPS (built-in Node SQLite)**:
+  ```sh
+  agy-family serve --port 8787
+  ```
+
+---
+
+## 2. Alternative Manager Deployment Options
+
+### Option A: 1-Click Browser Deploy to Cloudflare Workers + D1 (Zero CLI)
 
 Click the button below — Cloudflare automatically forks the template, provisions a brand-new free D1 database, prompts you for `AGY_FAMILY_ADMIN_KEY`, and deploys (tables auto-initialize on first request):
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-Or deploy in one CLI command:
-
-```sh
-git clone https://github.com/xy-tuoren/agy-family.git
-cd agy-family
-npm run deploy:cf   # Auto-creates D1, runs migrations, sets Admin Key, and deploys
-```
+Already deployed via the button? Link it to your local CLI with `agy-family host link --url https://your-board.workers.dev --admin-key adm_...` so you can run `agy-family invite` and `agy-family deploy` upgrades from your terminal.
 
 ### Option B: One-Line Docker Deploy (Prebuilt Multi-Arch GHCR Image · No `git clone`)
 

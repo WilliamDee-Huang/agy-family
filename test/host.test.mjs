@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  buildWranglerConfig,
+  createMemberInvite,
+  deployToCloudflare,
+  extractJsonFromCliOutput,
+  hostConfigPath,
+  parseDeployedWorkerUrl,
+  parseUuidFromText,
+  readHostConfig,
+  sanitizeWorkerName,
+  stageWorkerWorkspace,
+} from '../packages/cli/src/host.mjs';
+import { decodeInviteInput } from '../packages/core/src/index.mjs';
+import { createApp } from '../packages/server-core/src/index.mjs';
+import { createSqliteAdapter } from '../packages/server-node/src/db-sqlite.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('host helpers parse Wrangler output with warning banners and sanitize names cleanly', () => {
+  const noisy = `▲ [WARNING] Proxy environment variables detected. We'll use your proxy for fetch requests.\n[\n  { "uuid": "f500a8a1-42bc-4e95-9d89-e1892794dffe", "name": "agy-family-db" }\n]\n`;
+  const parsed = extractJsonFromCliOutput(noisy);
+  assert.ok(Array.isArray(parsed));
+  assert.equal(parsed[0].uuid, 'f500a8a1-42bc-4e95-9d89-e1892794dffe');
+
+  assert.equal(
+    parseUuidFromText('Created DB with database_id = "A1B2C3D4-1111-2222-3333-444455556666"'),
+    'a1b2c3d4-1111-2222-3333-444455556666',
+  );
+  assert.equal(
+    parseDeployedWorkerUrl('Uploaded agy-family\n  https://my-fam.alice123.workers.dev\n  schedule: 0 */6 * * *'),
+    'https://my-fam.alice123.workers.dev',
+  );
+  assert.equal(sanitizeWorkerName(' My_Family Board! '), 'my-family-board');
+  assert.equal(sanitizeWorkerName(''), 'agy-family');
+
+  const stageDir = mkdtempSync(join(tmpdir(), 'agf-stage-test-'));
+  try {
+    const cfg = buildWranglerConfig({
+      workerName: 'fam-test',
+      databaseName: 'fam-test-db',
+      databaseId: 'f500a8a1-42bc-4e95-9d89-e1892794dffe',
+      boardTitle: 'Test Family',
+    });
+    const outPath = stageWorkerWorkspace({ packageRoot: REPO_ROOT, stageDir, wranglerConfig: cfg });
+    assert.equal(existsSync(outPath), true);
+    assert.equal(existsSync(join(stageDir, 'packages/worker/src/index.mjs')), true);
+    assert.equal(existsSync(join(stageDir, 'packages/worker/migrations/0005_account_binding.sql')), true);
+    assert.equal(existsSync(join(stageDir, 'packages/server-core/src/index.mjs')), true);
+    assert.equal(existsSync(join(stageDir, 'packages/core/src/pricing.mjs')), true);
+    const written = JSON.parse(readFileSync(outPath, 'utf8'));
+    assert.equal(written.d1_databases[0].database_id, 'f500a8a1-42bc-4e95-9d89-e1892794dffe');
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
+  }
+});
+
+test('deployToCloudflare: fresh deploy provisions D1, deploys before secret put, syncs pricing, and upgrades idempotently', async () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'agf-host-home-'));
+  try {
+    const calls = [];
+    const mockExec = (args, opts = {}) => {
+      calls.push({ args, hasInput: opts.input !== undefined, input: opts.input });
+      const key = args.slice(0, 2).join(' ');
+      if (args[0] === 'whoami') return { status: 0, stdout: 'Logged in as alice@example.com', stderr: '' };
+      if (key === 'd1 list') {
+        return { status: 0, stdout: '▲ [WARNING] Proxy\n[]\n', stderr: '' };
+      }
+      if (key === 'd1 create') {
+        return {
+          status: 0,
+          stdout: 'Created DB\ndatabase_id = "11112222-3333-4444-5555-666677778888"\n',
+          stderr: '',
+        };
+      }
+      if (key === 'd1 migrations') {
+        assert.ok(args.includes('--remote') && args.includes('--force'));
+        return { status: 0, stdout: 'Applied 5 migrations', stderr: '' };
+      }
+      if (args[0] === 'deploy') {
+        return { status: 0, stdout: 'Deployed!\n  https://fam-board.alice.workers.dev\n', stderr: '' };
+      }
+      if (key === 'secret put') {
+        assert.equal(args[2], 'AGY_FAMILY_ADMIN_KEY');
+        assert.match(String(opts.input || ''), /^adm_[0-9a-f]{32}$/);
+        assert.equal(String(opts.input || '').endsWith('\n'), false);
+        return { status: 0, stdout: 'Success', stderr: '' };
+      }
+      throw new Error(`Unexpected wrangler call: ${args.join(' ')}`);
+    };
+
+    let pricingSyncCalled = 0;
+    const mockFetch = async (url, init) => {
+      assert.equal(url, 'https://fam-board.alice.workers.dev/api/admin/pricing-sync');
+      assert.equal(init.method, 'POST');
+      assert.match(init.headers['X-Admin-Key'], /^adm_[0-9a-f]{32}$/);
+      pricingSyncCalled += 1;
+      return new Response(JSON.stringify({ ok: true, source: 'models.dev', count: 40 }), { status: 200 });
+    };
+
+    // 1. Fresh deploy
+    const first = await deployToCloudflare({
+      packageRoot: REPO_ROOT,
+      home: fakeHome,
+      workerName: 'fam-board',
+      boardTitle: 'Alice Family',
+      version: '0.2.8',
+      execFn: mockExec,
+      fetchFn: mockFetch,
+      log: () => {},
+    });
+
+    assert.equal(first.ok, true);
+    assert.equal(first.url, 'https://fam-board.alice.workers.dev');
+    assert.equal(first.databaseId, '11112222-3333-4444-5555-666677778888');
+    assert.equal(first.secretUpdated, true);
+    assert.equal(first.pricingSync.count, 40);
+    assert.equal(pricingSyncCalled, 1);
+
+    // Ensure `deploy` happened BEFORE `secret put` so brand-new Workers succeed
+    const deployIdx = calls.findIndex((c) => c.args[0] === 'deploy');
+    const secretIdx = calls.findIndex((c) => c.args[0] === 'secret');
+    assert.ok(deployIdx >= 0 && secretIdx > deployIdx);
+
+    // Saved host.json persists all coordinates
+    assert.equal(existsSync(hostConfigPath(fakeHome)), true);
+    const saved = readHostConfig({ home: fakeHome });
+    assert.equal(saved.adminKey, first.adminKey);
+    assert.equal(saved.databaseId, '11112222-3333-4444-5555-666677778888');
+
+    // 2. Second deploy (idempotent upgrade): reuses D1 ID and Admin Key without `d1 create` or `secret put`
+    calls.length = 0;
+    const second = await deployToCloudflare({
+      packageRoot: REPO_ROOT,
+      home: fakeHome,
+      version: '0.2.8',
+      execFn: mockExec,
+      fetchFn: mockFetch,
+      log: () => {},
+    });
+    assert.equal(second.ok, true);
+    assert.equal(second.adminKey, first.adminKey);
+    assert.equal(second.databaseId, first.databaseId);
+    assert.equal(second.secretUpdated, false);
+    assert.equal(calls.some((c) => c.args[0] === 'd1' && c.args[1] === 'create'), false);
+    assert.equal(calls.some((c) => c.args[0] === 'secret'), false);
+    assert.equal(calls.some((c) => c.args[0] === 'd1' && c.args[1] === 'migrations'), true);
+    assert.equal(calls.some((c) => c.args[0] === 'deploy'), true);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('createMemberInvite hits /api/admin/members and generates ready-to-paste join command', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const app = createApp({
+    db,
+    adminKey: 'adm_host_test_key',
+    publicBaseUrl: 'https://fam.example.com',
+  });
+  try {
+    const fetchFn = (url, init) => app(new Request(url, init));
+    const res = await createMemberInvite({
+      url: 'https://fam.example.com',
+      adminKey: 'adm_host_test_key',
+      name: 'Bob',
+      role: 'member',
+      email: 'bob@gmail.com',
+      quotaPct: 25,
+      fetchFn,
+    });
+    assert.equal(res.member.name, 'Bob');
+    assert.equal(res.member.emailHint, 'bo***@gmail.com');
+    assert.ok(res.joinCommand.startsWith('npm i -g agy-family && agy-family join "agyfam://join?d='));
+    assert.ok(res.joinCommand.endsWith('" --daemon'));
+    const decoded = decodeInviteInput(res.inviteUri);
+    assert.equal(decoded.url, 'https://fam.example.com');
+    assert.equal(decoded.memberName, 'Bob');
+    assert.ok(decoded.expectedEmailHash);
+  } finally {
+    db.close();
+  }
+});

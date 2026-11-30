@@ -40,21 +40,44 @@ packages/
 
 ---
 
-## 一、家庭组管理员一键部署（3 分钟上线，任选一种）
+## 一、一个 CLI：既能「上车」也能「自己开车」
 
-### 方式 A：Cloudflare Workers + D1 一键网页部署（推荐 · 永久免费层 · 零命令行）
+只需全局安装一次 `agy-family`，**成员上车**和**车主部署/发邀请/自托管**全用同一个命令行完成（免 `git clone`）：
+
+```sh
+npm i -g agy-family
+```
+
+- **🚌 成员上车**（收到管理员发来的邀请码，桌面 IDE 和 `agy` CLI 通用）：
+  ```sh
+  agy-family join "agyfam://join?d=..." --daemon
+  ```
+- **🚗 车主免费云端开车**（Cloudflare Workers + D1 永久免费层，自动创建 D1、跑迁移、生成 Admin Key、同步 `models.dev` 三级定价，加 `--self` 顺便把自己也接上车）：
+  ```sh
+  agy-family deploy --self --member "你的名字" --email "你的家庭组@gmail.com" --daemon
+  ```
+- **🎟️ 车主发车票 / 查密钥 / 后续升级**：
+  ```sh
+  agy-family invite "成员名" --email "member@gmail.com" --quota 20   # 生成一行上车命令
+  agy-family host                                                    # 随时查看看板地址与 Admin Key
+  npm i -g agy-family@latest && agy-family deploy                    # 一键平滑升级云端看板（保留数据与密钥）
+  ```
+- **🏠 本地 / VPS 自托管开车**（零依赖内置 SQLite）：
+  ```sh
+  agy-family serve --port 8787
+  ```
+
+---
+
+## 二、家庭组管理员其他部署方式
+
+### 方式 A：Cloudflare Workers + D1 一键网页部署（免命令行）
 
 直接点击下方按钮，Cloudflare 会自动在你的账号里创建免费 D1 数据库、弹窗让你填写管理员密码 `AGY_FAMILY_ADMIN_KEY` 并完成上线（首次访问自动建表）：
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-喜欢在本地终端一键部署也可以跑：
-
-```sh
-git clone https://github.com/xy-tuoren/agy-family.git
-cd agy-family
-npm run deploy:cf   # 自动创建 D1、执行迁移、生成/写入 Admin Key 并部署
-```
+如果已通过网页按钮部署，也可以用 `agy-family host link --url https://你的看板.workers.dev --admin-key adm_...` 绑定到本地 CLI，之后就能直接 `agy-family invite` 和 `agy-family deploy` 一键升级。
 
 ### 方式 B：Docker 一行脚本部署（自动拉取 GHCR 多架构镜像，免 `git clone`）
 

@@ -10,8 +10,8 @@ process.emitWarning = function (warning, ...args) {
 };
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildSyncPayload,
@@ -36,9 +36,20 @@ import {
   uninstallAntigravityIntegration,
   uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
+import {
+  adminApiRequest,
+  createMemberInvite,
+  deployToCloudflare,
+  hostConfigPath,
+  readHostConfig,
+  removeHostConfig,
+  sanitizeWorkerName,
+  writeHostConfig,
+} from '../src/host.mjs';
 
-const CLI_VERSION = '0.2.7';
+const CLI_VERSION = '0.2.8';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
+const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
 function configBaseDir(home = homedir()) {
   return join(home, '.config', 'agy-family');
@@ -96,23 +107,46 @@ function getOrCreateClientConfig(home = homedir()) {
   return { deviceId: sharedDeviceId };
 }
 
+function readFlag(args, name) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === name) {
+      const next = args[i + 1];
+      return next !== undefined && !next.startsWith('--') ? next : '';
+    }
+    if (a.startsWith(`${name}=`)) {
+      return a.slice(name.length + 1);
+    }
+  }
+  return '';
+}
+
 function printHelp() {
   console.log(`agy-family v${CLI_VERSION} — Google Family Group Transparent Usage Board & /family Hook CLI
+One CLI for both joining a family group ("上车") and hosting your own board ("自己开车").
 
-Usage:
+Join a Family Group (Member):
   agy-family join <agyfam://join?...> [--no-hook] [--daemon]
                                                 Join a Google Family Group board & enable /family in IDE + CLI
   agy-family sync [--dry-run] [--watch] [--full] [--quiet]
                                                 Sync local Desktop IDE + CLI numeric usage (delta by default)
   agy-family status [--period today|7d|cycle|30d]
-                                                View your cap progress and family leaderboard
+                                                View your quota progress and family leaderboard
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
   agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
   agy-family daemon [install|uninstall|status]  Manage background 5-minute OS heartbeat (macOS launchd / Linux cron)
   agy-family leave                              Disconnect this device and delete local invite token
   agy-family uninstall                          Remove hook, /family skill, OS daemon, and local credentials
-  agy-family serve [--port 8787] [--db path]    Start the self-hosted Node + SQLite server locally
+
+Host Your Own Board (Family Manager):
+  agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>] [--daemon]
+                                                One-command deploy/upgrade on Cloudflare Workers + D1 (free tier, no git clone)
+  agy-family invite <name> [--email <gmail>] [--quota <pct>] [--role member|manager]
+                                                Create a member and print their ready-to-paste one-line join command
+  agy-family host [show|link|unlink]            View or link your hosted board URL, Admin Key, and D1 metadata
+  agy-family serve [--port 8787] [--db path] [--admin-key <key>] [--title "..."]
+                                                Start a self-hosted Node.js + SQLite board server locally or on a VPS
 
 Privacy guarantee:
   Only read-only numeric SQLite metadata (hour bucket, model, token counts, est. USD) is scanned.
@@ -246,6 +280,48 @@ async function runHookCommand(eventArg) {
   }
 }
 
+async function performJoin({ rawInvite, noHook = false, withDaemon = false }) {
+  const parsed = decodeInviteInput(rawInvite);
+  const prev = getOrCreateClientConfig();
+  const next = {
+    deviceId: getOrCreateSharedDeviceId({ fallbackId: prev.deviceId }),
+    url: parsed.url,
+    token: parsed.token,
+    memberName: parsed.memberName || prev.memberName || '',
+    boardTitle: parsed.boardTitle || prev.boardTitle || '',
+    ...(parsed.viewKey ? { viewKey: parsed.viewKey } : {}),
+    ...(parsed.expectedEmailHash ? { expectedEmailHash: parsed.expectedEmailHash } : {}),
+    joinedAt: Date.now(),
+  };
+  writePrivateJson(clientConfigPath(), next);
+  rmSync(syncedHashesPath(), { force: true });
+  rmSync(accountLedgerPath(), { force: true });
+  console.log(`✓ Saved invite for "${next.memberName || 'member'}" -> ${next.url}`);
+
+  if (!noHook) {
+    const info = installAntigravityIntegration({
+      executable: process.execPath,
+      cliPath: THIS_CLI_PATH,
+    });
+    console.log(`✓ Installed /family zero-token command & auto-sync hook (${info.hooksFile})`);
+  }
+  if (withDaemon) {
+    const d = installBackgroundDaemon({
+      executable: process.execPath,
+      cliPath: THIS_CLI_PATH,
+    });
+    if (d.kind === 'launchd' || d.kind === 'cron') {
+      console.log(`✓ Installed background heartbeat (${d.kind}, every ${d.intervalSeconds}s)`);
+    }
+  }
+
+  await runSyncOnce({ cfg: next, dryRun: false, fullSync: true });
+  if (!noHook) {
+    console.log('Tip: Type "/family" inside Antigravity IDE or agy CLI anytime (0 tokens).');
+  }
+  return next;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] || 'help';
@@ -274,44 +350,7 @@ async function main() {
       console.error('Usage: agy-family join <agyfam://join?...> [--no-hook] [--daemon]');
       process.exit(1);
     }
-    const parsed = decodeInviteInput(raw);
-    const prev = getOrCreateClientConfig();
-    const next = {
-      deviceId: getOrCreateSharedDeviceId({ fallbackId: prev.deviceId }),
-      url: parsed.url,
-      token: parsed.token,
-      memberName: parsed.memberName || prev.memberName || '',
-      boardTitle: parsed.boardTitle || prev.boardTitle || '',
-      ...(parsed.viewKey ? { viewKey: parsed.viewKey } : {}),
-      ...(parsed.expectedEmailHash ? { expectedEmailHash: parsed.expectedEmailHash } : {}),
-      joinedAt: Date.now(),
-    };
-    writePrivateJson(clientConfigPath(), next);
-    rmSync(syncedHashesPath(), { force: true });
-    rmSync(accountLedgerPath(), { force: true });
-    console.log(`✓ Saved invite for "${next.memberName || 'member'}" -> ${next.url}`);
-
-    if (!noHook) {
-      const info = installAntigravityIntegration({
-        executable: process.execPath,
-        cliPath: THIS_CLI_PATH,
-      });
-      console.log(`✓ Installed /family zero-token command & auto-sync hook (${info.hooksFile})`);
-    }
-    if (withDaemon) {
-      const d = installBackgroundDaemon({
-        executable: process.execPath,
-        cliPath: THIS_CLI_PATH,
-      });
-      if (d.kind === 'launchd' || d.kind === 'cron') {
-        console.log(`✓ Installed background heartbeat (${d.kind}, every ${d.intervalSeconds}s)`);
-      }
-    }
-
-    await runSyncOnce({ cfg: next, dryRun: false, fullSync: true });
-    if (!noHook) {
-      console.log('Tip: Type "/family" inside Antigravity IDE or agy CLI anytime (0 tokens).');
-    }
+    await performJoin({ rawInvite: raw, noHook, withDaemon });
     return;
   }
 
@@ -481,19 +520,240 @@ async function main() {
     return;
   }
 
-  if (cmd === 'serve') {
-    const portIdx = args.indexOf('--port');
-    const dbIdx = args.indexOf('--db');
-    const keyIdx = args.indexOf('--admin-key');
-    const inst = await startNodeServer({
-      ...(portIdx >= 0 ? { port: Number(args[portIdx + 1]) } : {}),
-      ...(dbIdx >= 0 ? { dbPath: args[dbIdx + 1] } : {}),
-      ...(keyIdx >= 0 ? { adminKey: args[keyIdx + 1] } : {}),
+  if (cmd === 'deploy' || cmd === 'up') {
+    const workerName = readFlag(args, '--name');
+    const databaseName = readFlag(args, '--db-name');
+    const databaseId = readFlag(args, '--db-id');
+    const boardTitle = readFlag(args, '--title');
+    const adminKey = readFlag(args, '--admin-key');
+    const rotateKey = args.includes('--rotate-key');
+    const dryRun = args.includes('--dry-run');
+    const joinSelf = args.includes('--self') || args.includes('--join-self');
+    const noHook = args.includes('--no-hook');
+    const withDaemon = args.includes('--daemon');
+    const selfName = readFlag(args, '--member') || (() => {
+      try {
+        return userInfo().username || 'Owner';
+      } catch {
+        return 'Owner';
+      }
+    })();
+    const selfEmail = readFlag(args, '--email');
+    const selfQuota = readFlag(args, '--quota');
+
+    const res = await deployToCloudflare({
+      packageRoot: PACKAGE_ROOT,
+      workerName,
+      databaseName,
+      databaseId,
+      boardTitle,
+      adminKey,
+      rotateKey,
+      dryRun,
+      version: CLI_VERSION,
     });
-    console.log(`agy-family server listening on http://${inst.host}:${inst.port}`);
-    if (inst.generatedAdminKey) {
-      console.log(`Admin Key: ${inst.adminKey}`);
+
+    if (dryRun) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
     }
+
+    console.log(`\n✓ Deployed agy-family v${CLI_VERSION} to Cloudflare Workers + D1!`);
+    console.log(`  Board URL  : ${res.url}`);
+    console.log(`  Admin Key  : ${res.adminKey}`);
+    console.log(`  D1 DB      : ${res.databaseName} (${res.databaseId})`);
+    console.log(`  Host Saved : ${res.hostConfigPath}`);
+    if (res.pricingSync?.ok) {
+      console.log(`  Pricing    : synced ${res.pricingSync.count} model rates from ${res.pricingSync.source}`);
+    }
+
+    if (joinSelf) {
+      const existingClient = getOrCreateClientConfig();
+      const normExistingUrl = String(existingClient?.url || '').replace(/\/+$/, '');
+      if (existingClient?.token && normExistingUrl === res.url) {
+        console.log(`\n✓ This device is already joined to ${res.url} as "${existingClient.memberName || 'member'}".`);
+        await runSyncOnce({ cfg: existingClient, dryRun: false, fullSync: false });
+      } else {
+        const overview = await adminApiRequest({
+          url: res.url,
+          adminKey: res.adminKey,
+          path: '/api/admin/overview',
+        });
+        const existingMgr = (overview.members || []).find((m) => m.role === 'manager' && m.active);
+        if (existingMgr) {
+          console.log(
+            `\nℹ Family Manager "${existingMgr.name}" already exists on this board (skipped creating duplicate manager).`,
+          );
+          console.log(
+            `  To invite another member, run: agy-family invite "<name>" --email "<gmail>"`,
+          );
+        } else {
+          const created = await createMemberInvite({
+            url: res.url,
+            adminKey: res.adminKey,
+            name: selfName,
+            role: 'manager',
+            email: selfEmail,
+            quotaPct: selfQuota ? Number(selfQuota) : null,
+          });
+          console.log(`\n✓ Created Family Manager "${created.member?.name || selfName}" — joining this device now...`);
+          await performJoin({ rawInvite: created.inviteUri, noHook, withDaemon });
+        }
+      }
+    }
+
+    console.log('\nNext steps:');
+    console.log(`  Open board    : ${res.url}`);
+    console.log('  Invite member : agy-family invite "Alice" --email "alice@gmail.com"');
+    if (!joinSelf) {
+      console.log('  Join yourself : agy-family deploy --self --member "YourName" --daemon');
+    }
+    return;
+  }
+
+  if (cmd === 'invite') {
+    const valueFlags = new Set(['--email', '--quota', '--role', '--color', '--url', '--admin-key']);
+    const pos = [];
+    for (let i = 1; i < args.length; i++) {
+      const a = args[i];
+      if (valueFlags.has(a)) {
+        i += 1;
+        continue;
+      }
+      if (a.startsWith('--')) continue;
+      pos.push(a);
+    }
+    const memberName = pos.join(' ').trim();
+    if (!memberName) {
+      console.error('Usage: agy-family invite <name> [--email <gmail>] [--quota <pct>] [--role member|manager]');
+      process.exit(1);
+    }
+    const hostCfg = readHostConfig();
+    const url = readFlag(args, '--url') || hostCfg?.url || '';
+    const adminKey = readFlag(args, '--admin-key') || hostCfg?.adminKey || process.env.AGY_FAMILY_ADMIN_KEY || '';
+    if (!url || !adminKey) {
+      console.error(
+        'No hosted board configured locally. Run "agy-family deploy" first, or link an existing board with:\n  agy-family host link --url <https://...> --admin-key <adm_...>',
+      );
+      process.exit(1);
+    }
+    const email = readFlag(args, '--email');
+    const quotaRaw = readFlag(args, '--quota');
+    const role = readFlag(args, '--role') || 'member';
+    const color = readFlag(args, '--color');
+    const asJson = args.includes('--json');
+
+    const res = await createMemberInvite({
+      url,
+      adminKey,
+      name: memberName,
+      role,
+      email,
+      quotaPct: quotaRaw ? Number(quotaRaw) : null,
+      color,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    const m = res.member || {};
+    console.log(`✓ Created ${m.role === 'manager' ? 'Family Manager' : 'member'} "${m.name || memberName}" on ${url}`);
+    if (m.emailHint) console.log(`  Bound Google Email : ${m.emailHint} (SHA-256 only; non-family auto-excluded)`);
+    if (m.quotaPct != null) console.log(`  Quota Share        : ${m.quotaPct}%`);
+    console.log('\nSend this one-line join command (works for both Antigravity Desktop IDE & agy CLI):');
+    console.log(`  ${res.joinCommand}`);
+    console.log('\nRaw invite code:');
+    console.log(`  ${res.inviteUri}`);
+    return;
+  }
+
+  if (cmd === 'host') {
+    const action = (args[1] || 'show').toLowerCase();
+    if (action === 'link') {
+      const url = readFlag(args, '--url').replace(/\/+$/, '');
+      const adminKey = readFlag(args, '--admin-key');
+      if (!url || !adminKey) {
+        console.error(
+          'Usage: agy-family host link --url <https://...> --admin-key <adm_...> [--name <worker>] [--db-name <db>] [--db-id <uuid>] [--title <title>]',
+        );
+        process.exit(1);
+      }
+      const existing = readHostConfig() || {};
+      const workerName = sanitizeWorkerName(readFlag(args, '--name') || existing.workerName || 'agy-family');
+      const databaseName = readFlag(args, '--db-name') || existing.databaseName || `${workerName}-db`;
+      const databaseId = readFlag(args, '--db-id') || existing.databaseId || '';
+      const boardTitle = readFlag(args, '--title') || existing.boardTitle || 'Antigravity Family Board';
+      const saved = writeHostConfig({
+        provider: url.includes('.workers.dev') || databaseId ? 'cloudflare' : 'self-hosted',
+        workerName,
+        databaseName,
+        databaseId,
+        url,
+        adminKey,
+        boardTitle,
+        version: CLI_VERSION,
+        linkedAt: Date.now(),
+      });
+      console.log(`✓ Linked hosted board -> ${url}`);
+      console.log(`  Saved to : ${saved} (chmod 600)`);
+      console.log('  You can now run "agy-family invite <name>" or "agy-family deploy" (to upgrade).');
+      return;
+    }
+    if (action === 'unlink' || action === 'remove') {
+      const removed = removeHostConfig();
+      console.log(`✓ Local host config: ${removed ? 'removed' : 'not configured'}.`);
+      return;
+    }
+    const cfg = readHostConfig();
+    if (!cfg) {
+      console.log('No hosted board configured on this machine yet.');
+      console.log('  Deploy a free Cloudflare board : agy-family deploy --self --daemon');
+      console.log('  Or link an existing board      : agy-family host link --url <https://...> --admin-key <adm_...>');
+      return;
+    }
+    if (args.includes('--json')) {
+      console.log(JSON.stringify(cfg, null, 2));
+      return;
+    }
+    console.log('Hosted Family Board:');
+    console.log(`  Provider   : ${cfg.provider || 'cloudflare'}`);
+    console.log(`  Board URL  : ${cfg.url || '(unknown)'}`);
+    console.log(`  Admin Key  : ${cfg.adminKey || '(not saved)'}`);
+    if (cfg.workerName) console.log(`  Worker     : ${cfg.workerName}`);
+    if (cfg.databaseName) console.log(`  D1 DB      : ${cfg.databaseName}${cfg.databaseId ? ` (${cfg.databaseId})` : ''}`);
+    console.log(`  Config     : ${hostConfigPath()}`);
+    if (cfg.url && cfg.adminKey) {
+      try {
+        const ov = await adminApiRequest({ url: cfg.url, adminKey: cfg.adminKey, path: '/api/admin/overview', timeoutMs: 8_000 });
+        const activeMembers = (ov.members || []).filter((m) => m.active);
+        console.log(`  Members    : ${activeMembers.length}/6 (${activeMembers.map((m) => m.name).join(', ') || 'none'})`);
+      } catch {
+        // Offline or unreachable — skip live count quietly.
+      }
+    }
+    return;
+  }
+
+  if (cmd === 'serve') {
+    const portStr = readFlag(args, '--port');
+    const hostStr = readFlag(args, '--host');
+    const dbStr = readFlag(args, '--db');
+    const keyStr = readFlag(args, '--admin-key');
+    const titleStr = readFlag(args, '--title');
+    const publicUrlStr = readFlag(args, '--public-url');
+    const inst = await startNodeServer({
+      ...(portStr ? { port: Number(portStr) } : {}),
+      ...(hostStr ? { host: hostStr } : {}),
+      ...(dbStr ? { dbPath: dbStr } : {}),
+      ...(keyStr ? { adminKey: keyStr } : {}),
+      ...(publicUrlStr ? { publicBaseUrl: publicUrlStr } : {}),
+      ...(titleStr ? { envDefaults: { boardTitle: titleStr } } : {}),
+    });
+    const displayUrl = publicUrlStr || `http://${inst.host === '0.0.0.0' ? '127.0.0.1' : inst.host}:${inst.port}`;
+    console.log(`agy-family server listening on http://${inst.host}:${inst.port}`);
+    console.log(`Board URL : ${displayUrl}`);
+    console.log(`Admin Key : ${inst.adminKey}${inst.generatedAdminKey ? ' (auto-generated)' : ''}`);
+    console.log(`Invite    : agy-family invite "Alice" --url ${displayUrl} --admin-key ${inst.adminKey}`);
     return;
   }
 
