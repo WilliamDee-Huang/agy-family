@@ -138,30 +138,32 @@ export function defaultDesktopAppStoragePaths({
   platform = process.platform,
   env = process.env,
 } = {}) {
+  const useEnvDirs = home === homedir() || env !== process.env;
   if (platform === 'darwin') {
     return [join(home, 'Library', 'Application Support', 'Antigravity', 'app_storage.json')];
   }
   if (platform === 'win32') {
-    const appData = env.APPDATA || join(home, 'AppData', 'Roaming');
-    const localAppData = env.LOCALAPPDATA || join(home, 'AppData', 'Local');
+    const appData = (useEnvDirs && env.APPDATA) || join(home, 'AppData', 'Roaming');
+    const localAppData = (useEnvDirs && env.LOCALAPPDATA) || join(home, 'AppData', 'Local');
     return [
       join(appData, 'Antigravity', 'app_storage.json'),
       join(localAppData, 'Antigravity', 'app_storage.json'),
     ];
   }
-  const xdg = env.XDG_CONFIG_HOME || join(home, '.config');
+  const xdg = (useEnvDirs && env.XDG_CONFIG_HOME) || join(home, '.config');
   return [join(xdg, 'Antigravity', 'app_storage.json')];
 }
 
 export function defaultIdeStateDbPaths({ home = homedir(), platform = process.platform, env = process.env } = {}) {
+  const useEnvDirs = home === homedir() || env !== process.env;
   if (platform === 'darwin') {
     return [join(home, 'Library', 'Application Support', 'Antigravity', 'User', 'globalStorage', 'state.vscdb')];
   }
   if (platform === 'win32') {
-    const appData = env.APPDATA || join(home, 'AppData', 'Roaming');
+    const appData = (useEnvDirs && env.APPDATA) || join(home, 'AppData', 'Roaming');
     return [join(appData, 'Antigravity', 'User', 'globalStorage', 'state.vscdb')];
   }
-  const xdg = env.XDG_CONFIG_HOME || join(home, '.config');
+  const xdg = (useEnvDirs && env.XDG_CONFIG_HOME) || join(home, '.config');
   return [join(xdg, 'Antigravity', 'User', 'globalStorage', 'state.vscdb')];
 }
 
