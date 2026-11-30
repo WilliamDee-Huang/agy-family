@@ -21,7 +21,7 @@ import {
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.4';
+export const SERVER_VERSION = '0.2.5';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;

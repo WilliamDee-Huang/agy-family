@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 // Zero-dependency unified CLI client, Antigravity /family Hook host, and self-host launcher for agy-family.
 
+const _origEmitWarning = process.emitWarning;
+process.emitWarning = function (warning, ...args) {
+  const msg = typeof warning === 'string' ? warning : warning?.message || '';
+  const type = typeof args[0] === 'string' ? args[0] : warning?.name || '';
+  if (type === 'ExperimentalWarning' && /sqlite/i.test(msg)) return;
+  return _origEmitWarning.call(this, warning, ...args);
+};
+
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -27,7 +35,7 @@ import {
   uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
 
-const CLI_VERSION = '0.2.4';
+const CLI_VERSION = '0.2.5';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 
 function configBaseDir(home = homedir()) {

@@ -143,7 +143,11 @@ export function defaultDesktopAppStoragePaths({
   }
   if (platform === 'win32') {
     const appData = env.APPDATA || join(home, 'AppData', 'Roaming');
-    return [join(appData, 'Antigravity', 'app_storage.json')];
+    const localAppData = env.LOCALAPPDATA || join(home, 'AppData', 'Local');
+    return [
+      join(appData, 'Antigravity', 'app_storage.json'),
+      join(localAppData, 'Antigravity', 'app_storage.json'),
+    ];
   }
   const xdg = env.XDG_CONFIG_HOME || join(home, '.config');
   return [join(xdg, 'Antigravity', 'app_storage.json')];
@@ -254,6 +258,7 @@ async function readEmailFromIdeStateDb(dbPath, sqlJsModule = null) {
 export async function detectLocalActiveAccountHash({
   home = homedir(),
   clientKind = 'cli',
+  expectedEmailHash = '',
   hintEmail = '',
   hintEmailHash = '',
   ideStateDbPath = '',
@@ -262,6 +267,7 @@ export async function detectLocalActiveAccountHash({
   env = process.env,
   now = Date.now(),
 } = {}) {
+  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
   const explicitHint = normalizeSha256Hex(hintEmailHash) || hashEmailSha256(hintEmail) || '';
 
   let ideHash = '';
@@ -327,8 +333,16 @@ export async function detectLocalActiveAccountHash({
       primarySource = 'hook-cache';
     }
   } else if (cliHash && ideHash) {
-    // Unified CLI covers BOTH Desktop IDE and agy CLI: prefer whichever auth file was updated most recently
-    if (ideMtimeMs > cliMtimeMs) {
+    // Unified CLI covers BOTH Desktop IDE and agy CLI:
+    // If either surface is logged into the bound family email, report verified as primary
+    // (while bySource still excludes the non-family surface's buckets independently!).
+    if (cleanExpected && ideHash === cleanExpected && cliHash !== cleanExpected) {
+      primaryHash = ideHash;
+      primarySource = ideSource;
+    } else if (cleanExpected && cliHash === cleanExpected && ideHash !== cleanExpected) {
+      primaryHash = cliHash;
+      primarySource = 'cli-token';
+    } else if (ideMtimeMs > cliMtimeMs) {
       primaryHash = ideHash;
       primarySource = ideSource;
     } else {
