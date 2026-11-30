@@ -21,6 +21,8 @@ import {
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   pushSyncPayload,
+  readLocalPricingSources,
+  syncLocalPricingCache,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
@@ -35,7 +37,7 @@ import {
   uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
 
-const CLI_VERSION = '0.2.6';
+const CLI_VERSION = '0.2.7';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 
 function configBaseDir(home = homedir()) {
@@ -105,6 +107,7 @@ Usage:
   agy-family status [--period today|7d|cycle|30d]
                                                 View your cap progress and family leaderboard
   agy-family audit                              Inspect the exact last transmitted JSON payload
+  agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
   agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
   agy-family daemon [install|uninstall|status]  Manage background 5-minute OS heartbeat (macOS launchd / Linux cron)
   agy-family leave                              Disconnect this device and delete local invite token
@@ -160,6 +163,7 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
   const res = await pushSyncPayload({ url: cfg.url, token: cfg.token, payload });
   writePrivateJson(syncedHashesPath(home), nextSyncedHashes);
   writePrivateJson(lastResultPath(home), res);
+  syncLocalPricingCache({ home, force: false }).catch(() => {});
 
   if (res?.member) {
     const serverExpected = res.member.expectedEmailHash || '';
@@ -390,6 +394,31 @@ async function main() {
       return;
     }
     console.log(JSON.stringify(last, null, 2));
+    return;
+  }
+
+  if (cmd === 'pricing') {
+    const action = (args[1] || 'status').toLowerCase();
+    const srcIdx = args.indexOf('--source');
+    const source = srcIdx >= 0 ? args[srcIdx + 1] || 'auto' : 'auto';
+    if (action === 'sync') {
+      const res = await syncLocalPricingCache({ source, force: true });
+      if (!res.ok) {
+        console.error(`Pricing sync failed (${res.error || 'unknown error'}); falling back to ${res.source}.`);
+        process.exit(1);
+      }
+      console.log(`✓ Synced ${res.count} model rates from ${res.source} -> ${res.cachePath}`);
+      return;
+    }
+    const { customPricing, pricingCache } = readLocalPricingSources();
+    const customCount = customPricing ? Object.keys(customPricing).length : 0;
+    const cacheCount = pricingCache?.rates ? Object.keys(pricingCache.rates).length : 0;
+    console.log('3-Tier Pricing Engine Status:');
+    console.log(`  Tier 1 (Custom overrides) : ${customCount > 0 ? `${customCount} model(s)` : 'none'}`);
+    console.log(
+      `  Tier 2 (Live cache)       : ${cacheCount > 0 ? `${cacheCount} models (${pricingCache.source || 'models.dev'}, updated ${new Date(pricingCache.fetchedAt || 0).toISOString()})` : 'not synced yet (run "agy-family pricing sync")'}`,
+    );
+    console.log('  Tier 3 (Built-in table)   : active (calibrated from models.dev)');
     return;
   }
 

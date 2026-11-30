@@ -18,11 +18,12 @@ import {
   loadSettings,
   resolveFamilyQuotas,
   roundUsd,
+  syncServerPricingCache,
 } from './stats.mjs';
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.6';
+export const SERVER_VERSION = '0.2.7';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -41,6 +42,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'poolTotalCredits',
   'monthlyPlanCost',
   'monthlyPlanCurrency',
+  'customPricing',
   'webhookUrl',
   'webhookType',
   'boardViewKey',
@@ -179,15 +181,14 @@ const UPSERT_BUCKET_SQL = `INSERT INTO usage_buckets
    cache_read_tokens = MAX(usage_buckets.cache_read_tokens, excluded.cache_read_tokens),
    thinking_tokens = MAX(usage_buckets.thinking_tokens, excluded.thinking_tokens),
    steps = MAX(usage_buckets.steps, excluded.steps),
-   est_usd = MAX(usage_buckets.est_usd, excluded.est_usd),
+   est_usd = excluded.est_usd,
    updated_at = excluded.updated_at
  WHERE
    excluded.input_tokens > usage_buckets.input_tokens OR
    excluded.output_tokens > usage_buckets.output_tokens OR
    excluded.cache_read_tokens > usage_buckets.cache_read_tokens OR
    excluded.thinking_tokens > usage_buckets.thinking_tokens OR
-   excluded.steps > usage_buckets.steps OR
-   excluded.est_usd > usage_buckets.est_usd`;
+   excluded.steps > usage_buckets.steps`;
 
 const UPSERT_ODOMETER_SQL = `INSERT INTO device_odometers
   (member_id, device_id, max_db_files, max_all_time_steps, max_all_time_tokens, last_db_files, last_all_time_steps, last_all_time_tokens, last_nonzero_at, updated_at)
@@ -446,6 +447,7 @@ export function createApp({
           );
         }
 
+        const settings = await loadSettings(db, envDefaults);
         const maxAllowedTs = now + 24 * 60 * 60 * 1000;
         const minAllowedTs = now - 400 * 24 * 60 * 60 * 1000;
         const normalizedBuckets = [];
@@ -466,13 +468,16 @@ export function createApp({
           const steps = Math.min(MAX_STEPS_PER_BUCKET, Math.max(0, Math.floor(Number(b.steps) || 0)));
           if (inputTokens + outputTokens + cacheReadTokens + steps === 0) continue;
 
-          // Server recomputes est_usd from trusted pricing table (including fallback for unknown enums)
+          // Server recomputes est_usd via 3-Tier Pricing Engine (custom -> models.dev/litellm cache -> builtin)
           // so clients cannot spoof artificially low USD totals.
           const serverEstUsd = estimateUsageUsd({
             model,
             input: inputTokens,
             output: outputTokens,
             cacheRead: cacheReadTokens,
+            customPricing: settings.customPricing || null,
+            pricingCache: settings.pricingCache || null,
+            useLocalSources: false,
             fallback: true,
           });
           const estUsd = serverEstUsd > 0 ? serverEstUsd : Math.max(0, roundUsd(b.estUsd || 0));
@@ -512,13 +517,23 @@ export function createApp({
               const stepDrop = nb.steps < Number(ex.steps || 0);
               const inDrop = nb.inputTokens < Number(ex.input_tokens || 0);
               const outDrop = nb.outputTokens < Number(ex.output_tokens || 0);
-              const usdDrop = nb.estUsd + 0.005 < Number(ex.est_usd || 0);
-              if (stepDrop || inDrop || outDrop || usdDrop) {
+              const cacheDrop = nb.cacheReadTokens < Number(ex.cache_read_tokens || 0);
+              if (stepDrop || inDrop || outDrop || cacheDrop) {
+                const prevUsd = estimateUsageUsd({
+                  model: nb.model,
+                  input: Number(ex.input_tokens || 0),
+                  output: Number(ex.output_tokens || 0),
+                  cacheRead: Number(ex.cache_read_tokens || 0),
+                  customPricing: settings.customPricing || null,
+                  pricingCache: settings.pricingCache || null,
+                  useLocalSources: false,
+                  fallback: true,
+                });
                 rollbackFindings.push({
                   model: nb.model,
                   prevSteps: Number(ex.steps || 0),
                   nextSteps: nb.steps,
-                  prevUsd: Number(ex.est_usd || 0),
+                  prevUsd,
                   nextUsd: nb.estUsd,
                 });
               }
@@ -618,7 +633,6 @@ export function createApp({
         await runBatchedWrites(db, writeStmts);
         const accepted = normalizedBuckets.length;
 
-        const settings = await loadSettings(db, envDefaults);
         const capSnap = await computeMemberCapsSnapshot(db, member, settings, now);
 
         // Fire deduped integrity webhook alerts
@@ -1104,6 +1118,13 @@ export function createApp({
           return adminJsonRes({ ok: true, cleared: true });
         }
 
+        if (request.method === 'POST' && path === '/api/admin/pricing-sync') {
+          const body = await readJsonBody(request);
+          const source = ['auto', 'models.dev', 'litellm'].includes(body?.source) ? body.source : 'auto';
+          const res = await syncServerPricingCache(db, { source, force: true, now, fetchFn });
+          return adminJsonRes(res, res.ok ? 200 : 502);
+        }
+
         if (request.method === 'POST' && path === '/api/admin/webhook-test') {
           const settings = await loadSettings(db, envDefaults);
           const res = await dispatchWebhook({
@@ -1128,4 +1149,4 @@ export function createApp({
   };
 }
 
-export { checkOfflineMembersAndAlert, evaluateQuotaProgress, getPeriodWindow, resolveFamilyQuotas };
+export { checkOfflineMembersAndAlert, evaluateQuotaProgress, getPeriodWindow, resolveFamilyQuotas, syncServerPricingCache };

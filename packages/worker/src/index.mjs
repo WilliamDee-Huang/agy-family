@@ -2,7 +2,7 @@
 // Zero npm runtime dependencies — runs cleanly on Cloudflare's free tier,
 // including scheduled() Cron Triggers for proactive offline member alerts.
 
-import { checkOfflineMembersAndAlert, createApp } from '../../server-core/src/index.mjs';
+import { checkOfflineMembersAndAlert, createApp, syncServerPricingCache } from '../../server-core/src/index.mjs';
 import { ensureSchema } from '../../server-core/src/schema.mjs';
 
 // Cache schema initialization per D1 binding instance within a Worker isolate so we do NOT
@@ -90,9 +90,10 @@ export default {
   async scheduled(_event, env, ctx) {
     const db = createD1Adapter(env.DB);
     await ensureMigratedOnce(env.DB, db);
-    const work = checkOfflineMembersAndAlert(db, {
-      envDefaults: extractEnvDefaults(env),
-    });
+    const work = Promise.allSettled([
+      checkOfflineMembersAndAlert(db, { envDefaults: extractEnvDefaults(env) }),
+      syncServerPricingCache(db, { force: false }),
+    ]);
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(work);
     } else {

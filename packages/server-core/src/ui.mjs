@@ -1226,7 +1226,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
       <div class="panel-card">
         <div class="panel-head">
           <h2 class="panel-h2" data-i18n="modelTitle">模型使用占比</h2>
-          <span class="panel-caption" data-i18n="modelSub">按权重归一化 · 金额仅作参考</span>
+          <span class="panel-caption" id="modelSubCaption" data-i18n="modelSub">三级缓存定价 · 金额仅作参考</span>
         </div>
         <div class="panel-body">
           <div class="model-list" id="modelList"></div>
@@ -1238,7 +1238,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.6 · MIT</span>
+    <span class="mono">agy-family v0.2.7 · MIT</span>
   </footer>
 </main>
 
@@ -1395,6 +1395,14 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
             <input id="setViewKey" class="mono" placeholder="留空不加密" />
           </div>
 
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:10px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px solid var(--hairline);flex-wrap:wrap">
+            <div>
+              <div style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="pricingTierLbl">三级缓存定价（自定义 → models.dev / LiteLLM 实时同步 → 内置兜底）</div>
+              <div id="pricingCacheStatus" class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">—</div>
+            </div>
+            <button type="button" class="btn btn-sm" id="syncPricingBtn" data-i18n="syncPricingBtn">同步最新定价</button>
+          </div>
+
           <div class="sec-h" data-i18n="notifySubhead">群通知（Webhook）</div>
           <div class="row-2">
             <div class="field">
@@ -1465,7 +1473,9 @@ const I18N = {
     membersPanelTitle: '家庭组成员配额与使用占比',
     colMember: '家庭成员', colCap: '分配份额与进度', colUsd: '使用占比', colTokens: 'Tokens / 轮次', colMix: '主要模型与端',
     hourlyTitle: '最近 24 小时用量占比节律',
-    modelTitle: '模型使用占比', modelSub: '按权重归一化 · 金额仅作参考',
+    modelTitle: '模型使用占比', modelSub: '三级缓存定价 · 金额仅作参考',
+    pricingTierLbl: '三级缓存定价（自定义 → models.dev / LiteLLM 24h 缓存 → 内置兜底）',
+    syncPricingBtn: '同步最新定价',
     privacyNote: '隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。',
     ok: '份额内', warn: '略超份额', over: '超出份额', online: '在线', offline: '离线', never: '尚未同步',
     adminPanel: '家庭组管理', unlockHead: '解锁家庭组管理控制台',
@@ -1502,7 +1512,9 @@ const I18N = {
     membersPanelTitle: 'Family members & quota shares',
     colMember: 'Family member', colCap: 'Quota & progress', colUsd: 'Usage share', colTokens: 'Tokens / steps', colMix: 'Primary model & client',
     hourlyTitle: '24-hour usage share rhythm',
-    modelTitle: 'Model usage share', modelSub: 'Weighted share · USD as reference only',
+    modelTitle: 'Model usage share', modelSub: '3-tier pricing · USD as ref',
+    pricingTierLbl: '3-Tier Pricing (Custom → models.dev / LiteLLM 24h cache → Built-in)',
+    syncPricingBtn: 'Sync live pricing',
     privacyNote: 'Privacy guarantee: clients read only numeric SQLite stats — zero prompts, code, paths, or Google tokens leave your device.',
     ok: 'Balanced', warn: 'Above share', over: 'Over share', online: 'Online', offline: 'Offline', never: 'No sync yet',
     adminPanel: 'Family manager', unlockHead: 'Unlock Family Group Console',
@@ -2220,6 +2232,13 @@ function renderBoard(d) {
   renderActivityChart(d);
 
   // Model Mix Breakdown using Cursor AI-Timeline Pastel Palette
+  const subCap = document.getElementById('modelSubCaption');
+  if (subCap) {
+    const pSrc = d.rules?.pricingSource || 'builtin';
+    subCap.textContent = lang === 'zh'
+      ? '三级定价 (' + pSrc + ') · 金额仅作参考'
+      : '3-tier (' + pSrc + ') · USD as ref';
+  }
   const ml = document.getElementById('modelList');
   const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
   if (!d.modelBreakdown || d.modelBreakdown.length === 0) {
@@ -2354,6 +2373,16 @@ async function loadAdmin() {
   document.getElementById('setViewKey').value = data.settings.boardViewKey || '';
   document.getElementById('setWebhookType').value = data.settings.webhookType || 'auto';
   document.getElementById('setWebhookUrl').value = data.settings.webhookUrl || '';
+  const pc = data.settings.pricingCache;
+  const pcEl = document.getElementById('pricingCacheStatus');
+  if (pcEl) {
+    const cnt = pc && pc.rates ? Object.keys(pc.rates).length : 0;
+    pcEl.textContent = cnt > 0
+      ? (lang === 'zh'
+          ? '当前源：' + (pc.source || 'models.dev') + ' · 已缓存 ' + cnt + ' 个模型 · 更新于 ' + fmtAgo(pc.fetchedAt)
+          : 'Source: ' + (pc.source || 'models.dev') + ' · ' + cnt + ' models · ' + fmtAgo(pc.fetchedAt))
+      : (lang === 'zh' ? '当前源：内置校准表（点右侧按钮可立即同步 models.dev）' : 'Source: built-in calibrated table');
+  }
   if (pendingAdminTab) {
     activateAdminTab(pendingAdminTab);
     pendingAdminTab = '';
@@ -2870,6 +2899,26 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
     msg.textContent = e.message;
   }
 });
+document.getElementById('syncPricingBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('syncPricingBtn');
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    const res = await adminReq('/api/admin/pricing-sync', { method: 'POST', body: JSON.stringify({ source: 'auto' }) });
+    showToast(
+      lang === 'zh'
+        ? '已从 ' + res.source + ' 同步 ' + res.count + ' 个模型最新单价'
+        : 'Synced ' + res.count + ' model rates from ' + res.source,
+    );
+    await loadAdmin();
+    await fetchBoard();
+  } catch (e) {
+    showToast(e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 document.getElementById('testWebhookBtn').addEventListener('click', async () => {
   const res = await adminReq('/api/admin/webhook-test', { method: 'POST' });
   const msg = document.getElementById('settingsMsg');

@@ -899,6 +899,123 @@ test('Google Family email SHA-256 binding: skips non-family sync buckets, verifi
   db.close();
 });
 
+test('3-Tier Dynamic Pricing Engine: live models.dev sync + Tier 1 customPricing dynamically re-prices historical buckets', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 10, 29, 12, 0, 0);
+  const hourMs = Date.UTC(2026, 10, 29, 11, 0, 0);
+
+  const mockModelsDev = {
+    google: {
+      models: {
+        'gemini-4-hydrogen': { name: 'Gemini 4 Hydrogen', cost: { input: 1.0, output: 5.0, cache_read: 0.05 } },
+        'gemini-4-neon': { name: 'Gemini 4 Neon', cost: { input: 3.0, output: 15.0, cache_read: 0.15 } },
+        'gemini-4-carbon': { name: 'Gemini 4 Carbon', cost: { input: 2.0, output: 10.0, cache_read: 0.1 } },
+        'gemini-4-argon': { name: 'Gemini 4 Argon', cost: { input: 2.0, output: 10.0, cache_read: 0.1 } },
+        'gemini-3.8-flash': { name: 'Gemini 3.8 Flash', cost: { input: 0.75, output: 3.75, cache_read: 0.075 } },
+      },
+    },
+  };
+
+  const mockFetch = async (url) => {
+    assert.match(String(url), /models\.dev/);
+    return new Response(JSON.stringify(mockModelsDev), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', ETag: '"v-test-1"' },
+    });
+  };
+
+  const app = createApp({
+    db,
+    adminKey: 'pricing-admin-key',
+    publicBaseUrl: 'https://fam.example.com',
+    nowFn: () => now,
+    fetchFn: mockFetch,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'pricing-admin-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://fam.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 1. Create member & sync 1M input + 200k output + 4M cacheRead on Gemini 4 Hydrogen
+  // Tier 3 builtin rate ($1.5 / $7.5 / $0.075): 1.5 + 1.5 + 0.3 = $3.30
+  const created = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Pricer', role: 'manager' },
+    })
+  ).json();
+
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${created.token}` },
+    body: {
+      deviceId: 'dev_pricer',
+      buckets: [
+        {
+          hourMs,
+          source: 'desktop',
+          model: 'Gemini 4 Hydrogen',
+          inputTokens: 1_000_000,
+          outputTokens: 200_000,
+          cacheReadTokens: 4_000_000,
+          steps: 5,
+        },
+      ],
+    },
+  });
+
+  const boardBuiltin = await (await req('/api/board?period=today')).json();
+  assert.equal(boardBuiltin.rules.pricingSource, 'builtin');
+  assert.equal(boardBuiltin.summary.totalUsd, 3.3);
+
+  // 2. Sync Tier 2 models.dev cache ($1.0 / $5.0 / $0.05) -> existing bucket dynamically re-prices to 1.0 + 1.0 + 0.2 = $2.20
+  const syncRes = await (
+    await req('/api/admin/pricing-sync', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { source: 'models.dev' },
+    })
+  ).json();
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.source, 'models.dev');
+  assert.equal(syncRes.count, 5);
+
+  const boardCached = await (await req('/api/board?period=today')).json();
+  assert.equal(boardCached.rules.pricingSource, 'models.dev');
+  assert.equal(boardCached.rules.pricingCount, 5);
+  assert.equal(boardCached.summary.totalUsd, 2.2);
+
+  // 3. Tier 1 admin customPricing override ($2.0 / $8.0 / $0.1) beats Tier 2 cache -> 2.0 + 1.6 + 0.4 = $4.00
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: {
+      customPricing: {
+        'gemini-4-hydrogen': { input: 2.0, output: 8.0, cacheRead: 0.1 },
+      },
+    },
+  });
+  const boardCustom = await (await req('/api/board?period=today')).json();
+  assert.equal(boardCustom.summary.totalUsd, 4.0);
+
+  // 4. Clearing customPricing falls back cleanly to Tier 2 models.dev cache ($2.20)
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { customPricing: null },
+  });
+  const boardFallback = await (await req('/api/board?period=today')).json();
+  assert.equal(boardFallback.summary.totalUsd, 2.2);
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

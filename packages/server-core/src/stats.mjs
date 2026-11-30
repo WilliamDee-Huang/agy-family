@@ -1,13 +1,96 @@
 // Transparent family board aggregation, period windows, cap evaluation,
 // 24h activity timeline, member drill-down, CSV settlement export, and shared AI Credits reconciliation.
 
-import { estimateCacheSavedUsd, isKnownModelRate } from '../../core/src/pricing.mjs';
+import {
+  estimateCacheSavedUsd,
+  estimateUsageUsd,
+  fetchRemotePricingCache,
+  isKnownModelRate,
+  PRICING_RETRY_COOLDOWN_MS,
+  PRICING_TTL_MS,
+} from '../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { DEFAULT_SETTINGS, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import { sendDedupedAlert } from './webhooks.mjs';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+
+export function computeBucketUsdServer(row, settings = {}) {
+  const inp = Number(row.input_tokens) || 0;
+  const out = Number(row.output_tokens) || 0;
+  const cached = Number(row.cache_read_tokens) || 0;
+  if (inp + out + cached <= 0) {
+    return Number(row.est_usd) || 0;
+  }
+  const modName = normalizeModelName(row.model);
+  return estimateUsageUsd({
+    model: modName,
+    input: inp,
+    output: out,
+    cacheRead: cached,
+    customPricing: settings.customPricing || null,
+    pricingCache: settings.pricingCache || null,
+    useLocalSources: false,
+    fallback: true,
+  });
+}
+
+export async function syncServerPricingCache(
+  db,
+  { source = 'auto', force = false, now = Date.now(), fetchFn = globalThis.fetch } = {},
+) {
+  const row = await db.get("SELECT value FROM settings WHERE key = 'pricingCache'");
+  let existing = null;
+  if (row?.value) {
+    try {
+      existing = JSON.parse(row.value);
+    } catch {
+      existing = null;
+    }
+  }
+
+  if (!force && existing && typeof existing === 'object') {
+    if (typeof existing.fetchedAt === 'number' && now - existing.fetchedAt < PRICING_TTL_MS) {
+      return {
+        ok: true,
+        updated: false,
+        skippedFresh: true,
+        source: existing.source || 'cache',
+        count: Object.keys(existing.rates || {}).length,
+        fetchedAt: existing.fetchedAt,
+      };
+    }
+    if (typeof existing.lastAttemptAt === 'number' && now - existing.lastAttemptAt < PRICING_RETRY_COOLDOWN_MS) {
+      return {
+        ok: true,
+        updated: false,
+        skippedCooldown: true,
+        source: existing.source || 'builtin',
+        count: Object.keys(existing.rates || {}).length,
+        fetchedAt: existing.fetchedAt || null,
+      };
+    }
+  }
+
+  const res = await fetchRemotePricingCache({ existing, source, force, now, fetchFn });
+  if (res.cache) {
+    await db.run(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('pricingCache', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      [JSON.stringify(res.cache), now],
+    );
+  }
+  return {
+    ok: res.ok,
+    updated: res.updated,
+    notModified: res.notModified,
+    error: res.error || null,
+    source: res.cache?.source || existing?.source || 'builtin',
+    count: Object.keys(res.cache?.rates || {}).length,
+    fetchedAt: res.cache?.fetchedAt || existing?.fetchedAt || null,
+  };
+}
 
 export function roundUsd(n) {
   return Math.round((Number(n) || 0) * 10_000) / 10_000;
@@ -301,7 +384,7 @@ export async function computeMemberCapsSnapshot(db, member, settings, now = Date
 
   const earliest = Math.min(dailyWin.startMs, weeklyWin.startMs, cycleWin.startMs);
   const rows = await db.all(
-    'SELECT bucket_hour_ms, est_usd, input_tokens, output_tokens, cache_read_tokens FROM usage_buckets WHERE member_id = ? AND bucket_hour_ms >= ?',
+    'SELECT bucket_hour_ms, model, est_usd, input_tokens, output_tokens, cache_read_tokens FROM usage_buckets WHERE member_id = ? AND bucket_hour_ms >= ?',
     [member.id, earliest],
   );
 
@@ -309,7 +392,7 @@ export async function computeMemberCapsSnapshot(db, member, settings, now = Date
   let weeklyUsedUsd = 0;
   let cycleUsedUsd = 0;
   for (const r of rows || []) {
-    const usd = Number(r.est_usd) || 0;
+    const usd = computeBucketUsdServer(r, settings);
     if (r.bucket_hour_ms >= dailyWin.startMs) dailyUsedUsd += usd;
     if (r.bucket_hour_ms >= weeklyWin.startMs) weeklyUsedUsd += usd;
     if (r.bucket_hour_ms >= cycleWin.startMs) cycleUsedUsd += usd;
@@ -407,20 +490,21 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
 
   const winStartHour = Math.floor(previous.recorded_at / HOUR_MS) * HOUR_MS;
   const winEndHour = Math.floor(latest.recorded_at / HOUR_MS) * HOUR_MS + HOUR_MS;
-  const perMemberAgg = await db.all(
-    'SELECT member_id, COALESCE(SUM(est_usd), 0) AS usd, COALESCE(SUM(steps), 0) AS steps FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ? GROUP BY member_id',
+  const rawWinBuckets = await db.all(
+    'SELECT member_id, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
     [winStartHour, winEndHour],
   );
 
   let reportedUsd = 0;
   let reportedSteps = 0;
   const reportedByMember = new Map();
-  for (const r of perMemberAgg || []) {
-    const usd = Number(r.usd) || 0;
+  for (const r of rawWinBuckets || []) {
+    const usd = computeBucketUsdServer(r, settings);
     const steps = Number(r.steps) || 0;
     reportedUsd += usd;
     reportedSteps += steps;
-    reportedByMember.set(r.member_id, { usd, steps });
+    const prev = reportedByMember.get(r.member_id) || { usd: 0, steps: 0 };
+    reportedByMember.set(r.member_id, { usd: prev.usd + usd, steps: prev.steps + steps });
   }
   reportedUsd = roundUsd(reportedUsd);
 
@@ -586,6 +670,12 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
   let totalCliUsd = 0;
   let cycleUsedUsd = 0;
 
+  const rateLookupOpts = {
+    customPricing: settings.customPricing || null,
+    pricingCache: settings.pricingCache || null,
+    useLocalSources: false,
+  };
+
   for (const b of buckets || []) {
     const src = b.source === 'cli' ? 'cli' : 'desktop';
     if (sourceFilter !== 'all' && src !== sourceFilter) continue;
@@ -594,10 +684,10 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     const out = Number(b.output_tokens) || 0;
     const cached = Number(b.cache_read_tokens) || 0;
     const tok = inp + out + cached;
-    const usd = Number(b.est_usd) || 0;
+    const usd = computeBucketUsdServer(b, settings);
     const steps = Number(b.steps) || 0;
     const modName = normalizeModelName(b.model);
-    const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached });
+    const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached, ...rateLookupOpts });
 
     if (hourlyMap.has(b.bucket_hour_ms)) {
       const slot = hourlyMap.get(b.bucket_hour_ms);
@@ -713,7 +803,7 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
         model,
         usd,
         sharePct: usedUsd > 0 ? roundPct((usd / usedUsd) * 100) : 0,
-        isEstimated: !isKnownModelRate(model),
+        isEstimated: !isKnownModelRate(model, rateLookupOpts),
       }))
       .sort((a, b) => b.usd - a.usd)
       .slice(0, 4);
@@ -773,7 +863,7 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     .map(([model, usd]) => ({
       model,
       usd,
-      isEstimated: !isKnownModelRate(model),
+      isEstimated: !isKnownModelRate(model, rateLookupOpts),
       sharePct: totalUsd > 0 ? Math.round((usd / totalUsd) * 1000) / 10 : 0,
     }))
     .sort((a, b) => b.usd - a.usd);
@@ -836,6 +926,9 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       timezoneOffsetMin: Number(settings.timezoneOffsetMin) || 480,
       monthlyPlanCost,
       monthlyPlanCurrency,
+      pricingSource: settings.pricingCache?.source || 'builtin',
+      pricingCount: Object.keys(settings.pricingCache?.rates || {}).length,
+      pricingUpdatedAt: settings.pricingCache?.fetchedAt || null,
     },
     cycleInfo: {
       ...cycleInfo,
@@ -986,7 +1079,7 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
   const activeIdSet = new Set((activeMembers || []).map((m) => m.id));
   const earliestGroupWin = Math.min(todayWin.startMs, weeklyWin.startMs, cycleWin.startMs, win.startMs);
   const groupRows = await db.all(
-    'SELECT member_id, bucket_hour_ms, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
+    'SELECT member_id, bucket_hour_ms, model, input_tokens, output_tokens, cache_read_tokens, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
     [earliestGroupWin],
   );
   let groupTodayUsd = 0;
@@ -995,7 +1088,7 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
   let groupPeriodUsd = 0;
   for (const gr of groupRows || []) {
     if (!activeIdSet.has(gr.member_id)) continue;
-    const u = Number(gr.est_usd) || 0;
+    const u = computeBucketUsdServer(gr, settings);
     if (gr.bucket_hour_ms >= todayWin.startMs) groupTodayUsd += u;
     if (gr.bucket_hour_ms >= weeklyWin.startMs) groupWeeklyUsd += u;
     if (gr.bucket_hour_ms >= cycleWin.startMs) groupCycleUsd += u;
@@ -1041,15 +1134,21 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
   let periodTokens = 0;
   let periodSteps = 0;
 
+  const detailRateOpts = {
+    customPricing: settings.customPricing || null,
+    pricingCache: settings.pricingCache || null,
+    useLocalSources: false,
+  };
+
   for (const b of rows || []) {
     const inp = Number(b.input_tokens) || 0;
     const out = Number(b.output_tokens) || 0;
     const cached = Number(b.cache_read_tokens) || 0;
     const tok = inp + out + cached;
-    const usd = Number(b.est_usd) || 0;
+    const usd = computeBucketUsdServer(b, settings);
     const steps = Number(b.steps) || 0;
     const modName = normalizeModelName(b.model);
-    const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached });
+    const savedUsd = estimateCacheSavedUsd({ model: modName, cacheRead: cached, ...detailRateOpts });
 
     if (hourlyMap.has(b.bucket_hour_ms)) {
       const slot = hourlyMap.get(b.bucket_hour_ms);
@@ -1100,7 +1199,13 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     periodTokens += tok;
     periodSteps += steps;
 
-    const prev = models.get(modName) || { model: modName, usd: 0, tokens: 0, steps: 0, isEstimated: !isKnownModelRate(modName) };
+    const prev = models.get(modName) || {
+      model: modName,
+      usd: 0,
+      tokens: 0,
+      steps: 0,
+      isEstimated: !isKnownModelRate(modName, detailRateOpts),
+    };
     prev.usd = roundUsd(prev.usd + usd);
     prev.tokens += tok;
     prev.steps += steps;

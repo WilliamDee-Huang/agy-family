@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomToken } from '../../server-core/src/crypto.mjs';
-import { checkOfflineMembersAndAlert, createApp } from '../../server-core/src/index.mjs';
+import { checkOfflineMembersAndAlert, createApp, syncServerPricingCache } from '../../server-core/src/index.mjs';
 import { ensureSchema } from '../../server-core/src/schema.mjs';
 import { createSqliteAdapter } from './db-sqlite.mjs';
 
@@ -90,10 +90,20 @@ export function startNodeServer({
 
   let offlineCheckTimer = null;
   if (!disableBackgroundJobs) {
+    setTimeout(async () => {
+      try {
+        await ensureSchema(db);
+        await syncServerPricingCache(db, { force: false });
+      } catch {
+        // Ignore startup pricing sync errors cleanly.
+      }
+    }, 2_000).unref?.();
+
     offlineCheckTimer = setInterval(async () => {
       try {
         await ensureSchema(db);
         await checkOfflineMembersAndAlert(db, { envDefaults: mergedDefaults });
+        await syncServerPricingCache(db, { force: false });
       } catch {
         // Ignore transient offline-check failures in background loop.
       }

@@ -100,6 +100,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   poolTotalCredits: 0,
   monthlyPlanCost: 0,
   monthlyPlanCurrency: 'USD',
+  customPricing: null,
+  pricingCache: null,
   webhookUrl: '',
   webhookType: 'auto',
   boardViewKey: '',

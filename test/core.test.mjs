@@ -14,8 +14,10 @@ import {
   detectLocalActiveAccountHash,
   encodeInviteUri,
   estimateUsageUsd,
+  extractModelsDevRates,
   hashEmailSha256,
   isKnownModelRate,
+  lookupRates,
   maskEmailHint,
   normalizeModelName,
   parseStepUsageMetadata,
@@ -380,6 +382,34 @@ test('unknown model enums receive conservative fallback pricing and invite URI c
   const decoded = decodeInviteInput(uriWithKey);
   assert.equal(decoded.viewKey, 'secret-view-2026');
   assert.equal(decoded.memberName, '小红');
+
+  // Verify agy-bar 3-tier pricing priority: Tier 1 customPricing -> Tier 2 models.dev cache -> Tier 3 builtin
+  const t3 = lookupRates('Claude Opus 5.5', { useLocalSources: false });
+  assert.equal(t3.source, 'builtin');
+  assert.equal(t3.input, 4.0);
+  assert.equal(t3.cacheRead, 0.2);
+
+  const mockModelsDev = extractModelsDevRates({
+    anthropic: {
+      models: {
+        'claude-opus-5-5': { name: 'Claude Opus 5.5', cost: { input: 3.5, output: 18.0, cache_read: 0.18, cache_write: 4.5 } },
+      },
+    },
+  });
+  const t2 = lookupRates('Claude Opus 5.5 (High)', {
+    useLocalSources: false,
+    pricingCache: { version: 1, source: 'models.dev', rates: mockModelsDev },
+  });
+  assert.equal(t2.source, 'cache:models.dev');
+  assert.equal(t2.input, 3.5);
+
+  const t1 = lookupRates('Claude Opus 5.5 (High)', {
+    useLocalSources: false,
+    pricingCache: { version: 1, source: 'models.dev', rates: mockModelsDev },
+    customPricing: { 'claude-opus-5-5': { input: 1.2, output: 6.0, cacheRead: 0.05 } },
+  });
+  assert.equal(t1.source, 'custom');
+  assert.equal(t1.input, 1.2);
 });
 
 test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid-hour non-family account usage cleanly', async () => {
