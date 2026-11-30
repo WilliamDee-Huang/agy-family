@@ -227,7 +227,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     color: var(--ink);
     box-shadow: 0 0 0 1px var(--hairline);
   }
+  .seg-group button.is-tab-loading::after,
+  .range-trigger.is-tab-loading .range-chev {
+    display: none;
+  }
   .seg-group button.is-tab-loading::after {
+    display: inline-block;
     content: "";
     width: 9px;
     height: 9px;
@@ -236,6 +241,223 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     border-top-color: var(--primary);
     animation: agf-spin 0.65s linear infinite;
     flex-shrink: 0;
+  }
+  .range-picker {
+    position: relative;
+    display: inline-flex;
+  }
+  .range-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-md);
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    line-height: 1;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .range-trigger:hover {
+    background: var(--canvas-soft);
+    border-color: var(--muted);
+  }
+  .range-picker.open .range-trigger {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(245, 78, 0, 0.12);
+  }
+  .range-ico { color: var(--muted); flex-shrink: 0; }
+  .range-picker.open .range-ico { color: var(--primary); }
+  .range-dates {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .range-dates:empty { display: none; }
+  .range-dates::before { content: "· "; opacity: 0.7; }
+  .range-chev {
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: transform 0.16s ease;
+  }
+  .range-picker.open .range-chev { transform: rotate(180deg); color: var(--ink); }
+  .range-trigger.is-tab-loading::after {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1.5px solid var(--hairline-strong);
+    border-top-color: var(--primary);
+    animation: agf-spin 0.65s linear infinite;
+    flex-shrink: 0;
+  }
+  .range-popover {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 180;
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--r-lg);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.11), 0 2px 6px rgba(0, 0, 0, 0.05);
+    width: 416px;
+    max-width: calc(100vw - 24px);
+    overflow: hidden;
+  }
+  [data-theme="dark"] .range-popover {
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);
+  }
+  .range-picker.open .range-popover {
+    display: flex;
+    animation: agf-pane-in 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .range-presets {
+    width: 124px;
+    flex-shrink: 0;
+    padding: 10px 8px;
+    background: var(--canvas-soft);
+    border-right: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .range-presets-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 2px 8px 6px;
+    letter-spacing: 0.02em;
+  }
+  .range-presets button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--body);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.13s ease, color 0.13s ease;
+  }
+  .range-presets button:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .range-presets button.active {
+    background: var(--surface-card);
+    color: var(--primary);
+    box-shadow: 0 0 0 1px var(--hairline);
+  }
+  .range-cal {
+    flex: 1;
+    padding: 11px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .cal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .cal-month-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .cal-nav-btn {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--hairline);
+    background: var(--surface-card);
+    color: var(--body);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+  }
+  .cal-nav-btn:hover { background: var(--hover); color: var(--ink); }
+  .cal-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .cal-weekdays, .cal-days {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+  }
+  .cal-weekdays span {
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--muted);
+    padding: 2px 0;
+  }
+  .cal-day {
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    font-size: 12px;
+    font-family: var(--font-mono);
+    border-radius: 6px;
+    cursor: pointer;
+    position: relative;
+    transition: background-color 0.1s ease, color 0.1s ease;
+  }
+  .cal-day:hover:not(:disabled):not(.edge) {
+    background: var(--hover);
+  }
+  .cal-day.other-month { color: var(--muted); opacity: 0.45; }
+  .cal-day:disabled { opacity: 0.28; cursor: not-allowed; }
+  .cal-day.is-today:not(.edge)::after {
+    content: "";
+    position: absolute;
+    bottom: 3px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--primary);
+  }
+  .cal-day.in-range {
+    background: rgba(245, 78, 0, 0.12);
+    color: var(--ink);
+    border-radius: 3px;
+  }
+  .cal-day.edge {
+    background: var(--primary);
+    color: #fff;
+    font-weight: 600;
+    border-radius: 6px;
+  }
+  .cal-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+  }
+  .cal-summary {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .header-actions {
@@ -1232,6 +1454,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   @media (prefers-reduced-motion: reduce) {
     .top-progress-bar, .panel-load-line::after, .skel, .inline-spin,
     .btn.btn-loading::before, .seg-group button.is-tab-loading::after,
+    .range-trigger.is-tab-loading::after, .range-picker.open .range-popover,
     .icon-refresh.spinning svg, .tab-pane.active, .agf-reveal, .svg-chart.chart-pop {
       animation: none !important;
     }
@@ -1252,6 +1475,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     .kpi-grid { grid-template-columns: 1fr; }
     .row-2, .row-3 { grid-template-columns: 1fr; }
     .detail-grid { grid-template-columns: 1fr; }
+    .range-picker.open .range-popover { flex-direction: column; width: min(320px, calc(100vw - 24px)); }
+    .range-presets { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); flex-direction: row; flex-wrap: wrap; }
+    .range-presets-title { width: 100%; }
+    .range-presets button { width: auto; }
   }
 </style>
 </head>
@@ -1277,11 +1504,41 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   </div>
 
   <div class="header-controls">
-    <div class="seg-group" id="periodTabs">
-      <button data-p="today" class="active" data-i18n="today">今日</button>
-      <button data-p="7d" data-i18n="week">近 7 天</button>
-      <button data-p="cycle" data-i18n="cycle">本周期</button>
-      <button data-p="30d" data-i18n="days30">30 天</button>
+    <div class="range-picker" id="rangePicker">
+      <button type="button" class="range-trigger" id="rangeTrigger" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="range-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2" y="3.2" width="12" height="10.8" rx="2" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M2 6.5H14M5.3 1.8V4.2M10.7 1.8V4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <span class="range-label" id="rangeLabel">今日</span>
+        <span class="range-dates mono" id="rangeDates"></span>
+        <svg class="range-chev" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div class="range-popover" id="rangePopover" role="dialog" aria-label="Date range">
+        <div class="range-presets" id="periodPresets">
+          <div class="range-presets-title" id="rangePresetsTitle">快捷范围</div>
+          <button type="button" data-p="today" class="active" data-i18n="today">今日</button>
+          <button type="button" data-p="yesterday" id="presetYesterdayBtn">昨日</button>
+          <button type="button" data-p="7d" data-i18n="week">近 7 天</button>
+          <button type="button" data-p="cycle" data-i18n="cycle">本周期</button>
+          <button type="button" data-p="30d" data-i18n="days30">30 天</button>
+        </div>
+        <div class="range-cal">
+          <div class="cal-head">
+            <button type="button" class="cal-nav-btn" id="calPrevBtn" aria-label="Previous month">‹</button>
+            <span class="cal-month-title mono" id="calMonthTitle"></span>
+            <button type="button" class="cal-nav-btn" id="calNextBtn" aria-label="Next month">›</button>
+          </div>
+          <div class="cal-weekdays" id="calWeekdays"></div>
+          <div class="cal-days" id="calDays"></div>
+          <div class="cal-foot">
+            <span class="cal-summary mono" id="calSummary"></span>
+            <button type="button" class="btn btn-primary btn-sm" id="calApplyBtn">应用</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="seg-group" id="sourceFilter">
       <button data-src="all" class="active" data-i18n="srcAll">全部</button>
@@ -1416,7 +1673,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.9 · MIT</span>
+    <span class="mono">agy-family v0.2.10 · MIT</span>
   </footer>
 </main>
 
@@ -1730,6 +1987,14 @@ const I18N = {
 let lang = localStorage.getItem('agf_lang') || (navigator.language?.startsWith('zh') ? 'zh' : 'en');
 let theme = localStorage.getItem('agf_theme') || 'light';
 let period = 'today';
+let customFrom = '';
+let customTo = '';
+let boardTzOffsetMin = 480;
+let calYear = new Date().getFullYear();
+let calMonth = new Date().getMonth();
+let draftFrom = '';
+let draftTo = '';
+let hoverDay = '';
 let sourceFilter = 'all';
 let sortKey = 'usd';
 let sortDir = 'desc';
@@ -1858,6 +2123,13 @@ function applyI18n() {
     const k = el.getAttribute('data-i18n');
     if (I18N[lang][k]) el.textContent = I18N[lang][k];
   });
+  const pt = document.getElementById('rangePresetsTitle');
+  if (pt) pt.textContent = lang === 'zh' ? '快捷范围' : 'Presets';
+  const yb = document.getElementById('presetYesterdayBtn');
+  if (yb) yb.textContent = lang === 'zh' ? '昨日' : 'Yesterday';
+  const ab = document.getElementById('calApplyBtn');
+  if (ab) ab.textContent = lang === 'zh' ? '应用' : 'Apply';
+  updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
   renderGuideBody();
 }
@@ -1908,8 +2180,20 @@ function setTopProgress(loading) {
   }
 }
 
+function buildBoardQueryParams(includeSource) {
+  const qs = new URLSearchParams({ period });
+  if (period === 'custom' && customFrom) {
+    qs.set('from', customFrom);
+    qs.set('to', customTo || customFrom);
+  }
+  if (includeSource && sourceFilter !== 'all') qs.set('source', sourceFilter);
+  return qs;
+}
+
 function clearTabLoadingSpinners() {
-  document.querySelectorAll('.seg-group button.is-tab-loading').forEach((b) => b.classList.remove('is-tab-loading'));
+  document.querySelectorAll('.seg-group button.is-tab-loading, .range-trigger.is-tab-loading').forEach((b) => {
+    b.classList.remove('is-tab-loading');
+  });
 }
 
 async function withBtnLoading(btn, fn) {
@@ -1998,8 +2282,7 @@ async function fetchBoard(opts) {
     }
   }
 
-  const qs = new URLSearchParams({ period });
-  if (sourceFilter !== 'all') qs.set('source', sourceFilter);
+  const qs = buildBoardQueryParams(true);
   try {
     const res = await fetch('/api/board?' + qs.toString(), { headers: viewHeaders() });
     if (seq !== boardReqSeq) return;
@@ -2058,7 +2341,20 @@ function renderActivityChart(d) {
   if (head) {
     if (isDaily) {
       const nDays = (d.dailyTrend || []).length || 7;
-      head.textContent = lang === 'zh' ? '近 ' + nDays + ' 天每日占比走势' : 'Daily usage share (' + nDays + 'd)';
+      if (d.period === 'custom' && d.window?.fromDate) {
+        const sLbl = fmtShortDate(d.window.fromDate);
+        const eLbl = fmtShortDate(d.window.toDate || d.window.fromDate);
+        head.textContent = lang === 'zh'
+          ? (sLbl === eLbl ? sLbl : sLbl + '–' + eLbl) + ' 每日占比走势'
+          : 'Daily share (' + (sLbl === eLbl ? sLbl : sLbl + '–' + eLbl) + ')';
+      } else {
+        head.textContent = lang === 'zh' ? '近 ' + nDays + ' 天每日占比走势' : 'Daily usage share (' + nDays + 'd)';
+      }
+    } else if (d.period === 'yesterday') {
+      head.textContent = lang === 'zh' ? '昨日 24 小时用量占比节律' : 'Yesterday 24h usage rhythm';
+    } else if (d.period === 'custom' && d.window?.days === 1 && d.window?.fromDate) {
+      const sLbl = fmtShortDate(d.window.fromDate);
+      head.textContent = lang === 'zh' ? sLbl + ' 24 小时用量占比节律' : sLbl + ' 24h usage rhythm';
     } else {
       head.textContent = t('hourlyTitle');
     }
@@ -2149,7 +2445,7 @@ async function loadMemberDetail(memberId) {
         '<div class="detail-col"><div class="skel" style="width:88px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:74%;height:12px"></div></div>' +
       '</div>' +
     '</div>';
-  const qs = new URLSearchParams({ period });
+  const qs = buildBoardQueryParams(false);
   try {
     const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders() });
     if (seq !== detailReqSeq) return;
@@ -2419,19 +2715,33 @@ function renderBoard(d) {
   const isPoolMode = s.quotaMode === 'pool';
   const maxSeats = d.rules.maxMembers || 6;
 
+  if (d.rules && Number.isFinite(Number(d.rules.timezoneOffsetMin))) {
+    boardTzOffsetMin = Number(d.rules.timezoneOffsetMin);
+  }
+  updateRangeTriggerLabel(d.window || null);
+
   // KPI 1: Hero Usage / Pool %
+  const winFromShort = d.window?.fromDate ? fmtShortDate(d.window.fromDate) : '';
+  const winToShort = d.window?.toDate ? fmtShortDate(d.window.toDate) : winFromShort;
+  const customRangeTitle = winFromShort
+    ? (winFromShort === winToShort ? winFromShort : winFromShort + ' – ' + winToShort)
+    : (lang === 'zh' ? '自定义范围' : 'Custom range');
   const periodNames = isPoolMode
     ? {
         today: lang === 'zh' ? '今日共享总池已用' : 'Today pool used',
+        yesterday: lang === 'zh' ? '昨日共享总池已用' : 'Yesterday pool used',
         '7d': lang === 'zh' ? '近 7 天共享总池已用' : '7d pool used',
         cycle: lang === 'zh' ? '本周期共享总池已用' : 'Cycle pool used',
         '30d': lang === 'zh' ? '近 30 天共享总池已用' : '30d pool used',
+        custom: lang === 'zh' ? customRangeTitle + ' 共享总池已用' : customRangeTitle + ' pool used',
       }
     : {
         today: lang === 'zh' ? '今日家庭组总用量' : 'Today family usage',
+        yesterday: lang === 'zh' ? '昨日家庭组总用量' : 'Yesterday family usage',
         '7d': lang === 'zh' ? '近 7 天家庭组总用量' : '7-day family usage',
         cycle: lang === 'zh' ? '本周期家庭组总用量' : 'Cycle family usage',
         '30d': lang === 'zh' ? '近 30 天家庭组总用量' : '30-day family usage',
+        custom: lang === 'zh' ? customRangeTitle + ' 家庭组总用量' : customRangeTitle + ' usage',
       };
   document.getElementById('heroEyebrow').textContent = periodNames[d.period] || t('heroSpend');
   document.getElementById('heroPacingReset').textContent = cyc.nextResetLabel
@@ -3067,17 +3377,271 @@ document.getElementById('checkOfflineBtn').addEventListener('click', async () =>
 
 document.getElementById('refreshBtn')?.addEventListener('click', () => fetchBoard());
 
-document.querySelectorAll('#periodTabs button').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const nextPeriod = btn.dataset.p;
-    document.querySelectorAll('#periodTabs button').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    period = nextPeriod;
-    if (!chartModeManual) {
-      chartMode = period === 'today' ? 'hourly' : 'daily';
+function fmtShortDate(isoKey) {
+  const parts = String(isoKey || '').split('-');
+  if (parts.length !== 3) return String(isoKey || '');
+  return parts[1] + '/' + parts[2];
+}
+
+function getTodayBoardKey() {
+  const d = new Date(Date.now() + (Number(boardTzOffsetMin) || 0) * 60000);
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+}
+
+function isoDateDiffDays(aKey, bKey) {
+  const pa = String(aKey || '').split('-').map(Number);
+  const pb = String(bKey || '').split('-').map(Number);
+  if (pa.length !== 3 || pb.length !== 3) return 1;
+  const ta = Date.UTC(pa[0], pa[1] - 1, pa[2]);
+  const tb = Date.UTC(pb[0], pb[1] - 1, pb[2]);
+  return Math.round(Math.abs(tb - ta) / 86400000) + 1;
+}
+
+function updateRangeTriggerLabel(winObj) {
+  const lblEl = document.getElementById('rangeLabel');
+  const datesEl = document.getElementById('rangeDates');
+  if (!lblEl || !datesEl) return;
+
+  const wFrom = winObj?.fromDate || (period === 'custom' ? customFrom : '');
+  const wTo = winObj?.toDate || (period === 'custom' ? (customTo || customFrom) : '');
+  const presetLabels = {
+    today: t('today'),
+    yesterday: lang === 'zh' ? '昨日' : 'Yesterday',
+    '7d': t('week'),
+    cycle: t('cycle'),
+    '30d': t('days30'),
+  };
+
+  if (period === 'custom' && wFrom) {
+    const s = fmtShortDate(wFrom);
+    const e = fmtShortDate(wTo || wFrom);
+    const days = winObj?.days || isoDateDiffDays(wFrom, wTo || wFrom);
+    lblEl.textContent = s === e ? s : s + ' – ' + e;
+    datesEl.textContent = days === 1
+      ? (lang === 'zh' ? '单日' : '1d')
+      : (lang === 'zh' ? days + ' 天' : days + 'd');
+  } else {
+    lblEl.textContent = presetLabels[period] || t('today');
+    if (wFrom) {
+      const s = fmtShortDate(wFrom);
+      const e = fmtShortDate(wTo || wFrom);
+      datesEl.textContent = s === e ? s : s + '–' + e;
+    } else {
+      datesEl.textContent = '';
     }
-    fetchBoard({ triggerBtn: btn });
+  }
+
+  document.querySelectorAll('#periodPresets button').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-p') === period);
   });
+}
+
+function renderRangeCalendar() {
+  const titleEl = document.getElementById('calMonthTitle');
+  const wkEl = document.getElementById('calWeekdays');
+  const daysEl = document.getElementById('calDays');
+  const sumEl = document.getElementById('calSummary');
+  const applyBtn = document.getElementById('calApplyBtn');
+  const nextBtn = document.getElementById('calNextBtn');
+  if (!titleEl || !wkEl || !daysEl) return;
+
+  const todayKey = getTodayBoardKey();
+  const todayParts = todayKey.split('-').map(Number);
+  const enMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  titleEl.textContent = lang === 'zh'
+    ? calYear + '年 ' + String(calMonth + 1).padStart(2, '0') + '月'
+    : enMonths[calMonth] + ' ' + calYear;
+
+  if (nextBtn) {
+    nextBtn.disabled = calYear > todayParts[0] || (calYear === todayParts[0] && calMonth >= todayParts[1] - 1);
+  }
+
+  const wds = lang === 'zh' ? ['一', '二', '三', '四', '五', '六', '日'] : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+  wkEl.innerHTML = wds.map((w) => '<span>' + w + '</span>').join('');
+
+  const firstDow = (new Date(Date.UTC(calYear, calMonth, 1)).getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(calYear, calMonth + 1, 0)).getUTCDate();
+  const prevMonthDays = new Date(Date.UTC(calYear, calMonth, 0)).getUTCDate();
+
+  let rangeA = draftFrom;
+  let rangeB = draftTo || (draftFrom && hoverDay ? hoverDay : '');
+  if (rangeA && rangeB && rangeA > rangeB) {
+    const tmp = rangeA;
+    rangeA = rangeB;
+    rangeB = tmp;
+  }
+
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    let y = calYear;
+    let m = calMonth;
+    let d = 1;
+    let isOther = false;
+    if (i < firstDow) {
+      isOther = true;
+      m -= 1;
+      if (m < 0) { m = 11; y -= 1; }
+      d = prevMonthDays - firstDow + i + 1;
+    } else if (i >= firstDow + daysInMonth) {
+      isOther = true;
+      m += 1;
+      if (m > 11) { m = 0; y += 1; }
+      d = i - firstDow - daysInMonth + 1;
+    } else {
+      d = i - firstDow + 1;
+    }
+    const key = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+    const isFuture = key > todayKey;
+    const isEdge = Boolean((rangeA && key === rangeA) || (rangeB && key === rangeB));
+    const inRange = Boolean(rangeA && rangeB && key > rangeA && key < rangeB);
+    const cls = ['cal-day'];
+    if (isOther) cls.push('other-month');
+    if (key === todayKey) cls.push('is-today');
+    if (isEdge) cls.push('edge');
+    else if (inRange) cls.push('in-range');
+    cells.push(
+      '<button type="button" class="' + cls.join(' ') + '" data-day="' + key + '"' + (isFuture ? ' disabled' : '') + '>' + d + '</button>',
+    );
+  }
+  daysEl.innerHTML = cells.join('');
+
+  if (sumEl) {
+    if (draftFrom && draftTo) {
+      const a = draftFrom <= draftTo ? draftFrom : draftTo;
+      const b = draftFrom <= draftTo ? draftTo : draftFrom;
+      const cnt = isoDateDiffDays(a, b);
+      sumEl.textContent = a === b
+        ? fmtShortDate(a) + (lang === 'zh' ? ' (单日)' : ' (1d)')
+        : fmtShortDate(a) + ' → ' + fmtShortDate(b) + ' · ' + cnt + (lang === 'zh' ? ' 天' : 'd');
+    } else if (draftFrom) {
+      sumEl.textContent = lang === 'zh'
+        ? '起点 ' + fmtShortDate(draftFrom) + '，再点选结束日'
+        : 'Start ' + fmtShortDate(draftFrom) + ', pick end date';
+    } else {
+      sumEl.textContent = lang === 'zh' ? '点击日期选择起止范围' : 'Click start & end dates';
+    }
+  }
+  if (applyBtn) {
+    applyBtn.disabled = !draftFrom;
+  }
+}
+
+function openRangePopover() {
+  const picker = document.getElementById('rangePicker');
+  const trigger = document.getElementById('rangeTrigger');
+  if (!picker || !trigger) return;
+  const win = lastBoardData?.window;
+  const todayKey = getTodayBoardKey();
+  draftFrom = period === 'custom' && customFrom ? customFrom : (win?.fromDate || todayKey);
+  draftTo = period === 'custom' && (customTo || customFrom) ? (customTo || customFrom) : (win?.toDate || todayKey);
+  hoverDay = '';
+  const anchorParts = (draftTo || todayKey).split('-').map(Number);
+  if (anchorParts.length === 3) {
+    calYear = anchorParts[0];
+    calMonth = anchorParts[1] - 1;
+  }
+  renderRangeCalendar();
+  picker.classList.add('open');
+  trigger.setAttribute('aria-expanded', 'true');
+}
+
+function closeRangePopover() {
+  const picker = document.getElementById('rangePicker');
+  const trigger = document.getElementById('rangeTrigger');
+  if (picker) picker.classList.remove('open');
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
+document.getElementById('rangeTrigger')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const picker = document.getElementById('rangePicker');
+  if (picker?.classList.contains('open')) closeRangePopover();
+  else openRangePopover();
+});
+
+document.getElementById('rangePopover')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+});
+
+document.addEventListener('click', () => {
+  closeRangePopover();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeRangePopover();
+});
+
+document.querySelectorAll('#periodPresets button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const nextPeriod = btn.getAttribute('data-p') || 'today';
+    period = nextPeriod;
+    customFrom = '';
+    customTo = '';
+    if (!chartModeManual) {
+      chartMode = (period === 'today' || period === 'yesterday') ? 'hourly' : 'daily';
+    }
+    updateRangeTriggerLabel(null);
+    closeRangePopover();
+    fetchBoard({ triggerBtn: document.getElementById('rangeTrigger') });
+  });
+});
+
+document.getElementById('calPrevBtn')?.addEventListener('click', () => {
+  calMonth -= 1;
+  if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+  renderRangeCalendar();
+});
+document.getElementById('calNextBtn')?.addEventListener('click', () => {
+  calMonth += 1;
+  if (calMonth > 11) { calMonth = 0; calYear += 1; }
+  renderRangeCalendar();
+});
+
+document.getElementById('calDays')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button.cal-day');
+  if (!btn || btn.disabled) return;
+  const day = btn.getAttribute('data-day');
+  if (!day) return;
+  if (!draftFrom || (draftFrom && draftTo)) {
+    draftFrom = day;
+    draftTo = '';
+    hoverDay = '';
+  } else {
+    if (day < draftFrom) {
+      draftTo = draftFrom;
+      draftFrom = day;
+    } else {
+      draftTo = day;
+    }
+    hoverDay = '';
+  }
+  renderRangeCalendar();
+});
+
+document.getElementById('calDays')?.addEventListener('mouseover', (e) => {
+  if (!draftFrom || draftTo) return;
+  const btn = e.target.closest('button.cal-day');
+  if (!btn || btn.disabled) return;
+  const day = btn.getAttribute('data-day') || '';
+  if (day !== hoverDay) {
+    hoverDay = day;
+    renderRangeCalendar();
+  }
+});
+
+document.getElementById('calApplyBtn')?.addEventListener('click', () => {
+  if (!draftFrom) return;
+  const a = draftTo && draftTo < draftFrom ? draftTo : draftFrom;
+  const b = draftTo ? (draftTo < draftFrom ? draftFrom : draftTo) : draftFrom;
+  period = 'custom';
+  customFrom = a;
+  customTo = b;
+  const days = isoDateDiffDays(a, b);
+  if (!chartModeManual) {
+    chartMode = days === 1 ? 'hourly' : 'daily';
+  }
+  updateRangeTriggerLabel({ fromDate: a, toDate: b, days });
+  closeRangePopover();
+  fetchBoard({ triggerBtn: document.getElementById('rangeTrigger') });
 });
 
 document.querySelectorAll('#sourceFilter button').forEach((btn) => {
@@ -3119,8 +3683,7 @@ document.getElementById('memberTableHead')?.addEventListener('click', (e) => {
 document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   const btn = document.getElementById('exportCsvBtn');
   await withBtnLoading(btn, async () => {
-    const qs = new URLSearchParams({ period });
-    if (sourceFilter !== 'all') qs.set('source', sourceFilter);
+    const qs = buildBoardQueryParams(true);
     try {
       const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders() });
       if (!res.ok) return;
@@ -3128,7 +3691,8 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
       const objUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = objUrl;
-      a.download = 'agy-family-' + period + (sourceFilter !== 'all' ? '-' + sourceFilter : '') + '.csv';
+      const tag = period === 'custom' && customFrom ? (customFrom + '_' + (customTo || customFrom)) : period;
+      a.download = 'agy-family-' + tag + (sourceFilter !== 'all' ? '-' + sourceFilter : '') + '.csv';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

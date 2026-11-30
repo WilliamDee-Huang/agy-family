@@ -261,7 +261,27 @@ export function computeCycleInfo({ now = Date.now(), timezoneOffsetMin = 480, cy
   };
 }
 
-export function getPeriodWindow(period, { now = Date.now(), timezoneOffsetMin = 480, cycleResetDay = 1 } = {}) {
+function parseIsoDateParts(raw) {
+  const m = String(raw || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < 2020 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+  return { y, mo, d, key: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` };
+}
+
+function formatLocalDateKey(utcMs, offsetMs) {
+  const dt = new Date(utcMs + offsetMs);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function getPeriodWindow(
+  period,
+  { now = Date.now(), timezoneOffsetMin = 480, cycleResetDay = 1, from = '', to = '' } = {},
+) {
   const offsetMs = (Number(timezoneOffsetMin) || 0) * 60 * 1000;
   const localNow = new Date(now + offsetMs);
   const y = localNow.getUTCFullYear();
@@ -271,15 +291,67 @@ export function getPeriodWindow(period, { now = Date.now(), timezoneOffsetMin = 
   const localDayStartUtc = Date.UTC(y, m, d, 0, 0, 0) - offsetMs;
   const dateKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
+  if (period === 'custom' || (from && parseIsoDateParts(from))) {
+    const pFrom = parseIsoDateParts(from);
+    const pTo = parseIsoDateParts(to) || pFrom;
+    if (pFrom && pTo) {
+      let startDayUtc = Date.UTC(pFrom.y, pFrom.mo - 1, pFrom.d, 0, 0, 0) - offsetMs;
+      let endDayUtc = Date.UTC(pTo.y, pTo.mo - 1, pTo.d, 0, 0, 0) - offsetMs;
+      if (startDayUtc > endDayUtc) {
+        const tmp = startDayUtc;
+        startDayUtc = endDayUtc;
+        endDayUtc = tmp;
+      }
+      // Cap custom window at 366 days
+      if (endDayUtc - startDayUtc > 365 * DAY_MS) {
+        startDayUtc = endDayUtc - 365 * DAY_MS;
+      }
+      const endMs = endDayUtc + DAY_MS - 1;
+      const fromDate = formatLocalDateKey(startDayUtc, offsetMs);
+      const toDate = formatLocalDateKey(endDayUtc, offsetMs);
+      const days = Math.max(1, Math.round((endDayUtc - startDayUtc) / DAY_MS) + 1);
+      return {
+        period: 'custom',
+        startMs: startDayUtc,
+        endMs,
+        fromDate,
+        toDate,
+        days,
+        dateKey,
+        windowKey: `custom:${fromDate}..${toDate}`,
+      };
+    }
+  }
+
+  if (period === 'yesterday') {
+    const startMs = localDayStartUtc - DAY_MS;
+    const endMs = localDayStartUtc - 1;
+    const yKey = formatLocalDateKey(startMs, offsetMs);
+    return {
+      period: 'yesterday',
+      startMs,
+      endMs,
+      fromDate: yKey,
+      toDate: yKey,
+      days: 1,
+      dateKey,
+      windowKey: `yesterday:${yKey}`,
+    };
+  }
+
   if (period === '7d') {
     // ISO week key for alert deduplication (Monday-start local week)
     const dow = (localNow.getUTCDay() + 6) % 7;
     const weekStartDate = new Date(Date.UTC(y, m, d - dow, 0, 0, 0));
     const weekKey = `${weekStartDate.getUTCFullYear()}-${String(weekStartDate.getUTCMonth() + 1).padStart(2, '0')}-${String(weekStartDate.getUTCDate()).padStart(2, '0')}`;
+    const startMs = localDayStartUtc - 6 * DAY_MS;
     return {
       period: '7d',
-      startMs: localDayStartUtc - 6 * DAY_MS,
+      startMs,
       endMs: now,
+      fromDate: formatLocalDateKey(startMs, offsetMs),
+      toDate: dateKey,
+      days: 7,
       dateKey,
       weekKey,
       windowKey: `7d:${weekKey}`,
@@ -287,10 +359,14 @@ export function getPeriodWindow(period, { now = Date.now(), timezoneOffsetMin = 
   }
 
   if (period === '30d') {
+    const startMs = localDayStartUtc - 29 * DAY_MS;
     return {
       period: '30d',
-      startMs: localDayStartUtc - 29 * DAY_MS,
+      startMs,
       endMs: now,
+      fromDate: formatLocalDateKey(startMs, offsetMs),
+      toDate: dateKey,
+      days: 30,
       dateKey,
       windowKey: `30d:${dateKey}`,
     };
@@ -309,10 +385,14 @@ export function getPeriodWindow(period, { now = Date.now(), timezoneOffsetMin = 
     }
     const startMs = Date.UTC(cy, cm, resetDay, 0, 0, 0) - offsetMs;
     const cycleKey = `${cy}-${String(cm + 1).padStart(2, '0')}-${String(resetDay).padStart(2, '0')}`;
+    const days = Math.max(1, Math.floor((localDayStartUtc - startMs) / DAY_MS) + 1);
     return {
       period: 'cycle',
       startMs,
       endMs: now,
+      fromDate: cycleKey,
+      toDate: dateKey,
+      days,
       dateKey,
       windowKey: `cycle:${cycleKey}`,
     };
@@ -322,6 +402,9 @@ export function getPeriodWindow(period, { now = Date.now(), timezoneOffsetMin = 
     period: 'today',
     startMs: localDayStartUtc,
     endMs: now,
+    fromDate: dateKey,
+    toDate: dateKey,
+    days: 1,
     dateKey,
     windowKey: `today:${dateKey}`,
   };
@@ -575,7 +658,10 @@ export async function computeCreditsReconciliation(db, members, settings, cycleI
   };
 }
 
-export async function buildBoardPayload(db, { period = 'today', source = 'all', envDefaults = {}, now = Date.now() } = {}) {
+export async function buildBoardPayload(
+  db,
+  { period = 'today', from = '', to = '', source = 'all', envDefaults = {}, now = Date.now() } = {},
+) {
   const settings = await loadSettings(db, envDefaults);
   const sourceFilter = ['desktop', 'cli'].includes(source) ? source : 'all';
   const offsetMs = (Number(settings.timezoneOffsetMin) || 0) * 60 * 1000;
@@ -583,6 +669,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     now,
     timezoneOffsetMin: settings.timezoneOffsetMin,
     cycleResetDay: settings.cycleResetDay,
+    from,
+    to,
   });
   const cycleInfo = computeCycleInfo({
     now,
@@ -600,14 +688,20 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     cycleResetDay: settings.cycleResetDay,
   }).startMs;
 
-  // Daily trend spans 7d for today/7d, 30d for 30d, and cycle start -> today (up to 31d) for cycle.
-  const trendStartMs =
-    win.period === '30d'
-      ? win.startMs
-      : win.period === 'cycle'
-        ? Math.max(cycleInfo.cycleStartMs, todayStartMs - 30 * DAY_MS)
-        : sevenDaysStart;
-  const trendDaysCount = Math.max(1, Math.min(31, Math.floor((todayStartMs - trendStartMs) / DAY_MS) + 1));
+  // Daily trend spans selected custom range (up to 45d), 30d for 30d, cycle start->today for cycle, or 7d.
+  let trendStartMs = sevenDaysStart;
+  let trendEndDayStartMs = todayStartMs;
+  if (win.period === '30d') {
+    trendStartMs = win.startMs;
+  } else if (win.period === 'cycle') {
+    trendStartMs = Math.max(cycleInfo.cycleStartMs, todayStartMs - 30 * DAY_MS);
+  } else if (win.period === 'custom') {
+    const customEndDay = win.endMs + 1 - DAY_MS;
+    trendEndDayStartMs = customEndDay;
+    trendStartMs = Math.max(win.startMs, customEndDay - 44 * DAY_MS);
+  }
+  const trendDaysCount = Math.max(1, Math.min(45, Math.floor((trendEndDayStartMs - trendStartMs) / DAY_MS) + 1));
+  const trendEndMs = trendStartMs + trendDaysCount * DAY_MS - 1;
 
   const membersRaw = await db.all(
     'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
@@ -641,12 +735,19 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     });
   }
 
-  // Build 24h timeline slots
+  // Build 24h timeline slots (exact 00:00..23:00 for single-day yesterday/custom, rolling 24h otherwise)
   const curHour = Math.floor(now / HOUR_MS) * HOUR_MS;
   const hourlyMap = new Map();
-  for (let i = 23; i >= 0; i--) {
-    const h = curHour - i * HOUR_MS;
-    hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0 });
+  if (win.period === 'yesterday' || (win.period === 'custom' && win.days === 1)) {
+    for (let i = 0; i < 24; i++) {
+      const h = win.startMs + i * HOUR_MS;
+      hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0 });
+    }
+  } else {
+    for (let i = 23; i >= 0; i--) {
+      const h = curHour - i * HOUR_MS;
+      hourlyMap.set(h, { hourMs: h, usd: 0, tokens: 0, steps: 0 });
+    }
   }
 
   // Build daily trend slots
@@ -696,7 +797,7 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       slot.steps += steps;
     }
 
-    if (b.bucket_hour_ms >= trendStartMs) {
+    if (b.bucket_hour_ms >= trendStartMs && b.bucket_hour_ms <= trendEndMs) {
       const dayIdx = Math.floor((b.bucket_hour_ms - trendStartMs) / DAY_MS);
       const dayKey = trendStartMs + dayIdx * DAY_MS;
       const dSlot = dailyTrendMap.get(dayKey);
@@ -713,7 +814,7 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       cycleUsedUsd += usd;
     }
 
-    if (b.bucket_hour_ms < win.startMs) continue;
+    if (b.bucket_hour_ms < win.startMs || b.bucket_hour_ms > win.endMs) continue;
 
     const entry = byMember.get(b.member_id);
     if (!entry) continue;
@@ -911,6 +1012,14 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     period: win.period,
     source: sourceFilter,
     windowStartMs: win.startMs,
+    windowEndMs: win.endMs,
+    window: {
+      startMs: win.startMs,
+      endMs: win.endMs,
+      fromDate: win.fromDate,
+      toDate: win.toDate,
+      days: win.days,
+    },
     generatedAt: now,
     rules: {
       maxMembers: MAX_FAMILY_MEMBERS,
@@ -1037,7 +1146,11 @@ export async function checkOfflineMembersAndAlert(
   };
 }
 
-export async function buildMemberDetailPayload(db, memberId, { period = 'today', envDefaults = {}, now = Date.now() } = {}) {
+export async function buildMemberDetailPayload(
+  db,
+  memberId,
+  { period = 'today', from = '', to = '', envDefaults = {}, now = Date.now() } = {},
+) {
   const member = await db.get(
     'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
     [memberId],
@@ -1057,6 +1170,8 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     now,
     timezoneOffsetMin: settings.timezoneOffsetMin,
     cycleResetDay: settings.cycleResetDay,
+    from,
+    to,
   });
   const todayWin = getPeriodWindow('today', {
     now,
@@ -1092,7 +1207,7 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     if (gr.bucket_hour_ms >= todayWin.startMs) groupTodayUsd += u;
     if (gr.bucket_hour_ms >= weeklyWin.startMs) groupWeeklyUsd += u;
     if (gr.bucket_hour_ms >= cycleWin.startMs) groupCycleUsd += u;
-    if (gr.bucket_hour_ms >= win.startMs) groupPeriodUsd += u;
+    if (gr.bucket_hour_ms >= win.startMs && gr.bucket_hour_ms <= win.endMs) groupPeriodUsd += u;
   }
   groupTodayUsd = roundUsd(groupTodayUsd);
   groupWeeklyUsd = roundUsd(groupWeeklyUsd);
@@ -1167,7 +1282,7 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
       }
     }
 
-    if (b.bucket_hour_ms < win.startMs) continue;
+    if (b.bucket_hour_ms < win.startMs || b.bucket_hour_ms > win.endMs) continue;
     const devId = String(b.device_id || 'unknown');
     const dev = deviceMap.get(devId) || {
       deviceId: devId,

@@ -1016,6 +1016,81 @@ test('3-Tier Dynamic Pricing Engine: live models.dev sync + Tier 1 customPricing
   db.close();
 });
 
+test('Custom date range & yesterday window: filters both lower and upper bounds across board, detail, and CSV', async () => {
+  const db = createSqliteAdapter(':memory:');
+  // 2026-11-30 12:00 UTC+8 = 2026-11-30 04:00 UTC
+  const now = Date.UTC(2026, 10, 30, 4, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'range-admin-key',
+    publicBaseUrl: 'https://fam.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'range-admin-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://fam.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const created = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Ranger', role: 'manager' },
+    })
+  ).json();
+
+  // Seed 3 distinct UTC+8 days:
+  // Nov 27 10:00 UTC+8 = Nov 27 02:00 UTC -> 1M input Gemini 4 Neon = $3.00
+  // Nov 29 14:00 UTC+8 = Nov 29 06:00 UTC (yesterday) -> 2M input Gemini 4 Neon = $6.00
+  // Nov 30 10:00 UTC+8 = Nov 30 02:00 UTC (today) -> 3M input Gemini 4 Neon = $9.00
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${created.token}` },
+    body: {
+      deviceId: 'dev_ranger',
+      buckets: [
+        { hourMs: Date.UTC(2026, 10, 27, 2, 0, 0), source: 'cli', model: 'Gemini 4 Neon', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 1 },
+        { hourMs: Date.UTC(2026, 10, 29, 6, 0, 0), source: 'cli', model: 'Gemini 4 Neon', inputTokens: 2_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 2 },
+        { hourMs: Date.UTC(2026, 10, 30, 2, 0, 0), source: 'cli', model: 'Gemini 4 Neon', inputTokens: 3_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 3 },
+      ],
+    },
+  });
+
+  // 1. Yesterday excludes today ($9) and Nov 27 ($3) -> exact $6.00 and 24h slots for Nov 29
+  const yest = await (await req('/api/board?period=yesterday')).json();
+  assert.equal(yest.period, 'yesterday');
+  assert.equal(yest.window.fromDate, '2026-11-29');
+  assert.equal(yest.window.toDate, '2026-11-29');
+  assert.equal(yest.window.days, 1);
+  assert.equal(yest.summary.totalUsd, 6);
+  assert.equal(yest.hourly.length, 24);
+  assert.equal(yest.hourly.reduce((s, h) => s + h.usd, 0), 6);
+
+  // 2. Custom range Nov 27..Nov 29 (even passed reversed!) includes Nov 27 ($3) + Nov 29 ($6) = $9, excludes today ($9)
+  const custom = await (await req('/api/board?period=custom&from=2026-11-29&to=2026-11-27')).json();
+  assert.equal(custom.period, 'custom');
+  assert.equal(custom.window.fromDate, '2026-11-27');
+  assert.equal(custom.window.toDate, '2026-11-29');
+  assert.equal(custom.window.days, 3);
+  assert.equal(custom.summary.totalUsd, 9);
+  assert.equal(custom.dailyTrend.length, 3);
+
+  // 3. Member detail and CSV export respect custom from..to range
+  const detail = await (await req(`/api/board/member/${created.member.id}?period=custom&from=2026-11-27&to=2026-11-28`)).json();
+  assert.equal(detail.periodUsd, 3);
+
+  const csvRes = await req('/api/board/export.csv?period=custom&from=2026-11-27&to=2026-11-29');
+  assert.equal(csvRes.status, 200);
+  assert.match(csvRes.headers.get('content-disposition') || '', /agy-family-2026-11-27_2026-11-29\.csv/);
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

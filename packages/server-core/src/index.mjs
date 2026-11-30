@@ -23,7 +23,7 @@ import {
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.9';
+export const SERVER_VERSION = '0.2.10';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -336,13 +336,18 @@ export function createApp({
         const settings = await loadSettings(db, envDefaults);
         const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
         if (viewErr) return viewErr;
-        const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
-          ? url.searchParams.get('period')
-          : 'today';
+        const from = (url.searchParams.get('from') || '').trim();
+        const to = (url.searchParams.get('to') || '').trim();
+        const rawPeriod = url.searchParams.get('period');
+        const period = ['today', 'yesterday', '7d', 'cycle', '30d', 'custom'].includes(rawPeriod)
+          ? rawPeriod
+          : from
+            ? 'custom'
+            : 'today';
         const source = ['desktop', 'cli'].includes(url.searchParams.get('source'))
           ? url.searchParams.get('source')
           : 'all';
-        const board = await buildBoardPayload(db, { period, source, envDefaults, now });
+        const board = await buildBoardPayload(db, { period, from, to, source, envDefaults, now });
         return jsonRes(board);
       }
 
@@ -351,19 +356,25 @@ export function createApp({
         const settings = await loadSettings(db, envDefaults);
         const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
         if (viewErr) return viewErr;
-        const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
-          ? url.searchParams.get('period')
-          : 'cycle';
+        const from = (url.searchParams.get('from') || '').trim();
+        const to = (url.searchParams.get('to') || '').trim();
+        const rawPeriod = url.searchParams.get('period');
+        const period = ['today', 'yesterday', '7d', 'cycle', '30d', 'custom'].includes(rawPeriod)
+          ? rawPeriod
+          : from
+            ? 'custom'
+            : 'cycle';
         const source = ['desktop', 'cli'].includes(url.searchParams.get('source'))
           ? url.searchParams.get('source')
           : 'all';
-        const board = await buildBoardPayload(db, { period, source, envDefaults, now });
+        const board = await buildBoardPayload(db, { period, from, to, source, envDefaults, now });
         const csv = buildBoardCsv(board);
+        const fileTag = period === 'custom' && board.window ? `${board.window.fromDate}_${board.window.toDate}` : period;
         return new Response(csv, {
           status: 200,
           headers: {
             'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': `attachment; filename="agy-family-${period}.csv"`,
+            'Content-Disposition': `attachment; filename="agy-family-${fileTag}.csv"`,
             'Cache-Control': 'no-store',
             'Referrer-Policy': 'no-referrer',
             'X-Content-Type-Options': 'nosniff',
@@ -378,10 +389,15 @@ export function createApp({
         const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
         if (viewErr) return viewErr;
         const memberId = decodeURIComponent(boardMemberMatch[1]);
-        const period = ['today', '7d', 'cycle', '30d'].includes(url.searchParams.get('period'))
-          ? url.searchParams.get('period')
-          : 'today';
-        const detail = await buildMemberDetailPayload(db, memberId, { period, envDefaults, now });
+        const from = (url.searchParams.get('from') || '').trim();
+        const to = (url.searchParams.get('to') || '').trim();
+        const rawPeriod = url.searchParams.get('period');
+        const period = ['today', 'yesterday', '7d', 'cycle', '30d', 'custom'].includes(rawPeriod)
+          ? rawPeriod
+          : from
+            ? 'custom'
+            : 'today';
+        const detail = await buildMemberDetailPayload(db, memberId, { period, from, to, envDefaults, now });
         if (!detail) return jsonRes({ error: 'Member not found.' }, 404);
         return jsonRes(detail);
       }
