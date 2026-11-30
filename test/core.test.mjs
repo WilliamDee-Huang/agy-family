@@ -9,6 +9,7 @@ import {
   buildSyncPayload,
   createSqlJsReader,
   decodeInviteInput,
+  defaultDesktopAppStoragePaths,
   deriveAnonymousDeviceId,
   detectLocalActiveAccountHash,
   encodeInviteUri,
@@ -511,11 +512,11 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     // When Desktop IDE is on `alice.family@gmail.com` AND CLI is switched to `work@company.io`,
     // Desktop family buckets sync while CLI non-family buckets stay excluded!
     const desktopConvDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
-    const appStorageDir = join(fakeHome, 'Library', 'Application Support', 'Antigravity');
+    const appStorageFile = defaultDesktopAppStoragePaths({ home: fakeHome })[0];
     mkdirSync(desktopConvDir, { recursive: true });
-    mkdirSync(appStorageDir, { recursive: true });
+    mkdirSync(join(appStorageFile, '..'), { recursive: true });
     writeFileSync(
-      join(appStorageDir, 'app_storage.json'),
+      appStorageFile,
       JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'Alice.Family@Gmail.com' }),
       'utf8',
     );
@@ -537,7 +538,7 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
       makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 46, 0), modelEnum: 1535, input: 90_000, output: 9_000, cacheRead: 0 }),
     );
 
-    const dualDet = await detectLocalActiveAccountHash({ home: fakeHome, clientKind: 'cli', platform: 'darwin', now });
+    const dualDet = await detectLocalActiveAccountHash({ home: fakeHome, clientKind: 'cli', now });
     assert.equal(dualDet.bySource.desktop, familyHash);
     assert.equal(dualDet.bySource.cli, otherHash);
 
