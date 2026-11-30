@@ -80,6 +80,9 @@ jobs:
           NPM_OIDC_PUBLISH: ${{ vars.NPM_OIDC_PUBLISH }}
         run: |
           if [ "$NPM_OIDC_PUBLISH" = "true" ]; then
+            npm install -g npm@latest
+            npm --version
+            unset NODE_AUTH_TOKEN
             npm publish --provenance --access public
           elif [ -n "$NODE_AUTH_TOKEN" ]; then
             echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc

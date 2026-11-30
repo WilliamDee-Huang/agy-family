@@ -24,7 +24,7 @@ import {
   uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
 
-const CLI_VERSION = '0.2.1';
+const CLI_VERSION = '0.2.2';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 
 function configBaseDir(home = homedir()) {
@@ -154,16 +154,15 @@ async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = fals
     const m = res.member || {};
     console.log(
       `✓ Synced ${res.acceptedBuckets}/${stats.totalBuckets} buckets (${payload.syncMode}) as "${m.name || cfg.memberName || 'member'}" ` +
-        `· Today $${Number(m.dailyUsedUsd || 0).toFixed(2)} / $${Number(m.dailyCapUsd || 0).toFixed(2)} (${m.dailyPct ?? 0}%) ` +
-        `· Family $${Number(res.pool?.todayUsd || 0).toFixed(2)}`,
+        `· Today share ${m.sharePct ?? 0}% (quota ${m.quotaPct ?? 100}% · ref $${Number(m.dailyUsedUsd || 0).toFixed(2)})`,
     );
-    if (m.capStatus === 'over') {
+    if (m.quotaStatus === 'over') {
       console.warn(
-        `⚠ Agreed ${m.capReason || 'fair-use'} cap reached (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+        `⚠ Usage share (${m.sharePct ?? 0}%) is above allocated family quota (${m.quotaPct ?? 100}%).`,
       );
-    } else if (m.capStatus === 'warn') {
+    } else if (m.quotaStatus === 'warn') {
       console.warn(
-        `! Approaching agreed ${m.capReason || 'fair-use'} cap (daily ${m.dailyPct}% / weekly ${m.weeklyPct}% / cycle ${m.cyclePct}%).`,
+        `! Usage share (${m.sharePct ?? 0}%) is approaching/exceeding allocated family quota (${m.quotaPct ?? 100}%).`,
       );
     }
   }
@@ -360,14 +359,22 @@ async function main() {
     const kIdx = args.indexOf('--view-key');
     const viewKey = kIdx >= 0 ? args[kIdx + 1] || '' : cfg.viewKey || '';
     const board = await fetchBoardSummary({ url: cfg.url, viewKey, period });
+    const s = board.summary || {};
+    const headerExtra =
+      s.quotaMode === 'pool'
+        ? `Pool Used ${s.poolUsedPct ?? 0}% (${Number(s.poolTotalCredits || 0).toLocaleString()} Credits · ref $${Number(s.totalUsd || 0).toFixed(2)})`
+        : `Ref $${Number(s.totalUsd || 0).toFixed(2)}`;
     console.log(
-      `${board.boardTitle} (${board.period}) — Total $${board.summary.totalUsd.toFixed(2)} · Online ${board.summary.onlineCount}/${board.summary.memberCount} (limit ${board.summary.maxMembers || 6})`,
+      `${board.boardTitle} (${board.period}) — Online ${s.onlineCount}/${s.memberCount} (limit ${s.maxMembers || 6}) · ${headerExtra}`,
     );
     for (const m of board.members || []) {
       const role = m.role === 'manager' ? ' [Mgr]' : '';
-      const flag = m.capStatus === 'over' ? ' [OVER]' : m.capStatus === 'warn' ? ' [WARN]' : '';
+      const qStatus = m.quotaStatus || 'ok';
+      const flag = qStatus === 'over' ? ' [OVER SHARE]' : qStatus === 'warn' ? ' [ABOVE SHARE]' : '';
+      const shareStr = `${Number(m.sharePct || 0).toFixed(1)}%`.padStart(6);
+      const quotaStr = `quota ${Number(m.quotaPct ?? 100).toFixed(1)}%`.padEnd(13);
       console.log(
-        `  ${(m.name + role).padEnd(18)} $${m.usedUsd.toFixed(2).padStart(7)} / $${m.capUsd.toFixed(2).padEnd(7)} (${String(m.capPct).padStart(5)}%)  ${m.online ? 'online' : 'offline'}${flag}`,
+        `  ${(m.name + role).padEnd(18)} ${shareStr} (${quotaStr} · ref $${Number(m.usedUsd || 0).toFixed(2)})  ${m.online ? 'online' : 'offline'}${flag}`,
       );
     }
     return;

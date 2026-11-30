@@ -137,26 +137,42 @@ function renderStatusBar(item, context) {
   const m = lastRes.member;
   const pool = lastRes.pool || {};
   const used = Number(m.dailyUsedUsd || 0).toFixed(2);
-  const cap = Number(m.dailyCapUsd || 0);
   const poolUsd = Number(pool.todayUsd || 0).toFixed(2);
-  const capStr = cap > 0 ? `/$${cap.toFixed(0)}` : '';
-  const icon = m.capStatus === 'over' ? '$(warning)' : m.capStatus === 'warn' ? '$(bell)' : '$(pulse)';
+  const qStatus = m.quotaStatus || m.capStatus || 'ok';
+  const icon = qStatus === 'over' ? '$(warning)' : qStatus === 'warn' ? '$(bell)' : '$(pulse)';
 
-  item.text = `${icon} $${used}${capStr} · ${tr('家庭组', 'Family')} $${poolUsd}`;
-  item.tooltip = new vscode.MarkdownString(
-    `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
-      `- ${tr('家庭成员', 'Member')}: **${m.name}**\n` +
-      `- ${tr('今日', 'Today')}: **$${used}** / $${cap.toFixed(2)} (${m.dailyPct ?? 0}%)\n` +
-      `- ${tr('近 7 天', '7 Days')}: **$${Number(m.weeklyUsedUsd || 0).toFixed(2)}** / $${Number(m.weeklyCapUsd || 0).toFixed(2)} (${m.weeklyPct ?? 0}%)\n` +
-      `- ${tr('本周期', 'Cycle')}: **$${Number(m.cycleUsedUsd || 0).toFixed(2)}** / $${Number(m.cycleCapUsd || 0).toFixed(2)} (${m.cyclePct ?? 0}%)\n` +
-      `- ${tr('家庭组今日', 'Family Today')}: **$${poolUsd}** (${pool.onlineCount ?? 0}/${pool.memberCount ?? 0} ${tr('在线', 'online')})\n` +
-      `- ${tr('上次同步', 'Last Sync')}: ${fmtRelativeTime(lastSyncedAt)}\n\n` +
-      `_${tr('点击打开透明看板、手动同步，或查看最近上报原始 JSON 审计隐私。', 'Click to open dashboard, sync now, or inspect the exact zero-privacy JSON payload.')}_`,
-  );
+  if (m.quotaPct !== undefined && m.quotaPct !== null) {
+    const isPool = m.quotaMode === 'pool';
+    item.text = isPool
+      ? `${icon} ${tr('份额进度', 'Quota')} ${m.quotaUsedPct ?? 0}% · ${tr('总池', 'Pool')} ${pool.poolUsedPct ?? 0}%`
+      : `${icon} ${tr('占比', 'Share')} ${m.sharePct ?? 0}% / ${m.quotaPct}%`;
+    item.tooltip = new vscode.MarkdownString(
+      `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
+        `- ${tr('家庭成员', 'Member')}: **${m.name}**\n` +
+        `- ${tr('今日使用占比', 'Today Share')}: **${m.sharePct ?? 0}%** (${tr('分配份额', 'Quota')} **${m.quotaPct}%**)\n` +
+        (isPool
+          ? `- ${tr('个人池份额已用', 'Personal Pool Used')}: **${m.quotaUsedPct ?? 0}%** (${tr('占总池', 'of total pool')} ${m.poolUsedPct ?? 0}%)\n`
+          : '') +
+        `- ${tr('折算参考金额', 'Reference USD')}: ${tr('今日', 'Today')} $${used} · ${tr('近 7 天', '7d')} $${Number(m.weeklyUsedUsd || 0).toFixed(2)} · ${tr('本周期', 'Cycle')} $${Number(m.cycleUsedUsd || 0).toFixed(2)}\n` +
+        `- ${tr('在线成员', 'Online')}: **${pool.onlineCount ?? 0}/${pool.memberCount ?? 0}** (${tr('家庭组参考', 'Family ref')} $${poolUsd})\n` +
+        `- ${tr('上次同步', 'Last Sync')}: ${fmtRelativeTime(lastSyncedAt)}\n\n` +
+        `_${tr('点击打开透明看板、手动同步，或查看最近上报原始 JSON 审计隐私。', 'Click to open dashboard, sync now, or inspect the exact zero-privacy JSON payload.')}_`,
+    );
+  } else {
+    const cap = Number(m.dailyCapUsd || 0);
+    const capStr = cap > 0 ? `/$${cap.toFixed(0)}` : '';
+    item.text = `${icon} $${used}${capStr} · ${tr('家庭组', 'Family')} $${poolUsd}`;
+    item.tooltip = new vscode.MarkdownString(
+      `**${context.globalState.get(STATE_BOARD_TITLE) || 'agy-family'}**\n\n` +
+        `- ${tr('家庭成员', 'Member')}: **${m.name}**\n` +
+        `- ${tr('今日', 'Today')}: **$${used}** / $${cap.toFixed(2)} (${m.dailyPct ?? 0}%)\n` +
+        `- ${tr('上次同步', 'Last Sync')}: ${fmtRelativeTime(lastSyncedAt)}\n`,
+    );
+  }
 
-  if (m.capStatus === 'over') {
+  if (qStatus === 'over') {
     item.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-  } else if (m.capStatus === 'warn') {
+  } else if (qStatus === 'warn') {
     item.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   } else {
     item.backgroundColor = undefined;
@@ -253,7 +269,7 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
     const cfg = vscode.workspace.getConfiguration('agyFamily');
     const lookbackDays = Math.max(1, Math.min(90, Number(cfg.get('lookbackDays', 31)) || 31));
     const prevHashes = fullSync ? null : context.globalState.get(STATE_SYNCED_HASHES, null);
-    const extVersion = context.extension?.packageJSON?.version || '0.2.1';
+    const extVersion = context.extension?.packageJSON?.version || '0.2.2';
 
     const { payload, scan, nextSyncedHashes, stats } = await buildSyncPayload({
       deviceId: getOrCreateDeviceId(context),

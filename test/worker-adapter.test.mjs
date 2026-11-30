@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { SERVER_VERSION } from '../packages/server-core/src/index.mjs';
 import workerEntry, { createD1Adapter } from '../packages/worker/src/index.mjs';
 
 // Realistic Cloudflare D1 binding shim backed by node:sqlite (including d1.batch() + query counters)
@@ -68,7 +69,7 @@ test('Cloudflare Worker D1 adapter runs schema once per isolate, batches sync wr
     const healthRes = await workerEntry.fetch(new Request('https://demo.workers.dev/health'), env);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '0.2.1');
+    assert.equal(health.version, SERVER_VERSION);
     assert.equal(health.runtime, 'cloudflare-workers');
     const ddlAfterFirstReq = mockD1.stats.ddlCount;
     assert.ok(ddlAfterFirstReq >= 5);

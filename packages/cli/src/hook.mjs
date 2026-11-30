@@ -475,12 +475,17 @@ function boardLinkFromConfig(cfg) {
 function formatStatusMarkdown(board, cfg) {
   const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || board.period;
   const s = board.summary || {};
+  const isPoolMode = s.quotaMode === 'pool';
+  const summaryLine = isPoolMode
+    ? `**家庭组总池进度**：已用 \`${s.poolUsedPct ?? 0}%\`（总池 \`${Number(s.poolTotalCredits || 0).toLocaleString()} Credits\` · 折算参考 \`${fmtUsd(s.totalUsd)}\`） · 在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人）`
+    : `**家庭组总览**：在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
+
   const lines = [
     `### ${board.boardTitle || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
     '',
-    `**家庭组总计**：\`${fmtUsd(s.totalUsd)}\` / 合计上限 \`${fmtUsd(s.totalCapUsd)}\` · 在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人）`,
+    summaryLine,
     '',
-    '| 家庭成员 | 状态 | 进度 | 等值消耗 | 占比 |',
+    '| 家庭成员 | 状态 | 分配份额与进度 | 使用占比 | 参考金额 |',
     '| :--- | :--- | :--- | ---: | ---: |',
   ];
 
@@ -489,9 +494,12 @@ function formatStatusMarkdown(board, cfg) {
     if (m.role === 'manager') badges.push('管理员');
     if (cfg?.memberId && m.id === cfg.memberId) badges.push('我');
     const nameStr = badges.length ? `**${m.name}** (${badges.join('·')})` : m.name;
-    const statusStr = m.capStatus === 'over' ? '🔴 超限' : m.capStatus === 'warn' ? '🟡 预警' : m.online ? '🟢 在线' : '⚪ 离线';
-    const progress = m.capUsd > 0 ? `\`${makeBar(m.capPct)}\` ${m.capPct}%` : '未设上限';
-    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${fmtUsd(m.usedUsd)}** / ${fmtUsd(m.capUsd)} | ${m.sharePct}% |`);
+    const qPct = m.quotaPct ?? (s.memberCount > 0 ? Math.round((100 / s.memberCount) * 10) / 10 : 100);
+    const qUsed = m.quotaUsedPct ?? (qPct > 0 ? Math.round(((m.sharePct || 0) / qPct) * 1000) / 10 : 0);
+    const qStatus = m.quotaStatus || 'ok';
+    const statusStr = qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线';
+    const progress = `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
+    lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${m.sharePct ?? 0}%** | ${fmtUsd(m.usedUsd)} |`);
   }
 
   const link = boardLinkFromConfig(cfg);
@@ -523,17 +531,29 @@ export async function handlePreInvocation(
 
   const cmd = parseFamilySlashCommand(payload.lastUserInput);
 
-  // Normal prompt (not a bare /family slash command): optionally inject a non-blocking gentle cap reminder.
+  // Normal prompt (not a bare /family slash command): optionally inject a non-blocking gentle quota/cap reminder.
   if (!cmd) {
     const cfg = readJsonSafe(cfgPath);
     const lastRes = readJsonSafe(lastResPath);
     const member = lastRes?.member;
-    if (!cfg?.url || !member || member.capStatus !== 'over') return {};
+    const isQuotaOver = member?.quotaStatus === 'over';
+    const isLegacyCapOver = !member?.quotaStatus && member?.capStatus === 'over';
+    if (!cfg?.url || !member || (!isQuotaOver && !isLegacyCapOver)) return {};
     const prevRem = readJsonSafe(reminderPath);
     if (prevRem && now - Number(prevRem.sentAt || 0) < OVER_CAP_REMINDER_COOLDOWN_MS) {
       return {};
     }
     writeJsonAtomic(reminderPath, { sentAt: now }, 0o600);
+    const link = boardLinkFromConfig(cfg);
+    if (isQuotaOver) {
+      const detail =
+        member.quotaMode === 'pool'
+          ? `个人池份额已用 \`${member.quotaUsedPct}%\`（分配份额 \`${member.quotaPct}%\`）`
+          : `今日组内占比 \`${member.sharePct}%\`（分配份额 \`${member.quotaPct}%\`）`;
+      return buildGentleReminderResponse(
+        `> **agy-family 提醒**：你的家庭组配额已超出约定比例（${detail}），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
+      );
+    }
     const reasonMap = { daily: '今日', weekly: '近 7 天', cycle: '本周期' };
     const scope = reasonMap[member.capReason] || '当前窗口';
     const used =
@@ -554,7 +574,6 @@ export async function handlePreInvocation(
         : member.capReason === 'cycle'
           ? member.cyclePct
           : member.dailyPct;
-    const link = boardLinkFromConfig(cfg);
     return buildGentleReminderResponse(
       `> **agy-family 提醒**：你已达到${scope}约定上限（\`${fmtUsd(used)} / ${fmtUsd(cap)}\`，\`${pct}%\`），建议错峰或节流以照顾家庭组共享额度。输入 \`/family\` 查看详情${link ? ` · ${link}` : ''}。`,
     );
@@ -636,7 +655,7 @@ export async function handlePreInvocation(
         : await runHeadlessSync({ cfg, fullSync: cmd.fullSync, home, fetchFn });
       const m = res?.member || {};
       return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}** 今日 \`${fmtUsd(m.dailyUsedUsd)} / ${fmtUsd(m.dailyCapUsd)}\`（${m.dailyPct ?? 0}%）· 家庭组今日 \`${fmtUsd(res?.pool?.todayUsd)}\``,
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${res?.acceptedBuckets ?? 0}\` 桶）· **${m.name || cfg.memberName || '本人'}** 今日占比 \`${m.sharePct ?? 0}%\`（分配份额 \`${m.quotaPct ?? 100}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`,
       );
     } catch (err) {
       return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
@@ -666,7 +685,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.2.1',
+    clientVersion: '0.2.2',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

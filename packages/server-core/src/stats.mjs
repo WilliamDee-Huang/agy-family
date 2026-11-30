@@ -12,6 +12,126 @@ export function roundUsd(n) {
   return Math.round((Number(n) || 0) * 10_000) / 10_000;
 }
 
+export function roundPct(n) {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+/**
+ * Resolve per-member percentage quota allocation across active family members.
+ * - Members with explicit `quota_pct > 0` keep their pinned percentage.
+ * - Members with `quota_pct == null` (default) automatically split the remaining `(100 - pinnedSum)%` equally.
+ * - If pinned percentages exceed 100%, all shares are normalized proportionally to 100%.
+ */
+export function resolveFamilyQuotas(membersRaw = []) {
+  const active = (membersRaw || []).filter((m) => m && (m.active === undefined || Boolean(m.active)));
+  const result = new Map();
+  if (active.length === 0) return result;
+
+  const entries = active.map((m) => {
+    const rawVal = m.quota_pct !== undefined ? m.quota_pct : m.quotaPct;
+    const num = rawVal === null || rawVal === undefined || rawVal === '' ? NaN : Number(rawVal);
+    const hasCustom = Number.isFinite(num) && num > 0;
+    return {
+      id: m.id,
+      pinnedPct: hasCustom ? Math.min(100, Math.max(0.1, num)) : null,
+      isAutoQuota: !hasCustom,
+    };
+  });
+
+  const pinned = entries.filter((e) => !e.isAutoQuota);
+  const auto = entries.filter((e) => e.isAutoQuota);
+  const pinnedSum = pinned.reduce((sum, e) => sum + e.pinnedPct, 0);
+
+  if (pinned.length === 0) {
+    const equalShare = roundPct(100 / entries.length);
+    for (const e of entries) {
+      result.set(e.id, { quotaPct: equalShare, isAutoQuota: true });
+    }
+    return result;
+  }
+
+  if (pinnedSum <= 100) {
+    const remaining = Math.max(0, 100 - pinnedSum);
+    const autoShare = auto.length > 0 ? roundPct(Math.max(0.1, remaining / auto.length)) : 0;
+    for (const e of entries) {
+      result.set(e.id, {
+        quotaPct: e.isAutoQuota ? autoShare : roundPct(e.pinnedPct),
+        isAutoQuota: e.isAutoQuota,
+      });
+    }
+    return result;
+  }
+
+  // Pinned sum > 100%: assign auto members a nominal equal weight before normalizing all shares to 100%.
+  const autoNominal = auto.length > 0 ? Math.max(5, 100 / entries.length) : 0;
+  const weightSum = pinnedSum + auto.length * autoNominal;
+  for (const e of entries) {
+    const w = e.isAutoQuota ? autoNominal : e.pinnedPct;
+    result.set(e.id, {
+      quotaPct: roundPct((w / weightSum) * 100),
+      isAutoQuota: e.isAutoQuota,
+    });
+  }
+  return result;
+}
+
+/**
+ * Evaluate percentage-first quota status in either:
+ * - `'pool'` mode (`poolTotalCredits > 0`): member owns `poolTotalCredits * (quotaPct / 100)` Credits;
+ *   `quotaUsedPct` measures how much of their personal slice is consumed (`warn` >= warnPct, `over` >= 100%).
+ * - `'relative'` mode (`poolTotalCredits === 0`): compares actual group usage share `sharePct` against
+ *   allocated `quotaPct` (`quotaUsedPct = sharePct / quotaPct * 100`).
+ *   Avoids false alarms for 1-member groups or negligible group spend (`< $1.00`), and treats `<= 105%` of
+ *   allocated share as balanced (`ok`), `105%–125%` as `warn`, and `> 125%` as `over`.
+ */
+export function evaluateQuotaProgress({
+  usedUsd = 0,
+  totalUsd = 0,
+  quotaPct = 100,
+  memberCount = 1,
+  poolTotalCredits = 0,
+  creditsPerUsd = 100,
+  warnPct = 80,
+} = {}) {
+  const safeQuota = Math.max(0.1, Number(quotaPct) || 100);
+  const sharePct = totalUsd > 0 ? roundPct((usedUsd / totalUsd) * 100) : 0;
+  const poolCredits = Math.max(0, Number(poolTotalCredits) || 0);
+  const rate = Math.max(1, Number(creditsPerUsd) || 100);
+
+  if (poolCredits > 0) {
+    const usedCredits = Math.max(0, usedUsd * rate);
+    const memberQuotaCredits = poolCredits * (safeQuota / 100);
+    const poolUsedPct = roundPct((usedCredits / poolCredits) * 100);
+    const quotaUsedPct = memberQuotaCredits > 0 ? roundPct((usedCredits / memberQuotaCredits) * 100) : 0;
+    const status = quotaUsedPct >= 100 ? 'over' : quotaUsedPct >= (Number(warnPct) || 80) ? 'warn' : 'ok';
+    return {
+      quotaMode: 'pool',
+      sharePct,
+      poolUsedPct,
+      quotaUsedPct,
+      quotaStatus: status,
+      usedCreditsEst: Math.round(usedCredits),
+      quotaCredits: Math.round(memberQuotaCredits),
+    };
+  }
+
+  const quotaUsedPct = totalUsd > 0 ? roundPct((sharePct / safeQuota) * 100) : 0;
+  let status = 'ok';
+  if (memberCount > 1 && totalUsd >= 1.0) {
+    if (quotaUsedPct > 125) status = 'over';
+    else if (quotaUsedPct > 105) status = 'warn';
+  }
+  return {
+    quotaMode: 'relative',
+    sharePct,
+    poolUsedPct: sharePct,
+    quotaUsedPct,
+    quotaStatus: status,
+    usedCreditsEst: Math.round(Math.max(0, usedUsd * rate)),
+    quotaCredits: null,
+  };
+}
+
 export function computeCycleInfo({ now = Date.now(), timezoneOffsetMin = 480, cycleResetDay = 1 } = {}) {
   const offsetMs = (Number(timezoneOffsetMin) || 0) * 60 * 1000;
   const localNow = new Date(now + offsetMs);
@@ -389,8 +509,9 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
   const trendDaysCount = Math.max(1, Math.min(31, Math.floor((todayStartMs - trendStartMs) / DAY_MS) + 1));
 
   const membersRaw = await db.all(
-    'SELECT id, name, role, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, color, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
+  const quotasMap = resolveFamilyQuotas(membersRaw);
 
   const queryStart = Math.min(win.startMs, trendStartMs, cycleInfo.cycleStartMs, now - 24 * HOUR_MS);
   const buckets = await db.all(
@@ -540,20 +661,42 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
   const monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(String(settings.monthlyPlanCurrency || 'USD').toUpperCase())
     ? String(settings.monthlyPlanCurrency || 'USD').toUpperCase()
     : 'USD';
+  const poolTotalCredits = Math.max(0, Number(settings.poolTotalCredits) || 0);
+  const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
+  const quotaMode = poolTotalCredits > 0 ? 'pool' : 'relative';
+  const activeMemberCount = (membersRaw || []).length;
 
   const members = (membersRaw || []).map((raw) => {
     const agg = byMember.get(raw.id);
     const usedUsd = roundUsd(agg.usedUsd);
     const capUsd = resolveMemberCap(raw, win.period, settings);
     const capEval = evaluateCapStatus(usedUsd, capUsd, settings.warnPct);
-    const sharePct = totalUsd > 0 ? Math.round((usedUsd / totalUsd) * 1000) / 10 : 0;
+    const qAlloc = quotasMap.get(raw.id) || { quotaPct: roundPct(100 / Math.max(1, activeMemberCount)), isAutoQuota: true };
+    const qEval = evaluateQuotaProgress({
+      usedUsd,
+      totalUsd,
+      quotaPct: qAlloc.quotaPct,
+      memberCount: activeMemberCount,
+      poolTotalCredits,
+      creditsPerUsd,
+      warnPct: settings.warnPct,
+    });
+    const sharePct = qEval.sharePct;
     const isOffline = !agg.lastSeenAt || now - agg.lastSeenAt > offlineThresholdMs;
     const cacheDenom = agg.inputTokens + agg.cacheReadTokens;
     const cacheHitPct = cacheDenom > 0 ? Math.round((agg.cacheReadTokens / cacheDenom) * 1000) / 10 : 0;
     const estPlanSplit = monthlyPlanCost > 0 && totalUsd > 0 ? Math.round((monthlyPlanCost * (usedUsd / totalUsd)) * 100) / 100 : 0;
+    const srcTotal = agg.sources.desktop + agg.sources.cli;
+    const desktopPct = srcTotal > 0 ? roundPct((agg.sources.desktop / srcTotal) * 100) : 0;
+    const cliPct = srcTotal > 0 ? roundPct(Math.max(0, 100 - desktopPct)) : 0;
 
     const topModels = Array.from(agg.models.entries())
-      .map(([model, usd]) => ({ model, usd, isEstimated: !isKnownModelRate(model) }))
+      .map(([model, usd]) => ({
+        model,
+        usd,
+        sharePct: usedUsd > 0 ? roundPct((usd / usedUsd) * 100) : 0,
+        isEstimated: !isKnownModelRate(model),
+      }))
       .sort((a, b) => b.usd - a.usd)
       .slice(0, 4);
 
@@ -571,6 +714,13 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       cacheSavedUsd: roundUsd(agg.cacheSavedUsd),
       estPlanSplit,
       steps: agg.steps,
+      quotaPct: qAlloc.quotaPct,
+      isAutoQuota: qAlloc.isAutoQuota,
+      poolUsedPct: qEval.poolUsedPct,
+      quotaUsedPct: qEval.quotaUsedPct,
+      quotaStatus: qEval.quotaStatus,
+      usedCreditsEst: qEval.usedCreditsEst,
+      quotaCredits: qEval.quotaCredits,
       capUsd,
       capPct: capEval.pct,
       capStatus: capEval.status,
@@ -579,6 +729,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       sources: {
         desktopUsd: roundUsd(agg.sources.desktop),
         cliUsd: roundUsd(agg.sources.cli),
+        desktopPct,
+        cliPct,
       },
       topModels,
       lastSeenAt: agg.lastSeenAt,
@@ -593,6 +745,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
   const totalCapUsd = roundUsd(members.reduce((sum, m) => sum + (m.capUsd > 0 ? m.capUsd : 0), 0));
   const overCapCount = members.filter((m) => m.capStatus === 'over').length;
   const warnCapCount = members.filter((m) => m.capStatus === 'warn').length;
+  const overQuotaCount = members.filter((m) => m.quotaStatus === 'over').length;
+  const warnQuotaCount = members.filter((m) => m.quotaStatus === 'warn').length;
   const onlineCount = members.filter((m) => m.online).length;
 
   const modelBreakdown = Array.from(globalModels.entries())
@@ -606,13 +760,41 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
 
   const globalCacheDenom = totalInputTokens + totalCacheReadTokens;
   const globalCacheHitPct = globalCacheDenom > 0 ? Math.round((totalCacheReadTokens / globalCacheDenom) * 1000) / 10 : 0;
+  const globalSrcTotal = totalDesktopUsd + totalCliUsd;
+  const desktopSharePct = globalSrcTotal > 0 ? roundPct((totalDesktopUsd / globalSrcTotal) * 100) : 0;
+  const cliSharePct = globalSrcTotal > 0 ? roundPct(Math.max(0, 100 - desktopSharePct)) : 0;
 
   const windowDaysForAvg =
     win.period === 'today' ? 1 : win.period === '7d' ? 7 : win.period === '30d' ? 30 : Math.max(1, cycleInfo.daysElapsedExact);
   const dailyAvgUsd = roundUsd(totalUsd / windowDaysForAvg);
   const projectedCycleUsd = roundUsd((cycleUsedUsd / Math.max(0.25, cycleInfo.daysElapsedExact)) * cycleInfo.daysTotal);
+  const projectedCyclePoolPct =
+    poolTotalCredits > 0 ? roundPct(((projectedCycleUsd * creditsPerUsd) / poolTotalCredits) * 100) : null;
 
   const creditsReconciliation = await computeCreditsReconciliation(db, membersRaw, settings, cycleInfo);
+
+  const estUsedCredits = Math.round(totalUsd * creditsPerUsd);
+  const poolUsedPct = poolTotalCredits > 0 ? roundPct((estUsedCredits / poolTotalCredits) * 100) : null;
+  const measuredPoolUsedPct =
+    poolTotalCredits > 0 &&
+    creditsReconciliation?.latest &&
+    Number(creditsReconciliation.latest.balance) <= poolTotalCredits
+      ? roundPct(((poolTotalCredits - Math.max(0, Number(creditsReconciliation.latest.balance))) / poolTotalCredits) * 100)
+      : null;
+
+  const hourlyList = Array.from(hourlyMap.values());
+  const hourlyTotalUsd = hourlyList.reduce((s, h) => s + (Number(h.usd) || 0), 0);
+  for (const h of hourlyList) {
+    h.sharePct = hourlyTotalUsd > 0 ? roundPct(((Number(h.usd) || 0) / hourlyTotalUsd) * 100) : 0;
+    h.poolPct = poolTotalCredits > 0 ? roundPct((((Number(h.usd) || 0) * creditsPerUsd) / poolTotalCredits) * 100) : null;
+  }
+
+  const dailyTrendList = Array.from(dailyTrendMap.values());
+  const trendTotalUsd = dailyTrendList.reduce((s, d) => s + (Number(d.usd) || 0), 0);
+  for (const d of dailyTrendList) {
+    d.sharePct = trendTotalUsd > 0 ? roundPct(((Number(d.usd) || 0) / trendTotalUsd) * 100) : 0;
+    d.poolPct = poolTotalCredits > 0 ? roundPct((((Number(d.usd) || 0) * creditsPerUsd) / poolTotalCredits) * 100) : null;
+  }
 
   return {
     boardTitle: settings.boardTitle,
@@ -622,6 +804,9 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
     generatedAt: now,
     rules: {
       maxMembers: MAX_FAMILY_MEMBERS,
+      quotaMode,
+      poolTotalCredits,
+      creditsPerUsd,
       defaultDailyCapUsd: Number(settings.defaultDailyCapUsd) || 0,
       defaultWeeklyCapUsd: Number(settings.defaultWeeklyCapUsd) || 0,
       defaultCycleCapUsd: Number(settings.defaultCycleCapUsd) || 0,
@@ -637,8 +822,15 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       cycleUsedUsd,
       dailyAvgUsd,
       projectedCycleUsd,
+      projectedCyclePoolPct,
     },
     summary: {
+      quotaMode,
+      poolTotalCredits,
+      creditsPerUsd,
+      estUsedCredits,
+      poolUsedPct,
+      measuredPoolUsedPct,
       totalUsd,
       totalCapUsd,
       totalTokens,
@@ -646,6 +838,8 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       memberCount: members.length,
       maxMembers: MAX_FAMILY_MEMBERS,
       onlineCount,
+      warnQuotaCount,
+      overQuotaCount,
       warnCapCount,
       overCapCount,
       integrityFlags7d: (integrityRows || []).length,
@@ -659,10 +853,12 @@ export async function buildBoardPayload(db, { period = 'today', source = 'all', 
       cacheSavedUsd: totalCacheSavedUsd,
       desktopUsd: roundUsd(totalDesktopUsd),
       cliUsd: roundUsd(totalCliUsd),
+      desktopSharePct,
+      cliSharePct,
     },
     members,
-    hourly: Array.from(hourlyMap.values()),
-    dailyTrend: Array.from(dailyTrendMap.values()),
+    hourly: hourlyList,
+    dailyTrend: dailyTrendList,
     modelBreakdown,
     creditsReconciliation,
   };
@@ -730,25 +926,68 @@ export async function checkOfflineMembersAndAlert(
 
 export async function buildMemberDetailPayload(db, memberId, { period = 'today', envDefaults = {}, now = Date.now() } = {}) {
   const member = await db.get(
-    'SELECT id, name, role, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
+    'SELECT id, name, role, color, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
     [memberId],
   );
   if (!member) return null;
 
   const settings = await loadSettings(db, envDefaults);
+  const activeMembers = await db.all(
+    'SELECT id, name, role, quota_pct, active FROM members WHERE active = 1 ORDER BY created_at ASC',
+  );
+  const quotasMap = resolveFamilyQuotas(activeMembers);
+  const qAlloc = quotasMap.get(member.id) || { quotaPct: roundPct(100 / Math.max(1, activeMembers.length)), isAutoQuota: true };
+  const poolTotalCredits = Math.max(0, Number(settings.poolTotalCredits) || 0);
+  const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
+
   const win = getPeriodWindow(period, {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+  const todayWin = getPeriodWindow('today', {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+  const weeklyWin = getPeriodWindow('7d', {
+    now,
+    timezoneOffsetMin: settings.timezoneOffsetMin,
+    cycleResetDay: settings.cycleResetDay,
+  });
+  const cycleWin = getPeriodWindow('cycle', {
     now,
     timezoneOffsetMin: settings.timezoneOffsetMin,
     cycleResetDay: settings.cycleResetDay,
   });
   const caps = await computeMemberCapsSnapshot(db, member, settings, now);
 
+  // Compute group totals across today / 7d / cycle + selected window for percentage share comparison
+  const activeIdSet = new Set((activeMembers || []).map((m) => m.id));
+  const earliestGroupWin = Math.min(todayWin.startMs, weeklyWin.startMs, cycleWin.startMs, win.startMs);
+  const groupRows = await db.all(
+    'SELECT member_id, bucket_hour_ms, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ?',
+    [earliestGroupWin],
+  );
+  let groupTodayUsd = 0;
+  let groupWeeklyUsd = 0;
+  let groupCycleUsd = 0;
+  let groupPeriodUsd = 0;
+  for (const gr of groupRows || []) {
+    if (!activeIdSet.has(gr.member_id)) continue;
+    const u = Number(gr.est_usd) || 0;
+    if (gr.bucket_hour_ms >= todayWin.startMs) groupTodayUsd += u;
+    if (gr.bucket_hour_ms >= weeklyWin.startMs) groupWeeklyUsd += u;
+    if (gr.bucket_hour_ms >= cycleWin.startMs) groupCycleUsd += u;
+    if (gr.bucket_hour_ms >= win.startMs) groupPeriodUsd += u;
+  }
+  groupTodayUsd = roundUsd(groupTodayUsd);
+  groupWeeklyUsd = roundUsd(groupWeeklyUsd);
+  groupCycleUsd = roundUsd(groupCycleUsd);
+  groupPeriodUsd = roundUsd(groupPeriodUsd);
+
   const offsetMs = (Number(settings.timezoneOffsetMin) || 0) * 60 * 1000;
-  const sevenDaysStart = getPeriodWindow('7d', {
-    now,
-    timezoneOffsetMin: settings.timezoneOffsetMin,
-    cycleResetDay: settings.cycleResetDay,
-  }).startMs;
+  const sevenDaysStart = weeklyWin.startMs;
   const queryStart = Math.min(win.startMs, sevenDaysStart, now - 24 * HOUR_MS);
 
   const rows = await db.all(
@@ -854,7 +1093,40 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
     }))
     .sort((a, b) => b.usd - a.usd);
 
-  const devices = Array.from(deviceMap.values()).sort((a, b) => b.totalUsd - a.totalUsd || b.lastUpdatedAt - a.lastUpdatedAt);
+  const devices = Array.from(deviceMap.values())
+    .map((d) => ({
+      ...d,
+      sharePct: periodUsd > 0 ? roundPct((d.totalUsd / periodUsd) * 100) : 0,
+    }))
+    .sort((a, b) => b.totalUsd - a.totalUsd || b.lastUpdatedAt - a.lastUpdatedAt);
+  const srcTotal = sources.desktopUsd + sources.cliUsd;
+  sources.desktopPct = srcTotal > 0 ? roundPct((sources.desktopUsd / srcTotal) * 100) : 0;
+  sources.cliPct = srcTotal > 0 ? roundPct(Math.max(0, 100 - sources.desktopPct)) : 0;
+
+  const daily7dList = Array.from(dailyMap.values());
+  const daily7dTotalUsd = daily7dList.reduce((s, d) => s + (Number(d.usd) || 0), 0);
+  for (const d of daily7dList) {
+    d.sharePct = daily7dTotalUsd > 0 ? roundPct(((Number(d.usd) || 0) / daily7dTotalUsd) * 100) : 0;
+  }
+
+  const evalCommon = {
+    quotaPct: qAlloc.quotaPct,
+    memberCount: activeMembers.length,
+    poolTotalCredits,
+    creditsPerUsd,
+    warnPct: settings.warnPct,
+  };
+  const quota = {
+    quotaMode: poolTotalCredits > 0 ? 'pool' : 'relative',
+    quotaPct: qAlloc.quotaPct,
+    isAutoQuota: qAlloc.isAutoQuota,
+    poolTotalCredits,
+    period: evaluateQuotaProgress({ usedUsd: periodUsd, totalUsd: groupPeriodUsd, ...evalCommon }),
+    today: evaluateQuotaProgress({ usedUsd: caps.dailyUsedUsd, totalUsd: groupTodayUsd, ...evalCommon }),
+    weekly: evaluateQuotaProgress({ usedUsd: caps.weeklyUsedUsd, totalUsd: groupWeeklyUsd, ...evalCommon }),
+    cycle: evaluateQuotaProgress({ usedUsd: caps.cycleUsedUsd, totalUsd: groupCycleUsd, ...evalCommon }),
+  };
+
   const cacheDenom = periodInputTokens + periodCacheReadTokens;
   const cacheHitPct = cacheDenom > 0 ? Math.round((periodCacheReadTokens / cacheDenom) * 1000) / 10 : 0;
 
@@ -895,9 +1167,10 @@ export async function buildMemberDetailPayload(db, memberId, { period = 'today',
       cacheSavedUsd: periodCacheSavedUsd,
     },
     sources,
+    quota,
     caps,
     hourly: Array.from(hourlyMap.values()),
-    daily7d: Array.from(dailyMap.values()),
+    daily7d: daily7dList,
     modelBreakdown,
     recentIntegrityEvents,
   };
@@ -920,11 +1193,14 @@ export function buildBoardCsv(board) {
     'Member',
     'Online',
     'Period',
+    'Share %',
+    'Quota Share %',
+    'Quota Used %',
+    'Quota Status',
     'Est. USD',
     'Cap USD',
     'Cap %',
     'Cap Status',
-    'Share %',
     'Tokens',
     'Steps',
     'Desktop IDE USD',
@@ -936,17 +1212,22 @@ export function buildBoardCsv(board) {
   ];
   const lines = [header.map(csvCell).join(',')];
   for (const m of board.members || []) {
-    const modelsStr = (m.topModels || []).map((x) => `${x.model} ($${Number(x.usd).toFixed(2)})`).join('; ');
+    const modelsStr = (m.topModels || [])
+      .map((x) => `${x.model} (${x.sharePct !== undefined ? `${x.sharePct}%` : `$${Number(x.usd).toFixed(2)}`})`)
+      .join('; ');
     lines.push(
       [
         m.name,
         m.online ? 'online' : 'offline',
         board.period,
+        Number(m.sharePct || 0).toFixed(1),
+        Number(m.quotaPct || 0).toFixed(1),
+        Number(m.quotaUsedPct || 0).toFixed(1),
+        m.quotaStatus || 'ok',
         Number(m.usedUsd || 0).toFixed(4),
         Number(m.capUsd || 0).toFixed(2),
         Number(m.capPct || 0).toFixed(1),
         m.capStatus,
-        Number(m.sharePct || 0).toFixed(1),
         m.usedTokens || 0,
         m.steps || 0,
         Number(m.sources?.desktopUsd || 0).toFixed(4),

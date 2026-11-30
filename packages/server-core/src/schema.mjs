@@ -16,6 +16,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     role TEXT NOT NULL DEFAULT 'member',
     color TEXT NOT NULL DEFAULT '#2383e2',
     token_hash TEXT NOT NULL UNIQUE,
+    quota_pct REAL,
     daily_cap_usd REAL,
     weekly_cap_usd REAL,
     cycle_cap_usd REAL,
@@ -92,6 +93,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   offlineAlertHours: 48,
   timezoneOffsetMin: 480,
   creditsPerUsd: 100,
+  poolTotalCredits: 0,
   monthlyPlanCost: 0,
   monthlyPlanCurrency: 'USD',
   webhookUrl: '',
@@ -103,9 +105,14 @@ export async function ensureSchema(db) {
   for (const sql of SCHEMA_STATEMENTS) {
     await db.run(sql);
   }
-  // Idempotent column migration for existing SQLite / D1 databases created prior to family role support.
+  // Idempotent column migrations for existing SQLite / D1 databases.
   try {
     await db.run("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'");
+  } catch {
+    // Column already exists.
+  }
+  try {
+    await db.run('ALTER TABLE members ADD COLUMN quota_pct REAL');
   } catch {
     // Column already exists.
   }

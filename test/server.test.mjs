@@ -653,8 +653,123 @@ test('Enhanced board insights: dailyTrend, cache efficiency, cycle pacing, credi
   // CSV includes Cache Hit % and Plan Split (USD) while keeping Member,Online prefix
   const csv = await (await req('/api/board/export.csv?period=7d')).text();
   assert.ok(csv.includes('Member,Online,'));
+  assert.ok(csv.includes('Quota Share %'));
   assert.ok(csv.includes('Cache Hit %'));
   assert.ok(csv.includes('Plan Split (USD)'));
+
+  db.close();
+});
+
+test('Percentage-first quota allocation: auto-equal split, mixed pinned + auto shares, 1-member non-alarm, relative over-share, and pool Credits mode', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 10, 29, 10, 0, 0);
+  const app = createApp({ db, adminKey: 'pct-key', publicBaseUrl: 'https://pct.example.com', nowFn: () => now });
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://pct.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  const adminHeaders = { 'X-Admin-Key': 'pct-key' };
+
+  // 1. Single member using $750 in relative mode -> 100% of 1-member group MUST be 'ok' (no false-alarm over-cap!)
+  const solo = await (
+    await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'SoloManager', role: 'manager' } })
+  ).json();
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${solo.token}` },
+    body: {
+      deviceId: 'dev_solo',
+      buckets: [
+        {
+          hourMs: Date.UTC(2026, 10, 29, 9, 0, 0),
+          source: 'cli',
+          model: 'Gemini 4 Neon',
+          inputTokens: 20_000_000, // $60
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          steps: 40,
+        },
+      ],
+    },
+  });
+  const boardSolo = await (await req('/api/board?period=today')).json();
+  assert.equal(boardSolo.summary.quotaMode, 'relative');
+  assert.equal(boardSolo.summary.overQuotaCount, 0);
+  assert.equal(boardSolo.members[0].quotaPct, 100);
+  assert.equal(boardSolo.members[0].isAutoQuota, true);
+  assert.equal(boardSolo.members[0].sharePct, 100);
+  assert.equal(boardSolo.members[0].quotaStatus, 'ok');
+
+  // 2. Add 3 more members: pin SoloManager at 40%, leave 3 unset -> remaining 60% splits equally into 20% each!
+  await req(`/api/admin/members/${solo.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { quotaPct: 40 },
+  });
+  const m2 = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Mem2' } })).json();
+  const m3 = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Mem3' } })).json();
+  const m4 = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Mem4' } })).json();
+  assert.equal(m2.member.quotaPct, null);
+
+  // Sync $20 each for Mem2, Mem3, Mem4 -> Total = $60 + $20 + $20 + $20 = $120
+  // SoloManager share = 50% vs 40% quota (125% -> warn); Mem2/3/4 share = 16.7% vs 20% quota (83.5% -> ok)
+  for (const [idx, mem] of [[2, m2], [3, m3], [4, m4]]) {
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mem.token}` },
+      body: {
+        deviceId: `dev_m${idx}`,
+        buckets: [
+          {
+            hourMs: Date.UTC(2026, 10, 29, 9, 0, 0),
+            source: 'desktop',
+            model: 'Model #1532', // $2 / 1M input -> 10M input = $20
+            inputTokens: 10_000_000,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            steps: 10,
+          },
+        ],
+      },
+    });
+  }
+
+  const boardRel = await (await req('/api/board?period=today')).json();
+  const soloRow = boardRel.members.find((m) => m.name === 'SoloManager');
+  const m2Row = boardRel.members.find((m) => m.name === 'Mem2');
+  assert.equal(soloRow.quotaPct, 40);
+  assert.equal(soloRow.isAutoQuota, false);
+  assert.equal(soloRow.sharePct, 50);
+  assert.equal(soloRow.quotaStatus, 'warn'); // 50 / 40 = 125% -> warn
+  assert.equal(m2Row.quotaPct, 20);
+  assert.equal(m2Row.isAutoQuota, true);
+  assert.equal(m2Row.quotaStatus, 'ok');
+
+  // 3. Switch to Shared Pool Credits mode (poolTotalCredits = 25,000, creditsPerUsd = 100 -> $250 pool)
+  // SoloManager owns 40% = 10,000 Credits ($100) and used $60 (6,000 Credits) -> quotaUsedPct = 60% ('ok'), poolUsedPct = 24%
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { poolTotalCredits: 25000, creditsPerUsd: 100 },
+  });
+  const boardPool = await (await req('/api/board?period=today')).json();
+  assert.equal(boardPool.summary.quotaMode, 'pool');
+  assert.equal(boardPool.summary.poolTotalCredits, 25000);
+  assert.equal(boardPool.summary.poolUsedPct, 48); // $120 * 100 = 12,000 / 25,000 = 48%
+  const soloPoolRow = boardPool.members.find((m) => m.name === 'SoloManager');
+  assert.equal(soloPoolRow.quotaUsedPct, 60);
+  assert.equal(soloPoolRow.poolUsedPct, 24);
+  assert.equal(soloPoolRow.quotaStatus, 'ok');
+
+  // Member detail exposes multi-window percentage quota object
+  const detail = await (await req(`/api/board/member/${solo.member.id}?period=today`)).json();
+  assert.equal(detail.quota.quotaMode, 'pool');
+  assert.equal(detail.quota.quotaPct, 40);
+  assert.equal(detail.quota.today.quotaUsedPct, 60);
 
   db.close();
 });

@@ -12,14 +12,16 @@ import {
   checkOfflineMembersAndAlert,
   computeCreditsReconciliation,
   computeMemberCapsSnapshot,
+  evaluateQuotaProgress,
   getPeriodWindow,
   loadSettings,
+  resolveFamilyQuotas,
   roundUsd,
 } from './stats.mjs';
 import { renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.1';
+export const SERVER_VERSION = '0.2.2';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -35,12 +37,20 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'offlineAlertHours',
   'timezoneOffsetMin',
   'creditsPerUsd',
+  'poolTotalCredits',
   'monthlyPlanCost',
   'monthlyPlanCurrency',
   'webhookUrl',
   'webhookType',
   'boardViewKey',
 ]);
+
+function parseQuotaPctInput(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(100, Math.round(n * 10) / 10);
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -645,6 +655,31 @@ export function createApp({
         }
 
         const todayBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
+        const todayMember = (todayBoard.members || []).find((m) => m.id === member.id) || null;
+
+        // Fire deduped percentage-quota alert when percentage pool / custom quota is configured
+        if (
+          todayMember &&
+          (todayMember.quotaStatus === 'over' || todayMember.quotaStatus === 'warn') &&
+          (Number(settings.poolTotalCredits) > 0 || (member.quota_pct !== null && member.quota_pct !== undefined))
+        ) {
+          const isOver = todayMember.quotaStatus === 'over';
+          const modeLabel =
+            todayBoard.summary.quotaMode === 'pool'
+              ? `已用个人池份额 ${todayMember.quotaUsedPct}%（占总池 ${todayMember.poolUsedPct}% / 分配份额 ${todayMember.quotaPct}%）`
+              : `组内实际占比 ${todayMember.sharePct}%（分配份额 ${todayMember.quotaPct}%，相对进度 ${todayMember.quotaUsedPct}%）`;
+          await sendDedupedAlert({
+            db,
+            alertKey: `quota:today:${member.id}:${capSnap.dateKey}:${todayMember.quotaStatus}`,
+            kind: `quota.today.${todayMember.quotaStatus}`,
+            title: `[${settings.boardTitle}] 家庭成员配额比例${isOver ? '超出' : '预警'}`,
+            message: `${member.name} 今日${modeLabel}`,
+            settings,
+            payload: { memberName: member.name, quotaMode: todayBoard.summary.quotaMode, ...todayMember },
+            now,
+            fetchFn,
+          });
+        }
 
         return jsonRes({
           ok: true,
@@ -656,9 +691,19 @@ export function createApp({
           member: {
             id: member.id,
             name: member.name,
+            quotaMode: todayBoard.summary.quotaMode,
+            quotaPct: todayMember ? todayMember.quotaPct : null,
+            isAutoQuota: todayMember ? todayMember.isAutoQuota : true,
+            sharePct: todayMember ? todayMember.sharePct : 0,
+            poolUsedPct: todayMember ? todayMember.poolUsedPct : 0,
+            quotaUsedPct: todayMember ? todayMember.quotaUsedPct : 0,
+            quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
             ...capSnap,
           },
           pool: {
+            quotaMode: todayBoard.summary.quotaMode,
+            poolTotalCredits: todayBoard.summary.poolTotalCredits,
+            poolUsedPct: todayBoard.summary.poolUsedPct,
             todayUsd: todayBoard.summary.totalUsd,
             todayCapUsd: todayBoard.summary.totalCapUsd,
             onlineCount: todayBoard.summary.onlineCount,
@@ -674,9 +719,18 @@ export function createApp({
 
         if (request.method === 'GET' && path === '/api/admin/overview') {
           const settings = await loadSettings(db, envDefaults);
-          const members = await db.all(
-            'SELECT id, name, role, color, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = \'manager\' THEN 0 ELSE 1 END, created_at ASC',
+          const membersRows = await db.all(
+            "SELECT id, name, role, color, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
           );
+          const resolvedQuotas = resolveFamilyQuotas((membersRows || []).filter((m) => m.active));
+          const members = (membersRows || []).map((m) => {
+            const q = resolvedQuotas.get(m.id);
+            return {
+              ...m,
+              effective_quota_pct: q ? q.quotaPct : 0,
+              is_auto_quota: q ? q.isAutoQuota : m.quota_pct === null || m.quota_pct === undefined,
+            };
+          });
           const snapshots = await db.all(
             'SELECT id, balance, note, recorded_at FROM credit_snapshots ORDER BY recorded_at DESC LIMIT 20',
           );
@@ -711,6 +765,7 @@ export function createApp({
           if (!name) return adminJsonRes({ error: 'Member name is required.' }, 400);
           const role = body.role === 'manager' ? 'manager' : 'member';
           const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : '#2383e2';
+          const quotaPct = parseQuotaPctInput(body.quotaPct);
           const dailyCap = body.dailyCapUsd === null || body.dailyCapUsd === undefined ? null : Math.max(0, Number(body.dailyCapUsd));
           const weeklyCap = body.weeklyCapUsd === null || body.weeklyCapUsd === undefined ? null : Math.max(0, Number(body.weeklyCapUsd));
           const cycleCap = body.cycleCapUsd === null || body.cycleCapUsd === undefined ? null : Math.max(0, Number(body.cycleCapUsd));
@@ -728,9 +783,9 @@ export function createApp({
             });
           }
           stmts.push({
-            sql: `INSERT INTO members (id, name, role, color, token_hash, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-            params: [id, name, role, color, tokenHash, dailyCap, weeklyCap, cycleCap, now],
+            sql: `INSERT INTO members (id, name, role, color, token_hash, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            params: [id, name, role, color, tokenHash, quotaPct, dailyCap, weeklyCap, cycleCap, now],
           });
           await runBatchedWrites(db, stmts);
 
@@ -747,7 +802,7 @@ export function createApp({
           return adminJsonRes(
             {
               ok: true,
-              member: { id, name, role, color, dailyCapUsd: dailyCap, weeklyCapUsd: weeklyCap, cycleCapUsd: cycleCap },
+              member: { id, name, role, color, quotaPct, dailyCapUsd: dailyCap, weeklyCapUsd: weeklyCap, cycleCapUsd: cycleCap },
               token,
               inviteUri,
             },
@@ -795,6 +850,7 @@ export function createApp({
                   : 'member';
             const nextColor =
               body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.color)) ? body.color : existing.color;
+            const nextQuotaPct = body.quotaPct === undefined ? existing.quota_pct : parseQuotaPctInput(body.quotaPct);
             const nextDaily = body.dailyCapUsd === undefined ? existing.daily_cap_usd : body.dailyCapUsd === null ? null : Math.max(0, Number(body.dailyCapUsd));
             const nextWeekly = body.weeklyCapUsd === undefined ? existing.weekly_cap_usd : body.weeklyCapUsd === null ? null : Math.max(0, Number(body.weeklyCapUsd));
             const nextCycle = body.cycleCapUsd === undefined ? existing.cycle_cap_usd : body.cycleCapUsd === null ? null : Math.max(0, Number(body.cycleCapUsd));
@@ -808,11 +864,11 @@ export function createApp({
               });
             }
             stmts.push({
-              sql: 'UPDATE members SET name = ?, role = ?, color = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
-              params: [nextName, nextRole, nextColor, nextDaily, nextWeekly, nextCycle, nextActive, id],
+              sql: 'UPDATE members SET name = ?, role = ?, color = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
+              params: [nextName, nextRole, nextColor, nextQuotaPct, nextDaily, nextWeekly, nextCycle, nextActive, id],
             });
             await runBatchedWrites(db, stmts);
-            return adminJsonRes({ ok: true, id, name: nextName, role: nextRole, active: Boolean(nextActive) });
+            return adminJsonRes({ ok: true, id, name: nextName, role: nextRole, quotaPct: nextQuotaPct, active: Boolean(nextActive) });
           }
 
           if (request.method === 'DELETE') {
@@ -832,6 +888,10 @@ export function createApp({
             const check = validateWebhookUrl(body.webhookUrl);
             if (!check.ok) return adminJsonRes({ error: check.error }, 400);
             body.webhookUrl = check.url;
+          }
+          if (body && body.poolTotalCredits !== undefined) {
+            const n = Number(body.poolTotalCredits);
+            body.poolTotalCredits = Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
           }
           if (body && body.monthlyPlanCost !== undefined) {
             const n = Number(body.monthlyPlanCost);
@@ -939,4 +999,4 @@ export function createApp({
   };
 }
 
-export { checkOfflineMembersAndAlert, getPeriodWindow };
+export { checkOfflineMembersAndAlert, evaluateQuotaProgress, getPeriodWindow, resolveFamilyQuotas };
