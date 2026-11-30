@@ -17,13 +17,25 @@ import {
   buildSyncPayload,
   decodeInviteInput,
   extractEmailFromHookPayload,
+  extractLocalSubscriptionQuota,
   fetchBoardSummary,
+  formatResetCountdown,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
+  masterConfigPath,
+  normalizePlanTier,
+  pushMasterQuotaToServer,
   pushSyncPayload,
+  readAgyBarAccounts,
+  readAgyBarQuotaCache,
   readLocalPricingSources,
+  readMasterConfig,
+  refreshAgyBarAliasQuota,
+  removeMasterConfig,
+  shouldAutoRefreshMasterQuota,
   syncLocalPricingCache,
   writeActiveAccountCache,
+  writeMasterConfig,
 } from '../../core/src/index.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
@@ -47,7 +59,7 @@ import {
   writeHostConfig,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.3.1';
+const CLI_VERSION = '0.4.0';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -142,6 +154,8 @@ Join a Family Group (Member):
 Host Your Own Board (Family Manager):
   agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>] [--daemon]
                                                 One-command deploy/upgrade on Cloudflare Workers + D1 (free tier, no git clone)
+  agy-family master [bind [alias]|sync|set|status|unlink] [--refresh] [--daemon]
+                                                Bind & sync the master account's live subscription quota (5h / weekly) to the board
   agy-family invite <name> [--email <gmail>] [--quota <pct>] [--role member|manager]
                                                 Create a member and print their ready-to-paste one-line join command
   agy-family host [show|link|unlink]            View or link your hosted board URL, Admin Key, and D1 metadata
@@ -151,6 +165,62 @@ Host Your Own Board (Family Manager):
 Privacy guarantee:
   Only read-only numeric SQLite metadata (hour bucket, model, token counts, est. USD) is scanned.
   Prompts, replies, code, file paths, and Google credentials are NEVER read or uploaded.`);
+}
+
+function formatMasterQuotaLine(mq) {
+  if (!mq || !mq.configured) return '';
+  const fmtSlot = (pct, resetAt) => {
+    if (pct === null || pct === undefined) return '—';
+    const cd = formatResetCountdown(resetAt);
+    return `${pct}%${cd ? ` (${cd})` : ''}`;
+  };
+  const tier = mq.planTier ? ` (${mq.planTier})` : '';
+  const g = mq.gemini || {};
+  const tp = mq.thirdParty || {};
+  return `Master${tier}: Gemini 5h ${fmtSlot(g.fiveHourPct, g.fiveHourResetAt)} · wk ${fmtSlot(g.weeklyPct, g.weeklyResetAt)} | 3P 5h ${fmtSlot(tp.fiveHourPct, tp.fiveHourResetAt)} · wk ${fmtSlot(tp.weeklyPct, tp.weeklyResetAt)}`;
+}
+
+async function runMasterQuotaSync({
+  home = homedir(),
+  forceRefresh = false,
+  quiet = false,
+  urlOverride = '',
+  adminKeyOverride = '',
+} = {}) {
+  const mCfg = readMasterConfig({ home });
+  const host = readHostConfig({ home });
+  const targetUrl = urlOverride || host?.url || '';
+  const targetKey = adminKeyOverride || host?.adminKey || '';
+  if (!mCfg || !targetUrl || !targetKey) return null;
+
+  let quota = extractLocalSubscriptionQuota({ home, masterConfig: mCfg });
+  if (mCfg.alias && (forceRefresh || shouldAutoRefreshMasterQuota(mCfg, quota))) {
+    const ref = refreshAgyBarAliasQuota(mCfg.alias);
+    if (ref.ok) {
+      quota = extractLocalSubscriptionQuota({ home, masterConfig: mCfg });
+      if (quota) quota = { ...quota, source: 'agy-bar-refresh' };
+    } else if (!quiet && forceRefresh) {
+      console.warn(`! Live agy-bar refresh failed (${ref.error}); falling back to cached quota.`);
+    }
+  }
+  if (!quota) {
+    if (!quiet) {
+      console.warn(
+        `! No cached subscription quota found for master "${mCfg.alias || mCfg.quotaKey}". Run "agy-bar account refresh ${mCfg.alias || ''}" or use "agy-family master set".`,
+      );
+    }
+    return null;
+  }
+
+  const res = await pushMasterQuotaToServer({
+    url: targetUrl,
+    adminKey: targetKey,
+    quota,
+  });
+  if (!quiet && res?.masterSubscriptionQuota) {
+    console.log(`✓ Synced master subscription quota -> ${formatMasterQuotaLine(res.masterSubscriptionQuota)}`);
+  }
+  return res;
 }
 
 async function runSyncOnce({ cfg, dryRun = false, fullSync = false, quiet = false, lookbackDays = 31, home = homedir() }) {
@@ -359,17 +429,40 @@ async function main() {
     const watch = args.includes('--watch');
     const fullSync = args.includes('--full');
     const quiet = args.includes('--quiet');
+    const forceRefresh = args.includes('--refresh-quota') || args.includes('--refresh');
     const daysIdx = args.indexOf('--days');
     const lookbackDays = daysIdx >= 0 ? Number(args[daysIdx + 1]) || 31 : 31;
     const intervalIdx = args.indexOf('--interval');
     const intervalSec = Math.max(30, intervalIdx >= 0 ? Number(args[intervalIdx + 1]) || 180 : 180);
 
     const cfg = getOrCreateClientConfig();
-    await runSyncOnce({ cfg, dryRun, fullSync, quiet, lookbackDays });
+    const hasMasterHost = Boolean(readMasterConfig() && readHostConfig()?.url && readHostConfig()?.adminKey);
+    const hasMemberClient = Boolean(cfg.url && cfg.token);
+
+    const runTick = async (isFirst) => {
+      if (!dryRun && hasMasterHost) {
+        try {
+          await runMasterQuotaSync({ forceRefresh: isFirst && forceRefresh, quiet });
+        } catch (err) {
+          if (!quiet) console.error(`Master quota sync error: ${err.message}`);
+        }
+      }
+      if (dryRun || hasMemberClient || !hasMasterHost) {
+        try {
+          await runSyncOnce({ cfg, dryRun, fullSync: isFirst && fullSync, quiet, lookbackDays });
+        } catch (err) {
+          // If this machine is also syncing master quota via daemon, don't fail the whole tick on a revoked member token.
+          if (hasMasterHost && quiet) return;
+          throw err;
+        }
+      }
+    };
+
+    await runTick(true);
     if (watch && !dryRun) {
       if (!quiet) console.log(`Watching local usage every ${intervalSec}s with delta sync (Ctrl+C to stop)...`);
       setInterval(() => {
-        runSyncOnce({ cfg, dryRun: false, fullSync: false, quiet, lookbackDays }).catch((err) => {
+        runTick(false).catch((err) => {
           if (!quiet) console.error(`Sync error: ${err.message}`);
         });
       }, intervalSec * 1000);
@@ -480,8 +573,10 @@ async function main() {
     console.log(
       `${board.boardTitle} (${board.period}) — Online ${s.onlineCount}/${s.memberCount} (limit ${s.maxMembers || 6}) · ${headerExtra}`,
     );
+    const mqLine = formatMasterQuotaLine(board.masterSubscriptionQuota);
+    if (mqLine) console.log(`  ${mqLine}`);
     for (const m of board.members || []) {
-      const role = m.role === 'manager' ? ' [Mgr]' : '';
+      const role = m.role === 'manager' ? ' [Master]' : '';
       const qStatus = m.quotaStatus || 'ok';
       const flag = qStatus === 'over' ? ' [OVER SHARE]' : qStatus === 'warn' ? ' [ABOVE SHARE]' : '';
       const acctFlag =
@@ -664,6 +759,195 @@ async function main() {
     console.log(`  ${res.joinCommand}`);
     console.log('\nRaw invite code:');
     console.log(`  ${res.inviteUri}`);
+    return;
+  }
+
+  if (cmd === 'master') {
+    const action = (args[1] || 'status').toLowerCase();
+    const urlOverride = readFlag(args, '--url');
+    const adminKeyOverride = readFlag(args, '--admin-key');
+    const host = readHostConfig();
+    const targetUrl = urlOverride || host?.url || '';
+    const targetKey = adminKeyOverride || host?.adminKey || '';
+
+    if (action === 'unlink' || action === 'remove' || action === 'clear') {
+      const removed = removeMasterConfig();
+      console.log(`✓ Local master subscription binding: ${removed ? 'removed' : 'not configured'}.`);
+      return;
+    }
+
+    if (action === 'set') {
+      if (!targetUrl || !targetKey) {
+        console.error('No hosted board configured. Run "agy-family host link --url <...> --admin-key <...>" or pass --url and --admin-key.');
+        process.exit(1);
+      }
+      const g5 = readFlag(args, '--gemini-5h');
+      const gw = readFlag(args, '--gemini-weekly');
+      const tp5 = readFlag(args, '--3p-5h') || readFlag(args, '--claude-5h');
+      const tpw = readFlag(args, '--3p-weekly') || readFlag(args, '--claude-weekly');
+      const tier = readFlag(args, '--tier') || 'Google AI Ultra';
+      const label = readFlag(args, '--label') || '';
+      const payload = {
+        planTier: normalizePlanTier(tier),
+        accountLabel: label,
+        source: 'manual',
+        observedAt: Date.now(),
+        ...(g5 !== '' ? { gemini5hPct: Number(g5) } : {}),
+        ...(gw !== '' ? { geminiWeeklyPct: Number(gw) } : {}),
+        ...(tp5 !== '' ? { thirdParty5hPct: Number(tp5) } : {}),
+        ...(tpw !== '' ? { thirdPartyWeeklyPct: Number(tpw) } : {}),
+      };
+      const res = await pushMasterQuotaToServer({ url: targetUrl, adminKey: targetKey, quota: payload });
+      console.log(`✓ Updated master subscription quota -> ${formatMasterQuotaLine(res.masterSubscriptionQuota)}`);
+      return;
+    }
+
+    if (action === 'sync') {
+      if (!targetUrl || !targetKey) {
+        console.error('No hosted board configured. Run "agy-family deploy" or "agy-family host link --url <...> --admin-key <...>".');
+        process.exit(1);
+      }
+      const mCfg = readMasterConfig();
+      if (!mCfg) {
+        console.error('No master account bound yet. Run "agy-family master bind" to pick your master account.');
+        process.exit(1);
+      }
+      const res = await runMasterQuotaSync({
+        forceRefresh: args.includes('--refresh'),
+        quiet: args.includes('--quiet'),
+        urlOverride: targetUrl,
+        adminKeyOverride: targetKey,
+      });
+      if (!res) process.exit(1);
+      return;
+    }
+
+    if (action === 'bind') {
+      const valueFlags = new Set(['--url', '--admin-key', '--tier', '--label']);
+      const positional = [];
+      for (let i = 2; i < args.length; i++) {
+        const a = args[i];
+        if (valueFlags.has(a)) {
+          i++;
+          continue;
+        }
+        if (a.startsWith('--')) continue;
+        positional.push(a);
+      }
+      const query = positional[0] || '';
+      const barAccounts = readAgyBarAccounts();
+      const barCache = readAgyBarQuotaCache();
+      const sortedAccounts = [...barAccounts].sort((a, b) => {
+        const rank = (t) => (t.includes('Ultra') ? 3 : t.includes('Pro') ? 2 : 1);
+        return rank(b.tier) - rank(a.tier);
+      });
+
+      if (!query) {
+        if (sortedAccounts.length === 0) {
+          console.log('No agy-bar accounts found on this machine.');
+          console.log('You can either:');
+          console.log('  1. Save your master account in agy-bar ("agy-bar account save"), then run "agy-family master bind <alias> --refresh --daemon"');
+          console.log('  2. Or push manually: agy-family master set --tier "Google AI Ultra" --gemini-5h 80 --gemini-weekly 40 --3p-5h 100 --3p-weekly 100');
+          return;
+        }
+        console.log('Detected local agy-bar accounts (choose your Google Family Master account):');
+        sortedAccounts.forEach((a, idx) => {
+          const entry = barCache?.accounts?.[a.quotaKey];
+          const g5 = entry?.buckets?.['gemini-5h']?.remaining_fraction;
+          const gw = entry?.buckets?.['gemini-weekly']?.remaining_fraction;
+          const qSummary =
+            g5 !== undefined || gw !== undefined
+              ? `Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'}`
+              : 'no cached quota yet';
+          console.log(
+            `  #${idx + 1}  ${a.alias.padEnd(16)} ${(a.tier || 'Unknown').padEnd(16)} ${(a.maskedEmail || '').padEnd(22)} ${qSummary}`,
+          );
+        });
+        const suggested = sortedAccounts[0].alias;
+        console.log(`\nBind master & enable background quota sync:\n  agy-family master bind ${suggested} --refresh --daemon`);
+        return;
+      }
+
+      let matched = null;
+      const numMatch = /^#?([1-9]\d*)$/.exec(query);
+      if (numMatch) {
+        matched = sortedAccounts[Number(numMatch[1]) - 1] || null;
+      } else {
+        const ql = query.toLowerCase();
+        matched =
+          sortedAccounts.find((a) => a.alias.toLowerCase() === ql) ||
+          sortedAccounts.find((a) => a.quotaKey.toLowerCase() === ql) ||
+          sortedAccounts.find((a) => a.alias.toLowerCase().startsWith(ql)) ||
+          null;
+      }
+      if (!matched) {
+        console.error(`Account "${query}" not found in agy-bar. Run "agy-family master bind" with no arguments to list available accounts.`);
+        process.exit(1);
+      }
+
+      const autoRefresh = !args.includes('--no-auto-refresh');
+      const saved = {
+        alias: matched.alias,
+        quotaKey: matched.quotaKey,
+        maskedEmail: matched.maskedEmail,
+        planTier: matched.tier || '',
+        autoRefresh,
+        boundAt: Date.now(),
+      };
+      const fp = writeMasterConfig(saved);
+      console.log(`✓ Bound Master Subscription Account: ${matched.alias} (${matched.tier || 'Unknown'}${matched.maskedEmail ? ` · ${matched.maskedEmail}` : ''})`);
+      console.log(`  Saved to     : ${fp} (chmod 600)`);
+      console.log(`  Auto-refresh : ${autoRefresh ? 'enabled (via local agy-bar when cache > 10m)' : 'passive cache only'}`);
+
+      if (args.includes('--daemon')) {
+        const d = installBackgroundDaemon({ executable: process.execPath, cliPath: THIS_CLI_PATH });
+        if (d.kind === 'launchd' || d.kind === 'cron') {
+          console.log(`✓ Background sync daemon active (${d.kind}, every ${d.intervalSeconds}s)`);
+        }
+      }
+
+      if (targetUrl && targetKey) {
+        await runMasterQuotaSync({
+          forceRefresh: args.includes('--refresh'),
+          quiet: false,
+          urlOverride: targetUrl,
+          adminKeyOverride: targetKey,
+        });
+      } else {
+        console.log('ℹ No hosted board linked yet — run "agy-family host link --url <...> --admin-key <...>" or "agy-family deploy", then "agy-family master sync".');
+      }
+      return;
+    }
+
+    // Default: `agy-family master status`
+    const mCfg = readMasterConfig();
+    console.log('Master Subscription Quota Status:');
+    if (mCfg) {
+      console.log(`  Bound Account : ${mCfg.alias || mCfg.quotaKey}${mCfg.planTier ? ` (${mCfg.planTier})` : ''}${mCfg.maskedEmail ? ` · ${mCfg.maskedEmail}` : ''}`);
+      console.log(`  Auto-refresh  : ${mCfg.autoRefresh ? 'on (local agy-bar)' : 'passive cache only'}`);
+      console.log(`  Config File   : ${masterConfigPath()}`);
+      const localQ = extractLocalSubscriptionQuota({ masterConfig: mCfg });
+      if (localQ) {
+        const g5 = localQ.buckets['gemini-5h']?.remainingFraction;
+        const gw = localQ.buckets['gemini-weekly']?.remainingFraction;
+        const c5 = localQ.buckets['3p-5h']?.remainingFraction;
+        const cw = localQ.buckets['3p-weekly']?.remainingFraction;
+        console.log(
+          `  Local Cache   : Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'} | 3P 5h ${c5 !== undefined ? `${Math.round(c5 * 100)}%` : '—'} · wk ${cw !== undefined ? `${Math.round(cw * 100)}%` : '—'}`,
+        );
+      }
+    } else {
+      console.log('  Bound Account : none (run "agy-family master bind" to pick your master account)');
+    }
+    if (targetUrl && targetKey) {
+      try {
+        const ov = await adminApiRequest({ url: targetUrl, adminKey: targetKey, path: '/api/admin/overview', timeoutMs: 8_000 });
+        const line = formatMasterQuotaLine(ov.masterSubscriptionQuota);
+        console.log(`  Live Board    : ${line || 'not synced yet (run "agy-family master sync --refresh")'}`);
+      } catch (err) {
+        console.log(`  Live Board    : unreachable (${err.message})`);
+      }
+    }
     return;
   }
 

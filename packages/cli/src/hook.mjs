@@ -475,17 +475,37 @@ function boardLinkFromConfig(cfg) {
   return target;
 }
 
+function fmtResetCdShort(ms) {
+  if (!ms || !Number.isFinite(Number(ms)) || Number(ms) <= 0) return '';
+  const mins = Math.ceil(Number(ms) / 60_000);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (h < 24) return remM > 0 ? `${h}h${remM}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const remH = h % 24;
+  return remH > 0 ? `${d}d${remH}h` : `${d}d`;
+}
+
 function formatStatusMarkdown(board, cfg) {
   const periodLabel = { today: '今日', '7d': '近 7 天', cycle: '本周期', '30d': '近 30 天' }[board.period] || board.period;
   const s = board.summary || {};
-  const isPoolMode = s.quotaMode === 'pool';
-  const summaryLine = isPoolMode
-    ? `**家庭组总池进度**：已用 \`${s.poolUsedPct ?? 0}%\`（总池 \`${Number(s.poolTotalCredits || 0).toLocaleString()} Credits\` · 折算参考 \`${fmtUsd(s.totalUsd)}\`） · 在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人）`
-    : `**家庭组总览**：在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
+  const mq = board.masterSubscriptionQuota;
+  const masterLine = mq && mq.configured
+    ? (() => {
+        const g = mq.gemini || {};
+        const tp = mq.thirdParty || {};
+        const fmtP = (pct, ms) => (pct !== null && pct !== undefined ? `\`${pct}%\`${ms ? ` (${fmtResetCdShort(ms)})` : ''}` : '`—`');
+        const tier = mq.planTier ? ` (${mq.planTier})` : '';
+        return `**主号订阅额度${tier}**：Gemini 5h ${fmtP(g.fiveHourPct, g.fiveHourResetInMs)} · 周 ${fmtP(g.weeklyPct, g.weeklyResetInMs)} | 3P 5h ${fmtP(tp.fiveHourPct, tp.fiveHourResetInMs)} · 周 ${fmtP(tp.weeklyPct, tp.weeklyResetInMs)}`;
+      })()
+    : '';
+  const summaryLine = `**家庭组总览**：在线 \`${s.onlineCount}/${s.memberCount}\`（上限 ${s.maxMembers || 6} 人） · 按百分比份额核算（折算参考 \`${fmtUsd(s.totalUsd)}\`）`;
 
   const lines = [
     `### ${board.boardTitle || 'Google 家庭组透明看板'} · ${periodLabel} *(0 tokens)*`,
     '',
+    ...(masterLine ? [masterLine, ''] : []),
     summaryLine,
     '',
     '| 家庭成员 | 状态 | 分配份额与进度 | 使用占比 | 参考金额 |',
@@ -494,7 +514,7 @@ function formatStatusMarkdown(board, cfg) {
 
   for (const m of board.members || []) {
     const badges = [];
-    if (m.role === 'manager') badges.push('管理员');
+    if (m.role === 'manager') badges.push('主号');
     if (cfg?.memberId && m.id === cfg.memberId) badges.push('我');
     const nameStr = badges.length ? `**${m.name}** (${badges.join('·')})` : m.name;
     const qPct = m.quotaPct ?? (s.memberCount > 0 ? Math.round((100 / s.memberCount) * 10) / 10 : 100);
@@ -716,7 +736,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.3.1',
+    clientVersion: '0.4.0',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

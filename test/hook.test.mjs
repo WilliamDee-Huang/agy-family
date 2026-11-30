@@ -121,6 +121,12 @@ test('handlePreInvocation renders /family inline with 0 tokens and injects throt
           boardTitle: 'Google 家庭组',
           period: '7d',
           summary: { totalUsd: 42.5, totalCapUsd: 200, onlineCount: 3, memberCount: 4, maxMembers: 6 },
+          masterSubscriptionQuota: {
+            configured: true,
+            planTier: 'Google AI Ultra',
+            gemini: { fiveHourPct: 80, weeklyPct: 45, fiveHourResetInMs: 3_600_000, weeklyResetInMs: 86_400_000 },
+            thirdParty: { fiveHourPct: 100, weeklyPct: 100 },
+          },
           members: [
             { id: 'mem_1', name: 'Alice', role: 'manager', usedUsd: 22.5, capUsd: 50, capPct: 45, capStatus: 'ok', sharePct: 52.9, online: true },
           ],
@@ -137,7 +143,9 @@ test('handlePreInvocation renders /family inline with 0 tokens and injects throt
     const md = res1.injectSteps[0].systemMessage.metadata.user_markdown;
     assert.ok(md.includes('Google 家庭组'));
     assert.ok(md.includes('Alice'));
-    assert.ok(md.includes('管理员'));
+    assert.ok(md.includes('主号'));
+    assert.ok(md.includes('Google AI Ultra'));
+    assert.ok(md.includes('80%'));
 
     // 2. Normal user turn while over cap -> gentle non-blocking reminder once per 30m
     const rem1 = await handlePreInvocation(

@@ -16,7 +16,9 @@ import {
   computeMemberCapsSnapshot,
   evaluateQuotaProgress,
   getPeriodWindow,
+  loadMasterSubscriptionQuota,
   loadSettings,
+  normalizeSubscriptionQuotaPayload,
   resolveFamilyQuotas,
   roundUsd,
   syncServerPricingCache,
@@ -24,7 +26,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.3.1';
+export const SERVER_VERSION = '0.4.0';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -171,6 +173,80 @@ const UPSERT_MEMBER_DEVICE_SQL = `INSERT INTO member_devices
    last_country = CASE WHEN excluded.last_country != '' THEN excluded.last_country ELSE member_devices.last_country END,
    last_city = CASE WHEN excluded.last_city != '' THEN excluded.last_city ELSE member_devices.last_city END,
    last_seen_at = excluded.last_seen_at`;
+
+const UPSERT_SUBSCRIPTION_QUOTA_SQL = `INSERT INTO subscription_quotas
+  (scope, member_id, account_label, plan_tier, gemini_5h_pct, gemini_5h_reset_at, gemini_weekly_pct, gemini_weekly_reset_at, third_party_5h_pct, third_party_5h_reset_at, third_party_weekly_pct, third_party_weekly_reset_at, source, observed_at, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT (scope)
+ DO UPDATE SET
+   member_id = COALESCE(excluded.member_id, subscription_quotas.member_id),
+   account_label = CASE WHEN excluded.account_label != '' THEN excluded.account_label ELSE subscription_quotas.account_label END,
+   plan_tier = CASE WHEN excluded.plan_tier != '' THEN excluded.plan_tier ELSE subscription_quotas.plan_tier END,
+   gemini_5h_pct = excluded.gemini_5h_pct,
+   gemini_5h_reset_at = excluded.gemini_5h_reset_at,
+   gemini_weekly_pct = excluded.gemini_weekly_pct,
+   gemini_weekly_reset_at = excluded.gemini_weekly_reset_at,
+   third_party_5h_pct = excluded.third_party_5h_pct,
+   third_party_5h_reset_at = excluded.third_party_5h_reset_at,
+   third_party_weekly_pct = excluded.third_party_weekly_pct,
+   third_party_weekly_reset_at = excluded.third_party_weekly_reset_at,
+   source = excluded.source,
+   observed_at = excluded.observed_at,
+   updated_at = excluded.updated_at`;
+
+function buildSubscriptionQuotaParams(scope, memberId, norm, now) {
+  return [
+    scope,
+    memberId || null,
+    norm.accountLabel || '',
+    norm.planTier || '',
+    norm.gemini5hPct,
+    norm.gemini5hResetAt,
+    norm.geminiWeeklyPct,
+    norm.geminiWeeklyResetAt,
+    norm.thirdParty5hPct,
+    norm.thirdParty5hResetAt,
+    norm.thirdPartyWeeklyPct,
+    norm.thirdPartyWeeklyResetAt,
+    norm.source || 'sync',
+    norm.observedAt || now,
+    now,
+  ];
+}
+
+async function maybeAlertLowMasterQuota({ db, masterQuota, settings, now, fetchFn }) {
+  if (!masterQuota?.configured || !settings?.webhookUrl) return;
+  const gWk = masterQuota.gemini?.weeklyPct;
+  const tpWk = masterQuota.thirdParty?.weeklyPct;
+  if (gWk !== null && gWk <= 15) {
+    const winKey = masterQuota.gemini.weeklyResetAt || Math.floor(now / (24 * 3_600_000));
+    await sendDedupedAlert({
+      db,
+      alertKey: `master:quota:gemini-weekly:${winKey}`,
+      kind: 'master.quota.low',
+      title: `[${settings.boardTitle}] 主号 Gemini 周订阅额度偏低`,
+      message: `主号${masterQuota.planTier ? ` (${masterQuota.planTier})` : ''} Gemini 周额度仅剩 ${gWk}%（5h 剩余 ${masterQuota.gemini.fiveHourPct ?? '—'}%）。请注意合理安排高频 Agent 任务。`,
+      settings,
+      payload: { scope: 'master', pool: 'gemini-weekly', remainingPct: gWk },
+      now,
+      fetchFn,
+    });
+  }
+  if (tpWk !== null && tpWk <= 15) {
+    const winKey = masterQuota.thirdParty.weeklyResetAt || Math.floor(now / (24 * 3_600_000));
+    await sendDedupedAlert({
+      db,
+      alertKey: `master:quota:3p-weekly:${winKey}`,
+      kind: 'master.quota.low',
+      title: `[${settings.boardTitle}] 主号 Claude/3P 周订阅额度偏低`,
+      message: `主号${masterQuota.planTier ? ` (${masterQuota.planTier})` : ''} Claude/3P 周额度仅剩 ${tpWk}%（5h 剩余 ${masterQuota.thirdParty.fiveHourPct ?? '—'}%）。`,
+      settings,
+      payload: { scope: 'master', pool: '3p-weekly', remainingPct: tpWk },
+      now,
+      fetchFn,
+    });
+  }
+}
 
 async function readJsonBody(request, maxBytes = 512 * 1024) {
   const text = await request.text();
@@ -716,8 +792,35 @@ export function createApp({
           ],
         });
 
+        let masterQuotaUpdated = false;
+        const normSubQuota = normalizeSubscriptionQuotaPayload(body.subscriptionQuota, now);
+        if (normSubQuota) {
+          const isMismatch = accountStatus === 'mismatch';
+          const isExplicitMaster = Boolean(body.subscriptionQuota?.isMasterExplicit);
+          const safeLabel = normSubQuota.accountLabel || member.email_hint || member.name || '';
+          const normWithLabel = { ...normSubQuota, accountLabel: safeLabel };
+          if (!isMismatch) {
+            writeStmts.push({
+              sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
+              params: buildSubscriptionQuotaParams(`member:${member.id}`, member.id, normWithLabel, now),
+            });
+          }
+          if (member.role === 'manager' && (!isMismatch || isExplicitMaster)) {
+            writeStmts.push({
+              sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
+              params: buildSubscriptionQuotaParams('master', member.id, normWithLabel, now),
+            });
+            masterQuotaUpdated = true;
+          }
+        }
+
         await runBatchedWrites(db, writeStmts);
         const accepted = normalizedBuckets.length;
+
+        const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
+        if (masterQuotaUpdated) {
+          await maybeAlertLowMasterQuota({ db, masterQuota: masterSubscriptionQuota, settings, now, fetchFn });
+        }
 
         const capSnap = await computeMemberCapsSnapshot(db, member, settings, now);
 
@@ -828,6 +931,8 @@ export function createApp({
           ok: true,
           acceptedBuckets: accepted,
           pausedByAccountMismatch: accountStatus === 'mismatch',
+          masterQuotaUpdated,
+          masterSubscriptionQuota,
           integrityBlocked: integrityBlockedCount,
           syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
           syncedAt: now,
@@ -921,10 +1026,12 @@ export function createApp({
           } catch {
             integrityEvents = [];
           }
+          const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
           return adminJsonRes({
             settings,
             serverVersion: SERVER_VERSION,
             pricingTable: buildEffectivePricingTable(settings),
+            masterSubscriptionQuota,
             members,
             maxMembers: MAX_FAMILY_MEMBERS,
             snapshots,
@@ -1141,6 +1248,7 @@ export function createApp({
               { sql: 'DELETE FROM usage_buckets WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM device_odometers WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM member_devices WHERE member_id = ?', params: [id] },
+              { sql: 'DELETE FROM subscription_quotas WHERE scope = ?', params: [`member:${id}`] },
               { sql: 'DELETE FROM integrity_events WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM members WHERE id = ?', params: [id] },
             ]);
@@ -1179,6 +1287,36 @@ export function createApp({
           await runBatchedWrites(db, stmts);
           const updated = await loadSettings(db, envDefaults);
           return adminJsonRes({ ok: true, settings: updated });
+        }
+
+        if (request.method === 'POST' && path === '/api/admin/master-quota') {
+          const body = await readJsonBody(request);
+          const norm = normalizeSubscriptionQuotaPayload(body, now);
+          if (!norm) {
+            return adminJsonRes(
+              { error: 'At least one valid subscription quota pool (gemini-5h / gemini-weekly / 3p-5h / 3p-weekly) is required.' },
+              400,
+            );
+          }
+          const mgr = await db.get("SELECT id, email_hint, name FROM members WHERE role = 'manager' AND active = 1 LIMIT 1");
+          const normWithLabel = {
+            ...norm,
+            accountLabel: norm.accountLabel || mgr?.email_hint || mgr?.name || '',
+          };
+          await db.run(
+            UPSERT_SUBSCRIPTION_QUOTA_SQL,
+            buildSubscriptionQuotaParams('master', mgr?.id || null, normWithLabel, now),
+          );
+          const settings = await loadSettings(db, envDefaults);
+          const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
+          await maybeAlertLowMasterQuota({ db, masterQuota: masterSubscriptionQuota, settings, now, fetchFn });
+          return adminJsonRes({ ok: true, masterSubscriptionQuota });
+        }
+
+        if (request.method === 'DELETE' && path === '/api/admin/master-quota') {
+          await db.run('DELETE FROM subscription_quotas WHERE scope = ?', ['master']);
+          const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
+          return adminJsonRes({ ok: true, masterSubscriptionQuota });
         }
 
         if (request.method === 'POST' && path === '/api/admin/credits') {

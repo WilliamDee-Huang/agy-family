@@ -1608,6 +1608,100 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-size: 11.5px;
     color: var(--muted);
   }
+  /* Master Subscription Quota compact KPI meters & admin gauges */
+  .mq-tier-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    background: var(--primary-soft);
+    color: var(--primary);
+    letter-spacing: 0.01em;
+  }
+  .mq-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .mq-row {
+    display: grid;
+    grid-template-columns: 44px 1fr 1fr;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+  }
+  .mq-fam {
+    font-weight: 600;
+    color: var(--body);
+    white-space: nowrap;
+  }
+  .mq-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mq-slot-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px;
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .mq-slot-top strong { font-weight: 600; color: var(--ink); }
+  .mq-slot-top strong.ok { color: var(--good); }
+  .mq-slot-top strong.low { color: var(--warn); }
+  .mq-slot-top strong.limited { color: var(--danger); }
+  .mq-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--surface-strong);
+    overflow: hidden;
+  }
+  .mq-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--good);
+    transition: width .32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .mq-fill.low { background: var(--warn); }
+  .mq-fill.limited { background: var(--danger); }
+  .mq-admin-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .mq-gauge-card {
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mq-gauge-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .mq-gauge-val {
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .mq-gauge-val.ok { color: var(--good); }
+  .mq-gauge-val.low { color: var(--warn); }
+  .mq-gauge-val.limited { color: var(--danger); }
   @media (prefers-reduced-motion: reduce) {
     .top-progress-bar, .panel-load-line::after, .skel, .inline-spin,
     .btn.btn-loading::before, .seg-group button.is-tab-loading::after,
@@ -1752,15 +1846,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       <div class="kpi-sub mono" id="kpiCacheSub"></div>
     </div>
 
-    <button type="button" class="kpi-card clickable" id="creditsPropBtn">
+    <button type="button" class="kpi-card clickable" id="masterQuotaBtn">
       <div class="kpi-head">
-        <span id="kpiCreditsTitle" data-i18n="kpiCredits">共享 AI Credits</span>
-        <span id="kpiCreditsLink" style="font-size:11px;color:var(--primary)" data-i18n="manageLink">对账设置</span>
+        <span id="kpiMasterTitle" data-i18n="kpiMaster">主号订阅额度</span>
+        <span id="kpiMasterMeta" class="mono" style="font-size:11px;color:var(--primary)" data-i18n="bindMasterLink">绑定主号</span>
       </div>
-      <div class="kpi-val-row">
-        <div class="kpi-val" id="kpiCreditsVal">—</div>
+      <div id="kpiMasterBody">
+        <div class="kpi-val-row"><div class="kpi-val">—</div></div>
       </div>
-      <div class="kpi-sub mono" id="kpiCreditsSub"></div>
+      <div class="kpi-sub mono" id="kpiMasterSub"></div>
     </button>
   </section>
 
@@ -1830,7 +1924,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.3.1 · MIT</span>
+    <span class="mono">agy-family v0.4.0 · MIT</span>
   </footer>
 </main>
 
@@ -1856,8 +1950,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
         </div>
         <nav class="sidebar-nav" id="adminTabs">
           <button data-tab="members" class="active"><span data-i18n="tabMembers">家庭成员</span></button>
+          <button data-tab="master"><span data-i18n="tabMaster">主号订阅</span></button>
           <button data-tab="rules"><span data-i18n="tabRules">配额与规则</span></button>
-          <button data-tab="credits"><span data-i18n="tabCredits">共享池对账</span></button>
           <button data-tab="audit"><span data-i18n="tabAudit">防篡改审计</span></button>
         </nav>
       </div>
@@ -1939,25 +2033,62 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div id="adminMemberList"></div>
         </div>
 
-        <!-- Tab 2: Rules & Notifications -->
+        <!-- Tab 2: Master Subscription Quota -->
+        <div class="tab-pane" id="pane-master">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+            <div class="sec-h" data-i18n="masterQuotaHead" style="margin:0">主号实时订阅额度</div>
+            <button type="button" class="btn btn-sm btn-danger" id="clearMasterQuotaBtn" style="display:none" data-i18n="clearMasterQuota">清除记录</button>
+          </div>
+          <div id="adminMasterQuotaView"></div>
+
+          <div class="sec-h" data-i18n="masterAutoSyncHead">命令行自动同步主号订阅额度（推荐）</div>
+          <div class="guide-card" style="margin-bottom:12px">
+            <div style="font-size:12px;color:var(--body);line-height:1.55" id="masterCliGuideDesc">
+              在登录主号（或装有 <code>agy-bar</code>）的电脑上运行一次即可自动识别主号套餐并每 5 分钟同步 5h / 周剩余额度；<strong>Google 登录凭据仅留本机，绝不上传服务器</strong>：
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind</div>
+              <button type="button" class="btn btn-sm" id="copyMasterCmdBtn">复制</button>
+            </div>
+          </div>
+
+          <div class="sec-h" data-i18n="masterManualHead">手动更新主号订阅余量（兜底校准）</div>
+          <div class="row-2">
+            <div class="field">
+              <label data-i18n="masterTierLbl">订阅套餐等级</label>
+              <select id="mqTierInput">
+                <option value="Google AI Ultra">Google AI Ultra</option>
+                <option value="Google AI Pro">Google AI Pro</option>
+                <option value="Free">Free</option>
+              </select>
+            </div>
+            <div class="field">
+              <label data-i18n="masterLabelLbl">主号脱敏备注（选填）</label>
+              <input id="mqLabelInput" class="mono" placeholder="如：主号 · cl***@gmail.com" />
+            </div>
+          </div>
+          <div class="row-2">
+            <div class="field"><label>Gemini 5h 剩余 (%)</label><input id="mqG5Input" class="mono" type="number" min="0" max="100" step="1" placeholder="如：80" /></div>
+            <div class="field"><label>Gemini 周剩余 (%)</label><input id="mqGwInput" class="mono" type="number" min="0" max="100" step="1" placeholder="如：45" /></div>
+          </div>
+          <div class="row-2">
+            <div class="field"><label>Claude / 3P 5h 剩余 (%)</label><input id="mqTp5Input" class="mono" type="number" min="0" max="100" step="1" placeholder="如：100" /></div>
+            <div class="field"><label>Claude / 3P 周剩余 (%)</label><input id="mqTpwInput" class="mono" type="number" min="0" max="100" step="1" placeholder="如：100" /></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="saveMasterQuotaBtn" data-i18n="saveMasterQuota">更新主号订阅额度</button>
+            <span id="masterQuotaMsg" class="msg-line" style="margin:0;color:var(--good)"></span>
+          </div>
+        </div>
+
+        <!-- Tab 3: Rules & Notifications -->
         <div class="tab-pane" id="pane-rules">
           <div style="font-size:12px;color:var(--body);background:var(--canvas-soft);border:1px solid var(--hairline);border-radius:var(--r-md);padding:9px 12px;margin-bottom:12px;line-height:1.5" data-i18n="rulesNote">
-            遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作参考；填写共享总池 Credits 后可追踪个人池额度百分比。
+            遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。按「组内使用占比 (%) vs 分配份额 (%)」核算成员比例，主号实时同步套餐 5h / 周剩余额度。
           </div>
           <div class="row-2">
             <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
             <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" class="mono" type="number" min="1" max="28" /></div>
-          </div>
-          <div class="field">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-              <label data-i18n="poolTotalLbl" style="margin:0">月度共享总池 Credits（0 = 纯组内占比模式）</label>
-              <div style="display:flex;gap:4px" id="poolPresets">
-                <button type="button" class="btn btn-sm" data-pool-preset="0">纯占比 (0)</button>
-                <button type="button" class="btn btn-sm" data-pool-preset="1000">AI Pro (1,000)</button>
-                <button type="button" class="btn btn-sm" data-pool-preset="25000">AI Ultra (25,000)</button>
-              </div>
-            </div>
-            <input id="setPoolTotalCredits" class="mono" type="number" min="0" step="100" placeholder="0" />
           </div>
           <div class="row-2">
             <div class="field"><label data-i18n="planCostLbl">月订阅总费（可选，按占比算分摊）</label><input id="setPlanCost" class="mono" type="number" min="0" step="0.01" placeholder="如：249.99 或 1800" /></div>
@@ -1994,10 +2125,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <details class="adv-details" id="advancedRulesDetails">
             <summary id="advancedRulesSummary">高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）</summary>
             <div class="adv-details-body">
-              <div class="row-3">
-                <div class="field"><label data-i18n="warnPct">池预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
+              <div class="row-2">
+                <div class="field"><label data-i18n="warnPct">份额预警比例 (%)</label><input id="setWarnPct" class="mono" type="number" min="10" max="100" /></div>
                 <div class="field"><label data-i18n="offlineHrs">离线判定 (h)</label><input id="setOfflineHrs" class="mono" type="number" min="1" max="720" /></div>
-                <div class="field"><label data-i18n="creditsRateLbl">Credits / $1 换算率</label><input id="setCreditsPerUsd" class="mono" type="number" min="1" step="1" /></div>
               </div>
               <div class="row-2">
                 <div class="field">
@@ -2042,20 +2172,6 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           </div>
         </div>
 
-        <!-- Tab 3: Credits Reconciliation -->
-        <div class="tab-pane" id="pane-credits">
-          <div class="sec-h" data-i18n="creditsTitle">登记家庭组共享 AI Credits 余额</div>
-          <div class="row-2">
-            <div class="field"><label data-i18n="creditsBal">剩余 Credits</label><input id="creditsBalance" class="mono" type="number" step="1" placeholder="如：12500" /></div>
-            <div class="field"><label data-i18n="creditsNote">备注</label><input id="creditsNote" placeholder="如：周日晚核对" /></div>
-          </div>
-          <button class="btn btn-primary" id="recordCreditsBtn" data-i18n="recordCredits">记录当前水位</button>
-          <div id="creditsMsg" class="msg-line" style="color:var(--good)"></div>
-
-          <div class="sec-h" data-i18n="creditsHistory">历史水位记录</div>
-          <div id="adminSnapshotsList" class="log-list"></div>
-        </div>
-
         <!-- Tab 4: Integrity Audit & Alerts -->
         <div class="tab-pane" id="pane-audit">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
@@ -2085,7 +2201,7 @@ const I18N = {
     srcAll: '全部', srcIde: '桌面 IDE', chart24h: '24 小时', chartDaily: '按日走势',
     planCostLbl: '月订阅总费（可选，按占比算分摊）', planCurLbl: '费用货币',
     guideBtn: '加入指南', admin: '家庭组管理', exportCsv: '导出 CSV', lock: '锁定退出',
-    heroSpend: '家庭组总用量', kpiQuota: '配额状态', kpiCache: '缓存命中与端侧', kpiCredits: '共享 AI Credits', manageLink: '对账设置',
+    heroSpend: '家庭组总用量', kpiQuota: '配额状态', kpiCache: '缓存命中与端侧', kpiMaster: '主号订阅额度', bindMasterLink: '绑定主号',
     membersPanelTitle: '家庭组成员配额与使用占比',
     colMember: '家庭成员', colCap: '分配份额与进度', colUsd: '使用占比', colTokens: 'Tokens / 轮次', colMix: '主要模型与端',
     hourlyTitle: '最近 24 小时用量占比节律',
@@ -2096,20 +2212,21 @@ const I18N = {
     ok: '份额内', warn: '略超份额', over: '超出份额', online: '在线', offline: '离线', never: '尚未同步',
     adminPanel: '家庭组管理', unlockHead: '解锁家庭组管理控制台',
     adminKeyLbl: '输入部署时生成的管理员密钥 (AGY_FAMILY_ADMIN_KEY)', unlock: '解锁控制台',
-    tabMembers: '家庭成员', tabCredits: '共享池对账', tabRules: '配额与规则', tabAudit: '防篡改审计',
-    addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '家庭组管理员',
-    roleManagerShort: '管理员', color: '标识色',
+    tabMembers: '家庭成员', tabMaster: '主号订阅', tabRules: '配额与规则', tabAudit: '防篡改审计',
+    addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '主号（家庭组管理员）',
+    roleManagerShort: '主号', color: '标识色',
     quotaPctLbl: '配额比例 (%) · 留空自动均分',
     emailLbl: '家庭组 Google 邮箱（选填 · 仅存 SHA-256 指纹，切其他号自动免计）',
     acctVerified: '✓ 家庭组号', acctMismatch: '非家庭组号 · 免计', acctPending: '待核验',
     genInvite: '创建成员并生成邀请码', memberList: '已添加成员',
-    creditsTitle: '登记家庭组共享 AI Credits 余额', creditsBal: '剩余 Credits', creditsNote: '备注',
-    recordCredits: '记录当前水位', creditsHistory: '历史水位记录',
-    rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位家庭组管理员 + 最多 5 位家庭成员）。默认按「组内使用占比 (%) vs 分配份额 (%)」公平核算，金额仅作参考；填写共享总池 Credits 后可追踪个人池额度百分比。',
+    masterQuotaHead: '主号实时订阅额度', clearMasterQuota: '清除记录',
+    masterAutoSyncHead: '命令行自动同步主号订阅额度（推荐）',
+    masterManualHead: '手动更新主号订阅余量（兜底校准）',
+    masterTierLbl: '订阅套餐等级', masterLabelLbl: '主号脱敏备注（选填）', saveMasterQuota: '更新主号订阅额度',
+    rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。按「组内使用占比 (%) vs 分配份额 (%)」核算成员比例，主号实时同步套餐 5h / 周剩余额度。',
     boardNameLbl: '家庭组看板名称',
-    poolTotalLbl: '月度共享总池 Credits（0 = 纯组内占比模式）',
-    resetDay: '月度重置日', warnPct: '池预警比例 (%)', offlineHrs: '离线判定 (h)',
-    tzLbl: '统计时区', creditsRateLbl: 'Credits / $1 换算率',
+    resetDay: '月度重置日', warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
+    tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
     notifySubhead: '群通知（Webhook）', webhookTypeLbl: '平台',
     integrityTitle: '防篡改审计与离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录',
@@ -2124,7 +2241,7 @@ const I18N = {
     srcAll: 'All', srcIde: 'IDE', chart24h: '24h', chartDaily: 'Daily',
     planCostLbl: 'Monthly plan cost (optional, split by %)', planCurLbl: 'Currency',
     guideBtn: 'How to join', admin: 'Manage family', exportCsv: 'Export CSV', lock: 'Lock',
-    heroSpend: 'Family group usage', kpiQuota: 'Quota status', kpiCache: 'Cache & clients', kpiCredits: 'Shared Credits', manageLink: 'Reconcile',
+    heroSpend: 'Family group usage', kpiQuota: 'Quota status', kpiCache: 'Cache & clients', kpiMaster: 'Master subscription', bindMasterLink: 'Bind master',
     membersPanelTitle: 'Family members & quota shares',
     colMember: 'Family member', colCap: 'Quota & progress', colUsd: 'Usage share', colTokens: 'Tokens / steps', colMix: 'Primary model & client',
     hourlyTitle: '24-hour usage share rhythm',
@@ -2135,20 +2252,21 @@ const I18N = {
     ok: 'Balanced', warn: 'Above share', over: 'Over share', online: 'Online', offline: 'Offline', never: 'No sync yet',
     adminPanel: 'Family manager', unlockHead: 'Unlock Family Group Console',
     adminKeyLbl: 'Enter your manager secret (AGY_FAMILY_ADMIN_KEY)', unlock: 'Unlock console',
-    tabMembers: 'Members', tabCredits: 'Credits sync', tabRules: 'Quotas & rules', tabAudit: 'Integrity audit',
-    addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Family manager',
-    roleManagerShort: 'Manager', color: 'Color',
+    tabMembers: 'Members', tabMaster: 'Master quota', tabRules: 'Quotas & rules', tabAudit: 'Integrity audit',
+    addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Master (Family Manager)',
+    roleManagerShort: 'Master', color: 'Color',
     quotaPctLbl: 'Quota share (%) · blank = auto-equal',
     emailLbl: 'Family Google email (optional · SHA-256 only, skips non-family accounts)',
     acctVerified: '✓ Family acct', acctMismatch: 'Other acct · paused', acctPending: 'Acct pending',
     genInvite: 'Add member & generate invite', memberList: 'Current members',
-    creditsTitle: 'Record shared AI Credits balance', creditsBal: 'Current balance', creditsNote: 'Note',
-    recordCredits: 'Record balance', creditsHistory: 'Balance history',
-    rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 manager + 5 members). Shares and quotas are evaluated in percentages (%), with USD shown as secondary reference only.',
+    masterQuotaHead: 'Live Master Subscription Quota', clearMasterQuota: 'Clear',
+    masterAutoSyncHead: 'Auto-sync Master Quota via CLI (Recommended)',
+    masterManualHead: 'Manual Master Quota Calibration',
+    masterTierLbl: 'Subscription tier', masterLabelLbl: 'Masked account label (optional)', saveMasterQuota: 'Update master quota',
+    rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 master + 5 members). Shares are evaluated in percentages (%), while the master account syncs live 5h / weekly subscription quota.',
     boardNameLbl: 'Board title',
-    poolTotalLbl: 'Monthly shared pool Credits (0 = relative share mode)',
-    resetDay: 'Billing reset day', warnPct: 'Pool warn %', offlineHrs: 'Offline hours',
-    tzLbl: 'Timezone', creditsRateLbl: 'Credits per $1',
+    resetDay: 'Billing reset day', warnPct: 'Share warn %', offlineHrs: 'Offline hours',
+    tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
     notifySubhead: 'Group notifications (Webhook)', webhookTypeLbl: 'Platform',
     integrityTitle: 'Integrity audit & offline check', checkOffline: 'Check offline now', clearIntegrity: 'Clear log',
@@ -2293,9 +2411,29 @@ async function copyText(str) {
 }
 
 function updateAdminHeaderTitle() {
-  const map = { members: 'tabMembers', rules: 'tabRules', credits: 'tabCredits', audit: 'tabAudit' };
+  const map = { members: 'tabMembers', master: 'tabMaster', rules: 'tabRules', audit: 'tabAudit' };
   const el = document.getElementById('adminActiveTitle');
   if (el) el.textContent = adminKey ? t(map[currentAdminTab] || 'adminPanel') : t('adminPanel');
+}
+
+function fmtResetCountdown(ms) {
+  if (!ms || !Number.isFinite(Number(ms)) || Number(ms) <= 0) return '';
+  const mins = Math.ceil(Number(ms) / 60000);
+  if (mins < 60) return mins + 'm';
+  const h = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (h < 24) return remM > 0 ? h + 'h' + remM + 'm' : h + 'h';
+  const d = Math.floor(h / 24);
+  const remH = h % 24;
+  return remH > 0 ? d + 'd' + remH + 'h' : d + 'd';
+}
+
+function mqHealthCls(pct) {
+  if (pct === null || pct === undefined) return '';
+  const n = Number(pct);
+  if (n <= 0.5) return 'limited';
+  if (n <= 20) return 'low';
+  return 'ok';
 }
 
 function applyI18n() {
@@ -2417,10 +2555,10 @@ function renderInitialSkeleton() {
   if (cVal) cVal.innerHTML = '<span class="skel" style="width:78px;height:26px"></span>';
   const cSub = document.getElementById('kpiCacheSub');
   if (cSub) cSub.innerHTML = '<span class="skel" style="width:108px;height:12px"></span>';
-  const crVal = document.getElementById('kpiCreditsVal');
-  if (crVal) crVal.innerHTML = '<span class="skel" style="width:68px;height:26px"></span>';
-  const crSub = document.getElementById('kpiCreditsSub');
-  if (crSub) crSub.innerHTML = '<span class="skel" style="width:98px;height:12px"></span>';
+  const mBody = document.getElementById('kpiMasterBody');
+  if (mBody) mBody.innerHTML = '<div style="display:flex;flex-direction:column;gap:6px;margin-top:4px"><span class="skel" style="width:100%;height:12px"></span><span class="skel" style="width:82%;height:12px"></span></div>';
+  const mSub = document.getElementById('kpiMasterSub');
+  if (mSub) mSub.innerHTML = '<span class="skel" style="width:98px;height:12px"></span>';
 
   const tbody = document.getElementById('memberRows');
   if (tbody) {
@@ -3097,34 +3235,69 @@ function renderBoard(d) {
     ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd) + ((tb.thinkingTokens || 0) > 0 ? (lang === 'zh' ? ' · 思考 ' : ' · Think ') + fmtTok(tb.thinkingTokens) : '')
     : (lang === 'zh' ? 'Input + Cache 复用效率' : 'Prompt cache efficiency');
 
-  // KPI 4: Smart Adaptive Card — Shared AI Credits (if configured) OR Cycle Pace & Projection!
-  const k4Title = document.getElementById('kpiCreditsTitle');
-  const k4Link = document.getElementById('kpiCreditsLink');
-  const k4Val = document.getElementById('kpiCreditsVal');
-  const creditsSubEl = document.getElementById('kpiCreditsSub');
-  const hasCreditsMode = Boolean(rec.latest || s.poolTotalCredits > 0);
-  if (hasCreditsMode) {
-    if (k4Title) k4Title.textContent = t('kpiCredits');
-    if (k4Link) k4Link.textContent = t('manageLink');
-    k4Val.textContent = rec.latest ? String(rec.latest.balance) : String(s.poolTotalCredits);
-    creditsSubEl.style.color = rec.runsOutBeforeReset ? 'var(--warn)' : 'var(--muted)';
-    creditsSubEl.textContent = rec.estimatedDaysLeft !== null && rec.estimatedDaysLeft !== undefined
-      ? (lang === 'zh' ? '预计可撑 ' + rec.estimatedDaysLeft + ' 天' : '~' + rec.estimatedDaysLeft + 'd runway')
-      : rec.latest
-        ? (rec.latest.note || fmtAgo(rec.latest.recorded_at))
-        : (lang === 'zh' ? '点击登记余额对账' : 'Click to log balance');
-  } else {
-    if (k4Title) k4Title.textContent = lang === 'zh' ? '本周期预计' : 'Cycle projection';
-    if (k4Link) {
-      k4Link.textContent = cyc.dailyAvgUsd > 0
-        ? (lang === 'zh' ? '日均 ' : 'Avg ') + fmtUsd(cyc.dailyAvgUsd) + (lang === 'zh' ? '/天' : '/d')
-        : (lang === 'zh' ? 'Credits 对账' : 'Log credits');
+  // KPI 4: Master Account Subscription Quota (5h / Weekly live remaining %)
+  const mq = d.masterSubscriptionQuota || null;
+  const k4Title = document.getElementById('kpiMasterTitle');
+  const k4Meta = document.getElementById('kpiMasterMeta');
+  const k4Body = document.getElementById('kpiMasterBody');
+  const k4Sub = document.getElementById('kpiMasterSub');
+  if (k4Title) k4Title.textContent = t('kpiMaster');
+  if (mq && mq.configured) {
+    const rawTier = (mq.planTier || '').trim();
+    const shortTier = rawTier.startsWith('Google AI ') ? rawTier.slice(10).trim() : (rawTier || 'Plan');
+    const syncAge = fmtAgo(mq.observedAt || mq.updatedAt);
+    if (k4Meta) {
+      k4Meta.style.color = mq.stale ? 'var(--warn)' : 'var(--muted)';
+      k4Meta.innerHTML = '<span class="mq-tier-pill">' + esc(shortTier) + '</span> ' + esc(syncAge);
     }
-    k4Val.textContent = cyc.cycleUsedUsd > 0 ? fmtUsd(cyc.projectedCycleUsd) : '$0.00';
-    creditsSubEl.style.color = 'var(--muted)';
-    creditsSubEl.textContent = lang === 'zh'
-      ? '本周期已用 ' + fmtUsd(cyc.cycleUsedUsd) + ' · 第 ' + (cyc.daysElapsed || 1) + '/' + (cyc.daysTotal || 30) + ' 天'
-      : 'Cycle used ' + fmtUsd(cyc.cycleUsedUsd) + ' · day ' + (cyc.daysElapsed || 1) + '/' + (cyc.daysTotal || 30);
+    const renderSlot = (winLbl, pct, resetMs) => {
+      const hasVal = pct !== null && pct !== undefined;
+      const cls = mqHealthCls(pct);
+      const valStr = hasVal ? Math.round(Number(pct)) + '%' : '—';
+      const cd = fmtResetCountdown(resetMs);
+      const tip = cd ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd) : '';
+      return '<div class="mq-slot" title="' + esc(tip) + '">' +
+        '<div class="mq-slot-top"><span>' + esc(winLbl) + (cd ? ' ' + esc(cd) : '') + '</span><strong class="mono ' + cls + '">' + esc(valStr) + '</strong></div>' +
+        '<div class="mq-track"><div class="mq-fill ' + cls + '" style="width:' + (hasVal ? Math.max(0, Math.min(100, Number(pct))) : 0) + '%"></div></div>' +
+      '</div>';
+    };
+    const g = mq.gemini || {};
+    const tp = mq.thirdParty || {};
+    const wkLbl = lang === 'zh' ? '周' : 'wk';
+    if (k4Body) {
+      k4Body.innerHTML =
+        '<div class="mq-bars">' +
+          '<div class="mq-row"><span class="mq-fam">Gemini</span>' +
+            renderSlot('5h', g.fiveHourPct, g.fiveHourResetInMs) +
+            renderSlot(wkLbl, g.weeklyPct, g.weeklyResetInMs) +
+          '</div>' +
+          '<div class="mq-row"><span class="mq-fam">3P</span>' +
+            renderSlot('5h', tp.fiveHourPct, tp.fiveHourResetInMs) +
+            renderSlot(wkLbl, tp.weeklyPct, tp.weeklyResetInMs) +
+          '</div>' +
+        '</div>';
+    }
+    if (k4Sub) {
+      const subBits = [];
+      if (mq.accountLabel) subBits.push(mq.accountLabel);
+      if (mq.stale) subBits.push(lang === 'zh' ? '缓存偏旧 · 点击刷新指引' : 'Stale cache');
+      else if (g.weeklyResetInMs) subBits.push((lang === 'zh' ? '周重置 ' : 'Wk reset ') + fmtResetCountdown(g.weeklyResetInMs));
+      else subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
+      k4Sub.style.color = mq.status === 'limited' ? 'var(--danger)' : (mq.status === 'low' || mq.stale ? 'var(--warn)' : 'var(--muted)');
+      k4Sub.textContent = subBits.join(' · ');
+    }
+  } else {
+    if (k4Meta) {
+      k4Meta.style.color = 'var(--primary)';
+      k4Meta.textContent = t('bindMasterLink');
+    }
+    if (k4Body) {
+      k4Body.innerHTML = '<div class="kpi-val-row"><div class="kpi-val" style="font-size:18px;color:var(--muted)">' + (lang === 'zh' ? '待绑定主号' : 'Not bound') + '</div></div>';
+    }
+    if (k4Sub) {
+      k4Sub.style.color = 'var(--muted)';
+      k4Sub.textContent = lang === 'zh' ? '运行 agy-family master bind 同步余量' : 'Run agy-family master bind to sync';
+    }
   }
 
   // Rules caption in Member Panel Header
@@ -3132,39 +3305,30 @@ function renderBoard(d) {
     ? '上限 ' + maxSeats + ' 人 · 每月 ' + d.rules.cycleResetDay + ' 日重置 · 点击表头排序 / 点击成员展开'
     : 'Max ' + maxSeats + ' · resets day ' + d.rules.cycleResetDay + ' · click row to expand';
 
-  // Reconciliation Callout Strip
+  // Master Low-Quota Callout Strip
   const banner = document.getElementById('reconcileBanner');
-  const okSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.2L7.1 10.1L11 6.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const warnSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.4V9.5M8 11.4V11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-
-  if (rec.unattributedWarning) {
-    banner.className = 'callout show warn-box';
-    const offlineNames = (rec.offlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
-    const zeroOnlineNames = (rec.zeroReportedOnlineDuringWindow || []).map((x) => x.name).join('、') || (lang === 'zh' ? '无' : 'none');
-    const mismatchExtra = (rec.mismatchDuringWindow || []).length
-      ? (lang === 'zh' ? ' · 切其他号免计：' : ' · non-family paused: ') + esc(rec.mismatchDuringWindow.map((x) => x.name).join('、'))
-      : '';
+  if (mq && mq.configured && (mq.status === 'limited' || mq.status === 'low')) {
+    const isLim = mq.status === 'limited';
+    banner.className = isLim ? 'callout show warn-box' : 'callout show amber-box';
+    const g = mq.gemini || {};
+    const tp = mq.thirdParty || {};
+    const parts = [];
+    if (g.weeklyPct !== null && g.weeklyPct !== undefined) {
+      parts.push('Gemini ' + (lang === 'zh' ? '周 ' : 'wk ') + g.weeklyPct + '%' + (g.weeklyResetInMs ? ' (' + fmtResetCountdown(g.weeklyResetInMs) + ')' : '') + (g.fiveHourPct !== null ? ' · 5h ' + g.fiveHourPct + '%' : ''));
+    }
+    if (tp.weeklyPct !== null && tp.weeklyPct !== undefined && (tp.weeklyPct <= 20 || (tp.fiveHourPct !== null && tp.fiveHourPct <= 20))) {
+      parts.push('3P ' + (lang === 'zh' ? '周 ' : 'wk ') + tp.weeklyPct + '%' + (tp.fiveHourPct !== null ? ' · 5h ' + tp.fiveHourPct + '%' : ''));
+    }
     banner.innerHTML = warnSvg +
-      '<div><span class="callout-strong">' + (lang === 'zh' ? '共享池对账异常：' : 'Unattributed drop: ') + '</span>' +
-      (lang === 'zh'
-        ? '减少 ' + rec.deltaCredits + ' Credits（约参考 ' + fmtUsd(rec.expectedUsdFromDrop) + '），仅上报 ' + fmtUsd(rec.reportedUsd) + ' · 离线：' + esc(offlineNames) + ' · 0 上报：' + esc(zeroOnlineNames)
-        : 'Dropped ' + rec.deltaCredits + ' credits vs ' + fmtUsd(rec.reportedUsd) + ' reported') +
-      mismatchExtra +
-      '</div>';
-  } else if (rec.hasSnapshots && rec.previous) {
-    const runwayEarly = Boolean(rec.runsOutBeforeReset);
-    banner.className = runwayEarly ? 'callout show amber-box' : 'callout show';
-    const runwayText = rec.dailyBurnCredits > 0 && rec.estimatedDaysLeft !== null
-      ? (lang === 'zh' ? ' · 日均 -' + rec.dailyBurnCredits + ' Credits，预计可撑 ' + rec.estimatedDaysLeft + ' 天' : ' · ~' + rec.estimatedDaysLeft + 'd left')
-      : '';
-    banner.innerHTML = (runwayEarly ? warnSvg : okSvg) +
-      '<div class="mono" style="font-size:11.5px"><span class="callout-strong" style="font-family:var(--font-sans)">' + (lang === 'zh' ? (runwayEarly ? '续航提醒' : '共享池已对账') : 'Pool reconciled') + '</span> · ' +
-      (lang === 'zh'
-        ? '余额 ' + rec.latest.balance + ' Credits (' + (rec.deltaCredits >= 0 ? '-' + rec.deltaCredits : '+' + Math.abs(rec.deltaCredits)) + ' · 同窗参考 ' + fmtUsd(rec.reportedUsd) + ')' + runwayText
-        : 'Balance ' + rec.latest.balance + ' credits' + runwayText) +
-      '</div>';
+      '<div><span class="callout-strong">' +
+      (isLim
+        ? (lang === 'zh' ? '主号订阅额度已达上限：' : 'Master subscription limit reached: ')
+        : (lang === 'zh' ? '主号订阅额度偏低：' : 'Master subscription quota low: ')) +
+      '</span>' + esc(parts.join(' | ')) + '</div>';
   } else {
     banner.className = 'callout';
+    banner.innerHTML = '';
   }
 
   // Proportional Share Ribbon
@@ -3349,7 +3513,6 @@ async function loadAdmin() {
   updateAdminHeaderTitle();
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
-  document.getElementById('setPoolTotalCredits').value = data.settings.poolTotalCredits ?? 0;
   document.getElementById('setResetDay').value = data.settings.cycleResetDay ?? 1;
   document.getElementById('setWarnPct').value = data.settings.warnPct ?? 80;
   document.getElementById('setOfflineHrs').value = data.settings.offlineAlertHours ?? 48;
@@ -3362,7 +3525,6 @@ async function loadAdmin() {
     tzSel.appendChild(opt);
   }
   tzSel.value = tzVal;
-  document.getElementById('setCreditsPerUsd').value = data.settings.creditsPerUsd ?? 100;
   document.getElementById('setPlanCost').value = data.settings.monthlyPlanCost || '';
   document.getElementById('setPlanCurrency').value = data.settings.monthlyPlanCurrency || 'USD';
   document.getElementById('setViewKey').value = data.settings.boardViewKey || '';
@@ -3527,17 +3689,62 @@ async function loadAdmin() {
     }).join('');
   }
 
-  // Credits snapshots
-  const snaps = data.snapshots || [];
-  const snapEl = document.getElementById('adminSnapshotsList');
-  if (!snaps.length) {
-    snapEl.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '暂无水位记录' : 'No snapshots yet') + '</div>';
-  } else {
-    snapEl.innerHTML = snaps.slice(0, 10).map((s) =>
-      '<div class="log-row"><div><strong class="mono">' + esc(s.balance) + ' Credits</strong>' + (s.note ? ' — ' + esc(s.note) : '') +
-      '<div style="font-size:11px;color:var(--muted)" class="mono">' + esc(new Date(s.recorded_at).toLocaleString()) + '</div></div>' +
-      '<button class="btn btn-sm btn-danger" data-del-snap="' + esc(s.id) + '">✕</button></div>'
-    ).join('');
+  // Master Subscription Quota panel
+  const mq = data.masterSubscriptionQuota || null;
+  const mqView = document.getElementById('adminMasterQuotaView');
+  const clearMqBtn = document.getElementById('clearMasterQuotaBtn');
+  if (clearMqBtn) clearMqBtn.style.display = mq && mq.configured ? 'inline-flex' : 'none';
+  if (mqView) {
+    if (!mq || !mq.configured) {
+      mqView.innerHTML =
+        '<div style="padding:12px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px dashed var(--hairline-strong);font-size:12px;color:var(--muted);margin-bottom:12px">' +
+          (lang === 'zh'
+            ? '尚未同步主号订阅额度。请使用下方命令行一键绑定主号，或手动填写当前 5h / 周剩余比例。'
+            : 'No master subscription quota synced yet. Bind your master account via CLI below or enter values manually.') +
+        '</div>';
+    } else {
+      const g = mq.gemini || {};
+      const tp = mq.thirdParty || {};
+      const gaugeCard = (title, pct, resetAt, resetMs) => {
+        const hasVal = pct !== null && pct !== undefined;
+        const cls = mqHealthCls(pct);
+        const cd = fmtResetCountdown(resetMs);
+        const resetTxt = cd
+          ? (lang === 'zh' ? cd + ' 后重置' : 'resets in ' + cd)
+          : (hasVal ? (lang === 'zh' ? '满额待触发' : 'Full / ready') : '—');
+        const tip = resetAt ? new Date(resetAt).toLocaleString() : '';
+        return '<div class="mq-gauge-card" title="' + esc(tip) + '">' +
+          '<div class="mq-gauge-head"><span>' + esc(title) + '</span><span class="mono">' + esc(resetTxt) + '</span></div>' +
+          '<div class="mq-gauge-val mono ' + cls + '">' + (hasVal ? esc(pct + '%') : '—') + '</div>' +
+          '<div class="mq-track" style="height:5px"><div class="mq-fill ' + cls + '" style="width:' + (hasVal ? Math.max(0, Math.min(100, Number(pct))) : 0) + '%"></div></div>' +
+        '</div>';
+      };
+      mqView.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;flex-wrap:wrap">' +
+          '<div style="display:flex;align-items:center;gap:6px">' +
+            (mq.planTier ? '<span class="mq-tier-pill">' + esc(mq.planTier) + '</span>' : '') +
+            (mq.accountLabel ? '<span class="mono" style="color:var(--ink);font-weight:500">' + esc(mq.accountLabel) + '</span>' : '') +
+          '</div>' +
+          '<span class="mono" style="font-size:11px;color:' + (mq.stale ? 'var(--warn)' : 'var(--muted)') + '">' +
+            esc((mq.source || 'sync') + ' · ' + fmtAgo(mq.observedAt || mq.updatedAt)) +
+          '</span>' +
+        '</div>' +
+        '<div class="mq-admin-grid">' +
+          gaugeCard('Gemini · 5h', g.fiveHourPct, g.fiveHourResetAt, g.fiveHourResetInMs) +
+          gaugeCard(lang === 'zh' ? 'Gemini · 每周' : 'Gemini · Weekly', g.weeklyPct, g.weeklyResetAt, g.weeklyResetInMs) +
+          gaugeCard('Claude / 3P · 5h', tp.fiveHourPct, tp.fiveHourResetAt, tp.fiveHourResetInMs) +
+          gaugeCard(lang === 'zh' ? 'Claude / 3P · 每周' : 'Claude / 3P · Weekly', tp.weeklyPct, tp.weeklyResetAt, tp.weeklyResetInMs) +
+        '</div>';
+      const tierEl = document.getElementById('mqTierInput');
+      if (tierEl && mq.planTier) tierEl.value = mq.planTier;
+      const lblEl = document.getElementById('mqLabelInput');
+      if (lblEl && mq.accountLabel) lblEl.value = mq.accountLabel;
+      const setN = (id, v) => { const el = document.getElementById(id); if (el) el.value = v !== null && v !== undefined ? String(v) : ''; };
+      setN('mqG5Input', g.fiveHourPct);
+      setN('mqGwInput', g.weeklyPct);
+      setN('mqTp5Input', tp.fiveHourPct);
+      setN('mqTpwInput', tp.weeklyPct);
+    }
   }
 
   // Integrity events
@@ -3603,10 +3810,10 @@ document.getElementById('adminTabs').addEventListener('click', (e) => {
   activateAdminTab(btn.getAttribute('data-tab'));
 });
 
-document.getElementById('creditsPropBtn')?.addEventListener('click', () => {
-  pendingAdminTab = 'credits';
+document.getElementById('masterQuotaBtn')?.addEventListener('click', () => {
+  pendingAdminTab = 'master';
   document.getElementById('adminBtn').click();
-  if (adminKey) activateAdminTab('credits');
+  if (adminKey) activateAdminTab('master');
 });
 
 function toggleMemberExpand(id) {
@@ -3834,13 +4041,20 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   }
 });
 
-document.getElementById('adminSnapshotsList').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button[data-del-snap]');
-  if (!btn) return;
-  const id = btn.getAttribute('data-del-snap');
-  if (!confirm(lang === 'zh' ? '删除这条水位记录？' : 'Delete this snapshot?')) return;
+document.getElementById('copyMasterCmdBtn')?.addEventListener('click', async () => {
+  const txt = document.getElementById('masterCliCmd')?.textContent?.trim() || 'agy-family master bind';
+  try {
+    await copyText(txt);
+    showToast(lang === 'zh' ? '已复制命令，在主号电脑终端粘贴执行' : 'Command copied');
+  } catch {}
+});
+
+document.getElementById('clearMasterQuotaBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('clearMasterQuotaBtn');
+  if (!confirm(lang === 'zh' ? '清除已同步的主号订阅额度记录？' : 'Clear master subscription quota record?')) return;
   await withBtnLoading(btn, async () => {
-    await adminReq('/api/admin/credits/' + encodeURIComponent(id), { method: 'DELETE' });
+    await adminReq('/api/admin/master-quota', { method: 'DELETE' });
+    showToast(lang === 'zh' ? '已清除主号订阅额度记录' : 'Cleared');
     await loadAdmin();
     await fetchBoard({ silent: true });
   });
@@ -4273,12 +4487,6 @@ document.getElementById('adminKeyInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('adminLoginBtn').click();
 });
 
-document.getElementById('poolPresets')?.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-pool-preset]');
-  if (!btn) return;
-  document.getElementById('setPoolTotalCredits').value = btn.getAttribute('data-pool-preset') || '0';
-});
-
 document.getElementById('createMemberBtn').addEventListener('click', async () => {
   const btn = document.getElementById('createMemberBtn');
   const name = document.getElementById('newMemberName').value.trim();
@@ -4312,19 +4520,52 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
     }
   });
 });
-document.getElementById('recordCreditsBtn').addEventListener('click', async () => {
-  const btn = document.getElementById('recordCreditsBtn');
-  const balance = Number(document.getElementById('creditsBalance').value);
-  if (!Number.isFinite(balance)) return;
-  const note = document.getElementById('creditsNote').value.trim();
+document.getElementById('saveMasterQuotaBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('saveMasterQuotaBtn');
+  const msg = document.getElementById('masterQuotaMsg');
+  const readNum = (id) => {
+    const raw = (document.getElementById(id)?.value || '').trim();
+    if (raw === '') return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : undefined;
+  };
+  const body = {
+    planTier: document.getElementById('mqTierInput')?.value || 'Google AI Ultra',
+    accountLabel: (document.getElementById('mqLabelInput')?.value || '').trim(),
+    source: 'manual',
+    observedAt: Date.now(),
+  };
+  const g5 = readNum('mqG5Input');
+  const gw = readNum('mqGwInput');
+  const tp5 = readNum('mqTp5Input');
+  const tpw = readNum('mqTpwInput');
+  if (g5 !== undefined) body.gemini5hPct = g5;
+  if (gw !== undefined) body.geminiWeeklyPct = gw;
+  if (tp5 !== undefined) body.thirdParty5hPct = tp5;
+  if (tpw !== undefined) body.thirdPartyWeeklyPct = tpw;
+  if (g5 === undefined && gw === undefined && tp5 === undefined && tpw === undefined) {
+    if (msg) {
+      msg.style.color = 'var(--danger)';
+      msg.textContent = lang === 'zh' ? '请至少填写一项剩余百分比' : 'Enter at least one remaining %';
+    }
+    return;
+  }
   await withBtnLoading(btn, async () => {
-    await adminReq('/api/admin/credits', { method: 'POST', body: JSON.stringify({ balance, note }) });
-    document.getElementById('creditsBalance').value = '';
-    document.getElementById('creditsNote').value = '';
-    document.getElementById('creditsMsg').textContent = lang === 'zh' ? '已记录并完成对账' : 'Snapshot recorded';
-    showToast(lang === 'zh' ? '余额快照已记录' : 'Balance recorded');
-    await loadAdmin();
-    await fetchBoard({ silent: true });
+    try {
+      await adminReq('/api/admin/master-quota', { method: 'POST', body: JSON.stringify(body) });
+      if (msg) {
+        msg.style.color = 'var(--good)';
+        msg.textContent = lang === 'zh' ? '已更新主号订阅额度' : 'Master quota updated';
+      }
+      showToast(lang === 'zh' ? '主号订阅额度已更新' : 'Master quota updated');
+      await loadAdmin();
+      await fetchBoard({ silent: true });
+    } catch (e) {
+      if (msg) {
+        msg.style.color = 'var(--danger)';
+        msg.textContent = e.message;
+      }
+    }
   });
 });
 document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
@@ -4337,7 +4578,6 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
         method: 'PATCH',
         body: JSON.stringify({
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
-          poolTotalCredits: Math.max(0, Number(document.getElementById('setPoolTotalCredits').value) || 0),
           defaultDailyCapUsd: 0,
           defaultWeeklyCapUsd: 0,
           defaultCycleCapUsd: 0,
@@ -4345,7 +4585,6 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
           warnPct: Number(document.getElementById('setWarnPct').value),
           offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
           timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
-          creditsPerUsd: Number(document.getElementById('setCreditsPerUsd').value),
           monthlyPlanCost: Number(document.getElementById('setPlanCost').value) || 0,
           monthlyPlanCurrency: document.getElementById('setPlanCurrency').value || 'USD',
           boardViewKey: nextViewKey,

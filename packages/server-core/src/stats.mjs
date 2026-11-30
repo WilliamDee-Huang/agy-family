@@ -170,6 +170,193 @@ export function roundPct(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
 }
 
+const QUOTA_EPOCH_SENTINEL_MS = 86_400_000;
+
+export function normalizePlanTierLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const up = s.toUpperCase();
+  if (up === 'ULTRA' || up.includes('ULTRA')) return 'Google AI Ultra';
+  if (up === 'PRO' || up.includes('PRO')) return 'Google AI Pro';
+  if (up === 'FREE') return 'Free';
+  return s.slice(0, 40);
+}
+
+function parseQuotaPct(bucket, directPct) {
+  if (directPct !== undefined && directPct !== null && directPct !== '') {
+    const n = Number(directPct);
+    if (Number.isFinite(n)) return Math.round(Math.max(0, Math.min(100, n)) * 10) / 10;
+  }
+  if (!bucket || typeof bucket !== 'object' || bucket.disabled === true) return null;
+  if (bucket.remainingPct !== undefined && bucket.remainingPct !== null && bucket.remainingPct !== '') {
+    const n = Number(bucket.remainingPct);
+    if (Number.isFinite(n)) return Math.round(Math.max(0, Math.min(100, n)) * 10) / 10;
+  }
+  const frac = bucket.remainingFraction ?? bucket.remaining_fraction ?? bucket.remaining;
+  if (frac !== undefined && frac !== null && frac !== '') {
+    const f = Number(frac);
+    if (Number.isFinite(f)) {
+      const pct = f > 1 && f <= 100 ? f : f * 100;
+      return Math.round(Math.max(0, Math.min(100, pct)) * 10) / 10;
+    }
+  }
+  return null;
+}
+
+function parseQuotaResetAt(bucket, directReset) {
+  const raw = directReset ?? bucket?.resetAt ?? bucket?.reset_ts ?? bucket?.resetTime ?? bucket?.reset_time ?? null;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const ms = typeof raw === 'number' ? raw : Date.parse(String(raw));
+  if (!Number.isFinite(ms) || ms <= QUOTA_EPOCH_SENTINEL_MS) return null;
+  return Math.round(ms);
+}
+
+export function normalizeSubscriptionQuotaPayload(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object') return null;
+  const b = raw.buckets && typeof raw.buckets === 'object' ? raw.buckets : raw;
+  const g5Obj = b['gemini-5h'] || b.gemini5h || null;
+  const gwObj = b['gemini-weekly'] || b.geminiWeekly || null;
+  const tp5Obj = b['3p-5h'] || b.thirdParty5h || b.claude5h || null;
+  const tpwObj = b['3p-weekly'] || b.thirdPartyWeekly || b.claudeWeekly || null;
+
+  const gemini5hPct = parseQuotaPct(g5Obj, raw.gemini5hPct ?? raw.gemini_5h_pct);
+  const gemini5hResetAt = parseQuotaResetAt(g5Obj, raw.gemini5hResetAt ?? raw.gemini_5h_reset_at);
+  const geminiWeeklyPct = parseQuotaPct(gwObj, raw.geminiWeeklyPct ?? raw.gemini_weekly_pct);
+  const geminiWeeklyResetAt = parseQuotaResetAt(gwObj, raw.geminiWeeklyResetAt ?? raw.gemini_weekly_reset_at);
+  const thirdParty5hPct = parseQuotaPct(tp5Obj, raw.thirdParty5hPct ?? raw.third_party_5h_pct ?? raw.claude5hPct);
+  const thirdParty5hResetAt = parseQuotaResetAt(tp5Obj, raw.thirdParty5hResetAt ?? raw.third_party_5h_reset_at ?? raw.claude5hResetAt);
+  const thirdPartyWeeklyPct = parseQuotaPct(tpwObj, raw.thirdPartyWeeklyPct ?? raw.third_party_weekly_pct ?? raw.claudeWeeklyPct);
+  const thirdPartyWeeklyResetAt = parseQuotaResetAt(tpwObj, raw.thirdPartyWeeklyResetAt ?? raw.third_party_weekly_reset_at ?? raw.claudeWeeklyResetAt);
+
+  if (
+    gemini5hPct === null &&
+    geminiWeeklyPct === null &&
+    thirdParty5hPct === null &&
+    thirdPartyWeeklyPct === null
+  ) {
+    return null;
+  }
+
+  const rawObs = Number(raw.observedAt ?? raw.updatedAt ?? now);
+  const observedAt = Number.isFinite(rawObs) && rawObs > QUOTA_EPOCH_SENTINEL_MS ? Math.round(rawObs) : now;
+  const planTier = normalizePlanTierLabel(raw.planTier ?? raw.plan_tier ?? raw.tier ?? '');
+  const accountLabel = String(raw.accountLabel ?? raw.account_label ?? raw.maskedEmail ?? '').trim().slice(0, 48);
+  const source = String(raw.source || 'sync').trim().slice(0, 24) || 'sync';
+
+  return {
+    planTier,
+    accountLabel,
+    source,
+    observedAt,
+    gemini5hPct,
+    gemini5hResetAt,
+    geminiWeeklyPct,
+    geminiWeeklyResetAt,
+    thirdParty5hPct,
+    thirdParty5hResetAt,
+    thirdPartyWeeklyPct,
+    thirdPartyWeeklyResetAt,
+  };
+}
+
+function evalQuotaFamily(pct5hRaw, reset5hRaw, pctWkRaw, resetWkRaw, now) {
+  const wkNum = pctWkRaw !== null && pctWkRaw !== undefined ? Number(pctWkRaw) : null;
+  const h5Num = pct5hRaw !== null && pct5hRaw !== undefined ? Number(pct5hRaw) : null;
+  const wkResetAt = resetWkRaw && Number(resetWkRaw) > QUOTA_EPOCH_SENTINEL_MS ? Number(resetWkRaw) : null;
+  const h5ResetAt = reset5hRaw && Number(reset5hRaw) > QUOTA_EPOCH_SENTINEL_MS ? Number(reset5hRaw) : null;
+
+  const wkResetDue = Boolean(wkResetAt && wkResetAt <= now);
+  const weeklyPct = wkNum !== null && Number.isFinite(wkNum) ? (wkResetDue ? 100 : roundPct(wkNum)) : null;
+  const weeklyBlocking = weeklyPct !== null && weeklyPct <= 0.5 && !wkResetDue;
+
+  const h5ResetDue = Boolean(h5ResetAt && h5ResetAt <= now && !weeklyBlocking);
+  const fiveHourPct = h5Num !== null && Number.isFinite(h5Num) ? (h5ResetDue ? 100 : roundPct(h5Num)) : null;
+
+  let status = 'unknown';
+  if (weeklyBlocking || (weeklyPct !== null && weeklyPct <= 0.5) || (fiveHourPct !== null && fiveHourPct <= 0.5)) {
+    status = 'limited';
+  } else if ((weeklyPct !== null && weeklyPct <= 20) || (fiveHourPct !== null && fiveHourPct <= 20)) {
+    status = 'low';
+  } else if (weeklyPct !== null || fiveHourPct !== null) {
+    status = 'ok';
+  }
+
+  return {
+    status,
+    fiveHourPct,
+    fiveHourResetAt: h5ResetAt && h5ResetAt > now ? h5ResetAt : null,
+    fiveHourResetInMs: h5ResetAt && h5ResetAt > now ? h5ResetAt - now : null,
+    weeklyPct,
+    weeklyResetAt: wkResetAt && wkResetAt > now ? wkResetAt : null,
+    weeklyResetInMs: wkResetAt && wkResetAt > now ? wkResetAt - now : null,
+  };
+}
+
+export function evaluateSubscriptionQuotaRow(row, now = Date.now()) {
+  if (!row) {
+    return {
+      configured: false,
+      status: 'unconfigured',
+      planTier: '',
+      accountLabel: '',
+      source: '',
+      observedAt: null,
+      updatedAt: null,
+      stale: false,
+      gemini: evalQuotaFamily(null, null, null, null, now),
+      thirdParty: evalQuotaFamily(null, null, null, null, now),
+    };
+  }
+
+  const gemini = evalQuotaFamily(
+    row.gemini_5h_pct,
+    row.gemini_5h_reset_at,
+    row.gemini_weekly_pct,
+    row.gemini_weekly_reset_at,
+    now,
+  );
+  const thirdParty = evalQuotaFamily(
+    row.third_party_5h_pct,
+    row.third_party_5h_reset_at,
+    row.third_party_weekly_pct,
+    row.third_party_weekly_reset_at,
+    now,
+  );
+
+  const observedAt = Number(row.observed_at) || Number(row.updated_at) || null;
+  const updatedAt = Number(row.updated_at) || observedAt;
+  const stale = Boolean(observedAt && now - observedAt > 2 * HOUR_MS);
+
+  const statuses = [gemini.status, thirdParty.status];
+  let status = 'ok';
+  if (statuses.includes('limited')) status = 'limited';
+  else if (statuses.includes('low')) status = 'low';
+  else if (statuses.every((s) => s === 'unknown')) status = 'unknown';
+
+  return {
+    configured: true,
+    status,
+    memberId: row.member_id || null,
+    planTier: row.plan_tier || '',
+    accountLabel: row.account_label || '',
+    source: row.source || 'sync',
+    observedAt,
+    updatedAt,
+    stale,
+    gemini,
+    thirdParty,
+  };
+}
+
+export async function loadMasterSubscriptionQuota(db, now = Date.now()) {
+  try {
+    const row = await db.get('SELECT * FROM subscription_quotas WHERE scope = ?', ['master']);
+    return evaluateSubscriptionQuotaRow(row || null, now);
+  } catch {
+    return evaluateSubscriptionQuotaRow(null, now);
+  }
+}
+
 /**
  * Resolve per-member percentage quota allocation across active family members.
  * - Members with explicit `quota_pct > 0` keep their pinned percentage.
@@ -1193,6 +1380,7 @@ export async function buildBoardPayload(
     poolTotalCredits > 0 ? roundPct(((projectedCycleUsd * creditsPerUsd) / poolTotalCredits) * 100) : null;
 
   const creditsReconciliation = await computeCreditsReconciliation(db, membersRaw, settings, cycleInfo);
+  const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
 
   const estUsedCredits = Math.round(totalUsd * creditsPerUsd);
   const poolUsedPct = poolTotalCredits > 0 ? roundPct((estUsedCredits / poolTotalCredits) * 100) : null;
@@ -1313,6 +1501,7 @@ export async function buildBoardPayload(
     dailyTrend: dailyTrendList,
     modelBreakdown,
     creditsReconciliation,
+    masterSubscriptionQuota,
   };
 }
 

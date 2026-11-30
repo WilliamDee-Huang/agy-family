@@ -1245,6 +1245,138 @@ test('device & IP telemetry: admin sees full IP/platform/geo while public board 
   db.close();
 });
 
+test('master subscription quota: only manager or admin API updates master quota, auto-resets expired windows, and alerts when low', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const webhooks = [];
+  const mockFetch = async (url, opts) => {
+    webhooks.push({ url, body: JSON.parse(opts.body) });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  let now = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'mq-admin-key',
+    publicBaseUrl: 'https://master.example.com',
+    fetchFn: mockFetch,
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'mq-admin-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://master.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/master-test' },
+  });
+
+  const mgr = await (
+    await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Owner', role: 'manager' } })
+  ).json();
+  const mem = await (
+    await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Guest', role: 'member' } })
+  ).json();
+
+  // 1. Regular member sending subscriptionQuota MUST NOT overwrite master quota
+  const guestSync = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mem.token}` },
+      body: {
+        deviceId: 'guest_dev',
+        buckets: [],
+        subscriptionQuota: {
+          planTier: 'Free',
+          buckets: { 'gemini-5h': { remainingFraction: 0.1 }, 'gemini-weekly': { remainingFraction: 0.1 } },
+        },
+      },
+    })
+  ).json();
+  assert.equal(guestSync.masterQuotaUpdated, false);
+  assert.equal(guestSync.masterSubscriptionQuota.configured, false);
+
+  // 2. Manager (主号) sending subscriptionQuota updates master quota on board & admin overview
+  const mgrSync = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mgr.token}` },
+      body: {
+        deviceId: 'mgr_dev',
+        buckets: [],
+        subscriptionQuota: {
+          planTier: 'ULTRA',
+          accountLabel: 'ow***@gmail.com',
+          source: 'agy-bar',
+          observedAt: now - 60_000,
+          buckets: {
+            'gemini-5h': { remainingFraction: 0.8, resetTime: new Date(now + 2 * 3_600_000).toISOString() },
+            'gemini-weekly': { remainingFraction: 0.385, resetTime: new Date(now + 3 * 86_400_000).toISOString() },
+            '3p-5h': { remainingFraction: 1 },
+            '3p-weekly': { remainingFraction: 1 },
+          },
+        },
+      },
+    })
+  ).json();
+  assert.equal(mgrSync.masterQuotaUpdated, true);
+  assert.equal(mgrSync.masterSubscriptionQuota.configured, true);
+  assert.equal(mgrSync.masterSubscriptionQuota.planTier, 'Google AI Ultra');
+  assert.equal(mgrSync.masterSubscriptionQuota.gemini.fiveHourPct, 80);
+  assert.equal(mgrSync.masterSubscriptionQuota.gemini.weeklyPct, 38.5);
+  assert.equal(webhooks.length, 0);
+
+  const board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.configured, true);
+  assert.equal(board.masterSubscriptionQuota.planTier, 'Google AI Ultra');
+  assert.equal(board.masterSubscriptionQuota.gemini.fiveHourPct, 80);
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 38.5);
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 100);
+
+  // 3. Advancing past 5h reset auto-normalizes gemini-5h to 100% while keeping weekly at 38.5%
+  now += 3 * 3_600_000;
+  const boardAfterReset = await (await req('/api/board?period=today')).json();
+  assert.equal(boardAfterReset.masterSubscriptionQuota.gemini.fiveHourPct, 100);
+  assert.equal(boardAfterReset.masterSubscriptionQuota.gemini.weeklyPct, 38.5);
+
+  // 4. Admin direct endpoint (`POST /api/admin/master-quota`) supports headless master sync & triggers low-quota webhook when weekly <= 15%
+  const lowRes = await (
+    await req('/api/admin/master-quota', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: {
+        planTier: 'Google AI Ultra',
+        source: 'agy-bar-refresh',
+        gemini5hPct: 25,
+        geminiWeeklyPct: 12,
+        geminiWeeklyResetAt: now + 2 * 86_400_000,
+        thirdParty5hPct: 100,
+        thirdPartyWeeklyPct: 100,
+      },
+    })
+  ).json();
+  assert.equal(lowRes.ok, true);
+  assert.equal(lowRes.masterSubscriptionQuota.status, 'low');
+  assert.equal(lowRes.masterSubscriptionQuota.gemini.weeklyPct, 12);
+  assert.equal(webhooks.length, 1);
+  assert.ok(webhooks[0].body.content.text.includes('12%'));
+
+  // 5. HTML exposes Master Subscription Quota UI and DELETE clears it cleanly
+  const html = await (await req('/')).text();
+  assert.ok(html.includes('masterQuotaBtn'));
+  assert.ok(html.includes('pane-master'));
+
+  const clr = await (await req('/api/admin/master-quota', { method: 'DELETE', headers: adminHeaders })).json();
+  assert.equal(clr.masterSubscriptionQuota.configured, false);
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

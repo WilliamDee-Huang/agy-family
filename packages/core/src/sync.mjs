@@ -11,6 +11,7 @@ import {
   normalizeSha256Hex,
 } from './account.mjs';
 import { normalizeBaseUrl } from './invite.mjs';
+import { extractLocalSubscriptionQuota } from './quota.mjs';
 import { scanLocalUsage } from './scanner.mjs';
 
 export function deriveAnonymousDeviceId(seed) {
@@ -82,7 +83,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.3.1',
+  clientVersion = '0.4.0',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -151,6 +152,11 @@ export async function buildSyncPayload({
 
   const rawPlat = typeof process !== 'undefined' ? process.platform : '';
   const platformLabel = rawPlat === 'darwin' ? 'macOS' : rawPlat === 'win32' ? 'Windows' : rawPlat === 'linux' ? 'Linux' : '';
+  const subscriptionQuota = extractLocalSubscriptionQuota({
+    home,
+    expectedEmailHash: cleanExpected,
+    now,
+  });
 
   const payload = {
     schemaVersion: 1,
@@ -158,7 +164,7 @@ export async function buildSyncPayload({
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.3.1').slice(0, 24),
+      version: String(clientVersion || '0.4.0').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -172,6 +178,7 @@ export async function buildSyncPayload({
       attr.pausedByMismatch && diff.buckets.length === 0
         ? null
         : scan.odometer || { dbFiles: 0, allTimeSteps: 0, allTimeTokens: 0 },
+    ...(subscriptionQuota ? { subscriptionQuota } : {}),
     buckets: diff.buckets,
   };
 

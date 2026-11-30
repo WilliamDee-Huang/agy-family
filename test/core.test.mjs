@@ -14,8 +14,10 @@ import {
   detectLocalActiveAccountHash,
   encodeInviteUri,
   estimateUsageUsd,
+  extractLocalSubscriptionQuota,
   extractModelsDevRates,
   hashEmailSha256,
+  hashQuotaKeySha1,
   isKnownModelRate,
   lookupRates,
   maskEmailHint,
@@ -595,6 +597,88 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     try {
       convDb.close();
     } catch {}
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('extractLocalSubscriptionQuota: matches explicit master slot even when switched away and blocks mismatched personal accounts', () => {
+  const fakeHome = join(tmpdir(), `agy-family-mq-${Date.now()}`);
+  const barDir = join(fakeHome, '.gemini', 'config', 'agy-bar');
+  const barAcctsDir = join(barDir, 'accounts');
+  const geminiDir = join(fakeHome, '.gemini');
+  mkdirSync(barAcctsDir, { recursive: true });
+
+  const masterEmail = 'master.ultra@gmail.com';
+  const personalEmail = 'personal.free@gmail.com';
+  const masterKey = hashQuotaKeySha1(masterEmail);
+  const personalKey = hashQuotaKeySha1(personalEmail);
+  const masterSha256 = hashEmailSha256(masterEmail);
+
+  try {
+    writeFileSync(
+      join(barAcctsDir, 'index.json'),
+      JSON.stringify({
+        version: 1,
+        accounts: [
+          { id: 'a1', alias: 'master-ultra', maskedEmail: 'ma***@gmail.com', quotaKey: masterKey, tier: 'ULTRA' },
+          { id: 'a2', alias: 'personal-free', maskedEmail: 'pe***@gmail.com', quotaKey: personalKey, tier: 'FREE' },
+        ],
+      }),
+      'utf8',
+    );
+    writeFileSync(
+      join(barDir, 'quota-cache.json'),
+      JSON.stringify({
+        version: 2,
+        accountKey: personalKey,
+        updatedAt: Date.UTC(2026, 10, 30, 12, 0, 0),
+        accounts: {
+          [masterKey]: {
+            updatedAt: Date.UTC(2026, 10, 30, 11, 55, 0),
+            buckets: {
+              'gemini-5h': { remaining_fraction: 0.72, reset_time: '2026-11-30T16:00:00Z' },
+              'gemini-weekly': { remaining_fraction: 0.41, reset_time: '2026-12-03T07:00:00Z' },
+              '3p-5h': { remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+              '3p-weekly': { remaining_fraction: 0.95, reset_time: '2026-12-05T00:00:00Z' },
+            },
+          },
+          [personalKey]: {
+            updatedAt: Date.UTC(2026, 10, 30, 12, 0, 0),
+            buckets: {
+              'gemini-5h': { remaining_fraction: 0.05, reset_time: '2026-11-30T15:00:00Z' },
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+    writeFileSync(
+      join(geminiDir, 'jetski-standalone-oauth-token'),
+      JSON.stringify({ id_token_email: personalEmail }),
+      'utf8',
+    );
+
+    const blocked = extractLocalSubscriptionQuota({
+      home: fakeHome,
+      masterConfig: null,
+      expectedEmailHash: masterSha256,
+    });
+    assert.equal(blocked, null);
+
+    const explicit = extractLocalSubscriptionQuota({
+      home: fakeHome,
+      masterConfig: { alias: 'master-ultra', quotaKey: masterKey, maskedEmail: 'ma***@gmail.com', planTier: 'Google AI Ultra' },
+      expectedEmailHash: masterSha256,
+    });
+    assert.ok(explicit);
+    assert.equal(explicit.planTier, 'Google AI Ultra');
+    assert.equal(explicit.accountLabel, 'ma***@gmail.com');
+    assert.equal(explicit.isMasterExplicit, true);
+    assert.equal(explicit.buckets['gemini-5h'].remainingFraction, 0.72);
+    assert.equal(explicit.buckets['gemini-weekly'].remainingFraction, 0.41);
+    assert.equal(explicit.buckets['3p-5h'].resetTime, undefined);
+    assert.equal(explicit.buckets['3p-weekly'].remainingFraction, 0.95);
+  } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
