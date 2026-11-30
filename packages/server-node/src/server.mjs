@@ -51,6 +51,10 @@ export function startNodeServer({
         if (v === undefined) continue;
         headers.set(k, Array.isArray(v) ? v.join(', ') : v);
       }
+      if (!headers.has('cf-connecting-ip') && !headers.has('x-forwarded-for') && !headers.has('x-real-ip')) {
+        const rawAddr = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '').trim();
+        if (rawAddr) headers.set('x-real-ip', rawAddr);
+      }
 
       let body = undefined;
       if (req.method !== 'GET' && req.method !== 'HEAD') {

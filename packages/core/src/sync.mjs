@@ -82,7 +82,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.3.0',
+  clientVersion = '0.3.1',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -149,13 +149,17 @@ export async function buildSyncPayload({
       ? 'verified'
       : attr.accountStatus;
 
+  const rawPlat = typeof process !== 'undefined' ? process.platform : '';
+  const platformLabel = rawPlat === 'darwin' ? 'macOS' : rawPlat === 'win32' ? 'Windows' : rawPlat === 'linux' ? 'Linux' : '';
+
   const payload = {
     schemaVersion: 1,
     syncMode: useDelta ? 'delta' : 'full',
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.3.0').slice(0, 24),
+      version: String(clientVersion || '0.3.1').slice(0, 24),
+      ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
       emailHash: effectiveReportedHash,

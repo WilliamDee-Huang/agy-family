@@ -24,7 +24,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.3.0';
+export const SERVER_VERSION = '0.3.1';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -130,8 +130,47 @@ function extractClientIp(request) {
   if (cfIp) return cfIp.trim().slice(0, 64);
   const xff = request.headers.get('x-forwarded-for');
   if (xff) return xff.split(',')[0].trim().slice(0, 64);
+  const xri = request.headers.get('x-real-ip');
+  if (xri) return xri.trim().slice(0, 64);
   return 'local';
 }
+
+function extractClientGeo(request) {
+  const cf = request && typeof request === 'object' && request.cf && typeof request.cf === 'object' ? request.cf : null;
+  const country = String(cf?.country || request.headers.get('cf-ipcountry') || '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 8);
+  const city = String(cf?.city || '')
+    .trim()
+    .slice(0, 48);
+  return {
+    country: country && country !== 'XX' && country !== 'T1' ? country : '',
+    city,
+  };
+}
+
+function normalizeClientPlatform(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'darwin' || s === 'macos' || s === 'mac') return 'macOS';
+  if (s === 'win32' || s === 'windows' || s === 'win') return 'Windows';
+  if (s === 'linux') return 'Linux';
+  return '';
+}
+
+const UPSERT_MEMBER_DEVICE_SQL = `INSERT INTO member_devices
+  (member_id, device_id, platform, client_kind, client_version, last_ip, last_country, last_city, last_seen_at, first_seen_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT (member_id, device_id)
+ DO UPDATE SET
+   platform = CASE WHEN excluded.platform != '' THEN excluded.platform ELSE member_devices.platform END,
+   client_kind = excluded.client_kind,
+   client_version = CASE WHEN excluded.client_version != '' THEN excluded.client_version ELSE member_devices.client_version END,
+   last_ip = CASE WHEN excluded.last_ip != '' AND excluded.last_ip != 'local' THEN excluded.last_ip ELSE COALESCE(member_devices.last_ip, excluded.last_ip) END,
+   last_country = CASE WHEN excluded.last_country != '' THEN excluded.last_country ELSE member_devices.last_country END,
+   last_city = CASE WHEN excluded.last_city != '' THEN excluded.last_city ELSE member_devices.last_city END,
+   last_seen_at = excluded.last_seen_at`;
 
 async function readJsonBody(request, maxBytes = 512 * 1024) {
   const text = await request.text();
@@ -654,9 +693,27 @@ export function createApp({
 
         const clientKind = body.client?.kind === 'extension' ? 'extension' : 'cli';
         const clientVersion = String(body.client?.version || '').slice(0, 24);
+        const clientPlatform = normalizeClientPlatform(body.client?.platform);
+        const syncIp = extractClientIp(request);
+        const syncGeo = extractClientGeo(request);
         writeStmts.push({
           sql: 'UPDATE members SET last_seen_at = ?, last_client_kind = ?, last_client_version = ?, last_email_hash = COALESCE(?, last_email_hash), last_account_status = ? WHERE id = ?',
           params: [now, clientKind, clientVersion, reportedEmailHash, accountStatus, member.id],
+        });
+        writeStmts.push({
+          sql: UPSERT_MEMBER_DEVICE_SQL,
+          params: [
+            member.id,
+            deviceId,
+            clientPlatform,
+            clientKind,
+            clientVersion,
+            syncIp,
+            syncGeo.country,
+            syncGeo.city,
+            now,
+            now,
+          ],
         });
 
         await runBatchedWrites(db, writeStmts);
@@ -813,6 +870,31 @@ export function createApp({
             "SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
           );
           const resolvedQuotas = resolveFamilyQuotas((membersRows || []).filter((m) => m.active));
+          let deviceRows = [];
+          try {
+            deviceRows = await db.all(
+              'SELECT member_id, device_id, platform, client_kind, client_version, last_ip, last_country, last_city, last_seen_at, first_seen_at FROM member_devices ORDER BY last_seen_at DESC',
+            );
+          } catch {
+            deviceRows = [];
+          }
+          const devicesByMember = new Map();
+          for (const d of deviceRows || []) {
+            const list = devicesByMember.get(d.member_id) || [];
+            list.push({
+              deviceId: d.device_id,
+              platform: d.platform || '',
+              clientKind: d.client_kind || '',
+              clientVersion: d.client_version || '',
+              lastIp: d.last_ip || '',
+              lastCountry: d.last_country || '',
+              lastCity: d.last_city || '',
+              lastSeenAt: d.last_seen_at || null,
+              firstSeenAt: d.first_seen_at || null,
+            });
+            devicesByMember.set(d.member_id, list);
+          }
+
           const members = (membersRows || []).map((m) => {
             const q = resolvedQuotas.get(m.id);
             const { expected_email_hash, ...rest } = m;
@@ -822,6 +904,7 @@ export function createApp({
               account_status: expected_email_hash ? m.last_account_status || 'unknown' : 'unbound',
               effective_quota_pct: q ? q.quotaPct : 0,
               is_auto_quota: q ? q.isAutoQuota : m.quota_pct === null || m.quota_pct === undefined,
+              devices: devicesByMember.get(m.id) || [],
             };
           });
           const snapshots = await db.all(
@@ -1057,6 +1140,7 @@ export function createApp({
             await runBatchedWrites(db, [
               { sql: 'DELETE FROM usage_buckets WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM device_odometers WHERE member_id = ?', params: [id] },
+              { sql: 'DELETE FROM member_devices WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM integrity_events WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM members WHERE id = ?', params: [id] },
             ]);

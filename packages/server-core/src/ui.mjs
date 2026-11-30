@@ -593,6 +593,29 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-family: var(--font-mono);
     width: 100%;
   }
+  .admin-dev-list {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px dashed var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .admin-dev-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--body);
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: var(--canvas-soft);
+  }
+  .admin-dev-ip {
+    color: var(--ink);
+    font-weight: 500;
+  }
 
   .header-actions {
     display: flex;
@@ -1807,7 +1830,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.3.0 · MIT</span>
+    <span class="mono">agy-family v0.3.1 · MIT</span>
   </footer>
 </main>
 
@@ -2713,11 +2736,16 @@ async function loadMemberDetail(memberId) {
     ).join('');
 
     const devRows = (d.devices || []).length
-      ? '<div class="dev-list">' + d.devices.slice(0, 3).map((dev) => {
+      ? '<div class="dev-list">' + d.devices.slice(0, 4).map((dev) => {
           const shortId = '#' + String(dev.deviceId || '').slice(-4);
+          const plat = dev.platform ? ' · ' + dev.platform : '';
+          const net = dev.maskedIp
+            ? ' · ' + dev.maskedIp + (dev.country ? ' (' + dev.country + ')' : '')
+            : (dev.country ? ' · ' + dev.country : '');
+          const usage = (dev.tokens || 0) > 0 ? ' · ' + fmtPct(dev.sharePct || 0, dev.totalUsd) + ' (' + fmtTok(dev.tokens || 0) + ')' : '';
           return '<div class="dev-row mono">' +
-            '<span>' + esc(shortId) + ' · ' + fmtPct(dev.sharePct || 0, dev.totalUsd) + ' (' + fmtTok(dev.tokens || 0) + ')</span>' +
-            '<span style="color:var(--muted)">' + esc(fmtAgo(dev.lastUpdatedAt)) + '</span>' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(shortId + plat + net + usage) + '</span>' +
+            '<span style="color:var(--muted);flex-shrink:0">' + esc(fmtAgo(dev.lastUpdatedAt)) + '</span>' +
           '</div>';
         }).join('') + '</div>'
       : '';
@@ -2916,13 +2944,27 @@ function renderMemberRows(d) {
     if (hasPlanSplit && m.usedUsd > 0) subParts.push((lang === 'zh' ? '分摊 ' : 'split ') + fmtMoney(m.estPlanSplit, planCur));
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
+    const devMetaBits = [];
+    if (m.lastPlatform) devMetaBits.push(m.lastPlatform);
+    if (m.lastMaskedIp && m.lastMaskedIp !== 'local') {
+      devMetaBits.push(m.lastMaskedIp + (m.lastCountry ? ' (' + m.lastCountry + ')' : ''));
+    } else if (m.lastCountry) {
+      devMetaBits.push(m.lastCountry);
+    }
+    if ((m.deviceCount || 0) >= 2) {
+      devMetaBits.push(m.deviceCount + (lang === 'zh' ? ' 台设备' : ' dev'));
+    }
+    const devMetaHtml = devMetaBits.length
+      ? '<span class="mono" style="opacity:.86">· ' + esc(devMetaBits.join(' · ')) + '</span>'
+      : '';
+
     let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + '" data-member-id="' + esc(m.id) + '">' +
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
         '<div>' +
           '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + statusTag + integrityTag + '</div>' +
-          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span></div>' +
+          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + devMetaHtml + '</div>' +
         '</div>' +
       '</div></td>' +
       '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +
@@ -3420,6 +3462,30 @@ async function loadAdmin() {
             ? '已绑 ' + m.email_hint + '（填新邮箱更换，填 - 解绑，留空不变）'
             : 'Bound ' + m.email_hint + ' (new email to replace, "-" to unbind)')
         : (lang === 'zh' ? '如：alice@gmail.com（仅存 SHA-256 指纹）' : 'e.g. alice@gmail.com (SHA-256 only)');
+      const devs = Array.isArray(m.devices) ? m.devices : [];
+      const distinctIps = new Set(devs.map((dv) => dv.lastIp).filter((ip) => ip && ip !== 'local'));
+      const multiDevTag = devs.length >= 2
+        ? ' <span class="ntag ' + (distinctIps.size >= 2 ? 'ntag-warn' : 'ntag-gray') + '">' + devs.length + (lang === 'zh' ? ' 台设备' : ' dev') + (distinctIps.size >= 2 ? (lang === 'zh' ? ' · 多IP' : ' · multi-IP') : '') + '</span>'
+        : '';
+      const devListHtml = devs.length
+        ? '<div class="admin-dev-list">' + devs.map((dv) => {
+            const shortId = '#' + String(dv.deviceId || '').slice(-4);
+            const plat = dv.platform || (dv.clientKind === 'extension' ? 'IDE' : 'CLI');
+            const ver = dv.clientVersion ? ' v' + dv.clientVersion : '';
+            const geo = dv.lastCountry ? (dv.lastCity ? dv.lastCountry + ' · ' + dv.lastCity : dv.lastCountry) : '';
+            const ipTxt = dv.lastIp || '—';
+            return '<div class="admin-dev-row mono">' +
+              '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+                '<span style="color:var(--muted)">' + esc(shortId) + '</span> · ' +
+                esc(plat + ver) + ' · ' +
+                '<span class="admin-dev-ip">' + esc(ipTxt) + '</span>' +
+                (geo ? ' <span style="color:var(--muted)">(' + esc(geo) + ')</span>' : '') +
+              '</span>' +
+              '<span style="color:var(--muted);flex-shrink:0">' + esc(fmtAgo(dv.lastSeenAt)) + '</span>' +
+            '</div>';
+          }).join('') + '</div>'
+        : '';
+
       return '<div class="member-admin-card" data-mid="' + esc(m.id) + '">' +
         '<div class="member-admin-row">' +
           '<div style="display:flex;align-items:center;gap:9px">' +
@@ -3428,6 +3494,7 @@ async function loadAdmin() {
               (isMgr ? ' <span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
               acctAdminTag +
               verTag +
+              multiDevTag +
               (paused ? ' <span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
               '<div style="font-size:11px;color:var(--muted)" class="mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + '</div>' +
             '</div>' +
@@ -3439,6 +3506,7 @@ async function loadAdmin() {
             '<button class="btn btn-sm btn-danger" data-act="delete" data-id="' + esc(m.id) + '">' + esc(t('del')) + '</button>' +
           '</div>' +
         '</div>' +
+        devListHtml +
         '<div class="member-edit-form" id="edit-form-' + esc(m.id) + '">' +
           '<div class="row-2">' +
             '<div class="field"><label>' + esc(t('name')) + '</label><input data-f="name" value="' + esc(m.name) + '" /></div>' +

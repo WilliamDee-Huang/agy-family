@@ -312,7 +312,7 @@ async function runSync(context, statusBarItem, { interactive = false, fullSync =
       ? resolve(context.globalStorageUri.fsPath, '..', 'state.vscdb')
       : '';
     const sqlJsModule = reader.name === 'sql.js' ? await getSqlJsModule() : null;
-    const extVersion = context.extension?.packageJSON?.version || '0.3.0';
+    const extVersion = context.extension?.packageJSON?.version || '0.3.1';
 
     const { payload, scan, nextSyncedHashes, nextAccountLedger, detectedAccount, stats } = await buildSyncPayload({
       deviceId: getOrCreateDeviceId(context),

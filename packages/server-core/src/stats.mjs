@@ -148,6 +148,20 @@ export async function syncServerPricingCache(
   };
 }
 
+export function maskIpAddress(rawIp) {
+  const s = String(rawIp || '').trim();
+  if (!s || s === 'local' || s === '127.0.0.1' || s === '::1') return s ? 'local' : '';
+  if (s.includes('.')) {
+    const parts = s.split('.');
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.*.*`;
+  }
+  if (s.includes(':')) {
+    const parts = s.split(':').filter(Boolean);
+    if (parts.length >= 2) return `${parts[0]}:${parts[1]}:*:*`;
+  }
+  return '***';
+}
+
 export function roundUsd(n) {
   return Math.round((Number(n) || 0) * 10_000) / 10_000;
 }
@@ -1022,6 +1036,22 @@ export async function buildBoardPayload(
     integrityByMember.set(ev.member_id, (integrityByMember.get(ev.member_id) || 0) + 1);
   }
 
+  let knownDeviceRows = [];
+  try {
+    knownDeviceRows = await db.all(
+      'SELECT member_id, device_id, platform, last_ip, last_country, last_seen_at FROM member_devices ORDER BY last_seen_at DESC',
+    );
+  } catch {
+    knownDeviceRows = [];
+  }
+  const knownDevicesByMember = new Map();
+  for (const kd of knownDeviceRows || []) {
+    const entry = knownDevicesByMember.get(kd.member_id) || { ids: new Set(), latest: null };
+    if (kd.device_id) entry.ids.add(kd.device_id);
+    if (!entry.latest) entry.latest = kd;
+    knownDevicesByMember.set(kd.member_id, entry);
+  }
+
   totalUsd = roundUsd(totalUsd);
   cycleUsedUsd = roundUsd(cycleUsedUsd);
   totalCacheSavedUsd = roundUsd(totalCacheSavedUsd);
@@ -1069,6 +1099,13 @@ export async function buildBoardPayload(
       .sort((a, b) => b.usd - a.usd)
       .slice(0, 4);
 
+    const knownDev = knownDevicesByMember.get(raw.id) || null;
+    const mergedDeviceIds = new Set(agg.devices);
+    if (knownDev) {
+      for (const did of knownDev.ids) mergedDeviceIds.add(did);
+    }
+    const latestDev = knownDev?.latest || null;
+
     return {
       id: raw.id,
       name: raw.name,
@@ -1098,7 +1135,10 @@ export async function buildBoardPayload(
       capPct: capEval.pct,
       capStatus: capEval.status,
       sharePct,
-      deviceCount: agg.devices.size,
+      deviceCount: mergedDeviceIds.size,
+      lastPlatform: latestDev?.platform || '',
+      lastMaskedIp: maskIpAddress(latestDev?.last_ip || ''),
+      lastCountry: latestDev?.last_country || '',
       sources: {
         desktopUsd: roundUsd(agg.sources.desktop),
         cliUsd: roundUsd(agg.sources.cli),
@@ -1545,11 +1585,44 @@ export async function buildMemberDetailPayload(
     }))
     .sort((a, b) => b.usd - a.usd);
 
+  let knownDevices = [];
+  try {
+    knownDevices = await db.all(
+      'SELECT device_id, platform, client_kind, client_version, last_ip, last_country, last_seen_at FROM member_devices WHERE member_id = ? ORDER BY last_seen_at DESC',
+      [member.id],
+    );
+  } catch {
+    knownDevices = [];
+  }
+  const knownDeviceMap = new Map();
+  for (const kd of knownDevices || []) {
+    knownDeviceMap.set(kd.device_id, kd);
+    if (!deviceMap.has(kd.device_id)) {
+      deviceMap.set(kd.device_id, {
+        deviceId: kd.device_id,
+        desktopUsd: 0,
+        cliUsd: 0,
+        totalUsd: 0,
+        tokens: 0,
+        steps: 0,
+        lastUpdatedAt: Number(kd.last_seen_at) || 0,
+      });
+    }
+  }
+
   const devices = Array.from(deviceMap.values())
-    .map((d) => ({
-      ...d,
-      sharePct: periodUsd > 0 ? roundPct((d.totalUsd / periodUsd) * 100) : 0,
-    }))
+    .map((d) => {
+      const meta = knownDeviceMap.get(d.deviceId) || null;
+      return {
+        ...d,
+        platform: meta?.platform || '',
+        clientVersion: meta?.client_version || '',
+        maskedIp: maskIpAddress(meta?.last_ip || ''),
+        country: meta?.last_country || '',
+        lastUpdatedAt: Math.max(Number(d.lastUpdatedAt) || 0, Number(meta?.last_seen_at) || 0),
+        sharePct: periodUsd > 0 ? roundPct((d.totalUsd / periodUsd) * 100) : 0,
+      };
+    })
     .sort((a, b) => b.totalUsd - a.totalUsd || b.lastUpdatedAt - a.lastUpdatedAt);
   const srcTotal = sources.desktopUsd + sources.cliUsd;
   sources.desktopPct = srcTotal > 0 ? roundPct((sources.desktopUsd / srcTotal) * 100) : 0;

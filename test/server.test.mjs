@@ -1127,6 +1127,124 @@ test('Custom date range & yesterday window: filters both lower and upper bounds 
   db.close();
 });
 
+test('device & IP telemetry: admin sees full IP/platform/geo while public board strictly masks IPs', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 10, 30, 8, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'dev-ip-key',
+    publicBaseUrl: 'https://devip.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'dev-ip-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://devip.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const created = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'TeleUser', role: 'manager' },
+    })
+  ).json();
+
+  // Sync from Device 1 (macOS, IPv4, US) with usage buckets
+  const s1 = await req('/api/sync', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${created.token}`,
+      'CF-Connecting-IP': '203.0.113.42',
+      'cf-ipcountry': 'US',
+    },
+    body: {
+      deviceId: 'dev_macbook_abcd',
+      client: { kind: 'cli', version: '0.3.1', platform: 'macOS' },
+      buckets: [
+        {
+          hourMs: Date.UTC(2026, 10, 30, 7, 0, 0),
+          source: 'cli',
+          model: 'Gemini 4 Neon',
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          steps: 2,
+        },
+      ],
+    },
+  });
+  assert.equal(s1.status, 200);
+
+  // Sync heartbeat-only (0 buckets) from Device 2 (Windows, IPv6, JP)
+  const s2 = await req('/api/sync', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${created.token}`,
+      'CF-Connecting-IP': '2001:db8:85a3::8a2e:370:7334',
+      'cf-ipcountry': 'JP',
+    },
+    body: {
+      deviceId: 'dev_winpc_9876',
+      client: { kind: 'extension', version: '0.3.1', platform: 'win32' },
+      buckets: [],
+    },
+  });
+  assert.equal(s2.status, 200);
+
+  // 1. Admin overview exposes full connecting IP, normalized OS platform, and country for both devices
+  const overview = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  const adminMember = overview.members.find((m) => m.id === created.member.id);
+  assert.equal(adminMember.devices.length, 2);
+  const macDev = adminMember.devices.find((d) => d.deviceId === 'dev_macbook_abcd');
+  const winDev = adminMember.devices.find((d) => d.deviceId === 'dev_winpc_9876');
+  assert.equal(macDev.lastIp, '203.0.113.42');
+  assert.equal(macDev.lastCountry, 'US');
+  assert.equal(macDev.platform, 'macOS');
+  assert.equal(macDev.clientVersion, '0.3.1');
+  assert.equal(winDev.lastIp, '2001:db8:85a3::8a2e:370:7334');
+  assert.equal(winDev.lastCountry, 'JP');
+  assert.equal(winDev.platform, 'Windows');
+
+  // 2. Public /api/board shows masked IP + OS + deviceCount, NEVER raw IPs or raw device IDs
+  const board = await (await req('/api/board?period=today')).json();
+  const boardStr = JSON.stringify(board);
+  assert.equal(boardStr.includes('203.0.113.42'), false);
+  assert.equal(boardStr.includes('8a2e:370:7334'), false);
+  assert.equal(boardStr.includes('dev_macbook_abcd'), false);
+  const pubRow = board.members.find((m) => m.id === created.member.id);
+  assert.equal(pubRow.deviceCount, 2);
+  assert.ok(['macOS', 'Windows'].includes(pubRow.lastPlatform));
+  assert.ok(['203.0.*.*', '2001:db8:*:*'].includes(pubRow.lastMaskedIp));
+
+  // 3. Public /api/board/member/:id shows masked IPs and OS for both devices, NEVER raw full IPs
+  const detail = await (await req(`/api/board/member/${created.member.id}?period=today`)).json();
+  const detailStr = JSON.stringify(detail);
+  assert.equal(detailStr.includes('203.0.113.42'), false);
+  assert.equal(detailStr.includes('8a2e:370:7334'), false);
+  assert.equal(detail.devices.length, 2);
+  const pubMac = detail.devices.find((d) => d.deviceId === 'dev_macbook_abcd');
+  const pubWin = detail.devices.find((d) => d.deviceId === 'dev_winpc_9876');
+  assert.equal(pubMac.maskedIp, '203.0.*.*');
+  assert.equal(pubMac.country, 'US');
+  assert.equal(pubMac.platform, 'macOS');
+  assert.equal(pubWin.maskedIp, '2001:db8:*:*');
+  assert.equal(pubWin.country, 'JP');
+  assert.equal(pubWin.platform, 'Windows');
+
+  // 4. Deleting member cleans up member_devices rows
+  const delRes = await req(`/api/admin/members/${created.member.id}`, { method: 'DELETE', headers: adminHeaders });
+  assert.equal(delRes.status, 200);
+  const remainingDevs = await db.all('SELECT * FROM member_devices WHERE member_id = ?', [created.member.id]);
+  assert.equal(remainingDevs.length, 0);
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {
