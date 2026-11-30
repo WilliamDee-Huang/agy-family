@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "agy-family": "./packages/cli/bin/agy-family.mjs"
+    "agy-family": "packages/cli/bin/agy-family.mjs"
   },
   "files": [
     "packages/core/src/",
@@ -20,7 +20,7 @@
   "author": "xy-tuoren",
   "repository": {
     "type": "git",
-    "url": "https://github.com/xy-tuoren/agy-family.git"
+    "url": "git+https://github.com/xy-tuoren/agy-family.git"
   },
   "bugs": {
     "url": "https://github.com/xy-tuoren/agy-family/issues"

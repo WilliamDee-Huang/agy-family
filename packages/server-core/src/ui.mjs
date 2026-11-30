@@ -1524,21 +1524,21 @@ function renderGuideBody() {
   if (!el) return;
   if (lang === 'zh') {
     el.innerHTML =
-      '<div class="guide-card"><strong>一行命令接入（推荐 · IDE 与 CLI 同时生效）</strong>' +
-      '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">只需在终端运行家庭组管理员发来的 1 行接入命令（需要 Node.js ≥ 22.13），会自动安装轻量 CLI、配置后台定时同步，并在 <strong>Antigravity IDE 与 agy CLI 对话框里注册 <code>/family</code> 零 Token 指令</strong>：</div>' +
-      '<div class="code-block mono">curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."</div>' +
-      '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">安装后随时在 IDE 或 CLI 对话框输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗，且每轮对话结束自动后台增量同步）。</div></div>' +
+      '<div class="guide-card"><strong>一行命令接入（推荐 · Windows / macOS / Linux · IDE 与 CLI 通用）</strong>' +
+      '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">只需运行家庭组管理员发来的 1 行接入命令（需 Node.js ≥ 22.13），会自动安装轻量 CLI、开启后台心跳，并在 <strong>Antigravity IDE 与 agy CLI 对话框里注册 <code>/family</code> 零 Token 指令</strong>：</div>' +
+      '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
+      '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">装好后随时在 IDE 或 CLI 对话框输入 <code>/family</code>、<code>/family 7d</code>、<code>/family sync</code>、<code>/family audit</code>（0 Token 消耗，且每轮对话结束自动后台增量同步）。macOS / Linux 也支持 <code>curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "邀请码"</code>。</div></div>' +
       '<div class="guide-card"><strong>备选：桌面版 IDE 扩展（适合未安装 Node.js 的成员）</strong>' +
       '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.7">' +
       '<li>从 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a> 下载 <code>agy-family-*.vsix</code> 并拖入扩展面板；</li>' +
-      '<li>点击管理员发来的「一键拉起 IDE 链接」，或点状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
+      '<li>点击管理员发来的「IDE 扩展链接」，或点状态栏粘贴 <code>agyfam://join?d=...</code> 邀请码。</li>' +
       '</ol></div>' +
       '<div style="font-size:12px;color:var(--ink-3)">隐私边界：客户端仅只读扫描本机 SQLite 数值统计（小时桶/模型/Token），绝不上传 Prompt、代码、路径或 Google 凭据；随时可执行 <code>/family audit</code> 逐字节核验。</div>';
   } else {
     el.innerHTML =
-      '<div class="guide-card"><strong>One-Line Setup (Recommended · Works in Both IDE &amp; CLI)</strong>' +
+      '<div class="guide-card"><strong>One-Line Setup (Recommended · Windows / macOS / Linux · IDE &amp; CLI)</strong>' +
       '<div style="color:var(--ink-2);margin-top:6px;line-height:1.65">Paste the 1-line command from your family manager (requires Node.js ≥ 22.13). It installs the zero-dep CLI, enables background sync, and registers the zero-token <code>/family</code> slash command in both <strong>Antigravity IDE and agy CLI</strong>:</div>' +
-      '<div class="code-block mono">curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."</div>' +
+      '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
       '<div style="color:var(--ink-3);font-size:12px;margin-top:6px">Type <code>/family</code>, <code>/family 7d</code>, <code>/family sync</code>, or <code>/family audit</code> in chat anytime (0 tokens), with automatic background delta sync after every turn.</div></div>' +
       '<div class="guide-card"><strong>Optional: Desktop IDE Extension (No Node.js required)</strong>' +
       '<ol style="margin:8px 0 0 18px;color:var(--ink-2);line-height:1.7">' +
@@ -2084,7 +2084,7 @@ function showInvite(uri, name) {
   const ideLaunchUri = uri.startsWith('agyfam://join')
     ? 'vscode://agy-family.agy-family/join' + uri.slice('agyfam://join'.length)
     : uri;
-  const cliOneLiner = 'curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "' + uri + '"';
+  const cliOneLiner = 'npm i -g agy-family && agy-family join "' + uri + '" --daemon';
   const box = document.getElementById('newInviteOut');
   box.style.display = 'block';
   box.innerHTML =
