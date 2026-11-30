@@ -506,6 +506,54 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
     assert.equal(s4.payload.buckets[0].inputTokens, 150_000);
     assert.equal(s4.payload.buckets[0].outputTokens, 15_000);
     assert.equal(s4.payload.buckets[0].steps, 2);
+
+    // 5. Unified CLI also reads Antigravity 2.0 Desktop `app_storage.json` (`agy.onboarding.lastLoginUsername`) directly!
+    // When Desktop IDE is on `alice.family@gmail.com` AND CLI is switched to `work@company.io`,
+    // Desktop family buckets sync while CLI non-family buckets stay excluded!
+    const desktopConvDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
+    const appStorageDir = join(fakeHome, 'Library', 'Application Support', 'Antigravity');
+    mkdirSync(desktopConvDir, { recursive: true });
+    mkdirSync(appStorageDir, { recursive: true });
+    writeFileSync(
+      join(appStorageDir, 'app_storage.json'),
+      JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'Alice.Family@Gmail.com' }),
+      'utf8',
+    );
+    writeFileSync(tokFile, JSON.stringify({ id_token_email: 'work@company.io' }), 'utf8');
+
+    const deskDb = new DatabaseSync(join(desktopConvDir, 'desk-conv.db'));
+    deskDb.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+    deskDb
+      .prepare('INSERT INTO steps (step_type, status, metadata) VALUES (?, ?, ?)')
+      .run(
+        15,
+        3,
+        makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 45, 0), modelEnum: 1535, input: 80_000, output: 8_000, cacheRead: 0 }),
+      );
+    deskDb.close();
+    ins.run(
+      15,
+      3,
+      makeStepMetadata({ tsMs: Date.UTC(2026, 10, 29, 10, 46, 0), modelEnum: 1535, input: 90_000, output: 9_000, cacheRead: 0 }),
+    );
+
+    const dualDet = await detectLocalActiveAccountHash({ home: fakeHome, clientKind: 'cli', platform: 'darwin', now });
+    assert.equal(dualDet.bySource.desktop, familyHash);
+    assert.equal(dualDet.bySource.cli, otherHash);
+
+    const s5 = await buildSyncPayload({
+      deviceId: 'acct_dev',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      syncedHashes: s4.nextSyncedHashes,
+      accountLedger: s4.nextAccountLedger,
+      now,
+    });
+    assert.equal(s5.payload.buckets.length, 1);
+    assert.equal(s5.payload.buckets[0].source, 'desktop');
+    assert.equal(s5.payload.buckets[0].inputTokens, 80_000);
+    assert.equal(s5.payload.account.emailHash, familyHash);
   } finally {
     try {
       convDb.close();

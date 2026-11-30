@@ -9,7 +9,7 @@
 //    so even switching accounts mid-hour never pollutes family group usage or share percentages.
 
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { estimateUsageUsd } from './pricing.mjs';
@@ -133,6 +133,22 @@ function readActiveAccountCache(home, now) {
   }
 }
 
+export function defaultDesktopAppStoragePaths({
+  home = homedir(),
+  platform = process.platform,
+  env = process.env,
+} = {}) {
+  if (platform === 'darwin') {
+    return [join(home, 'Library', 'Application Support', 'Antigravity', 'app_storage.json')];
+  }
+  if (platform === 'win32') {
+    const appData = env.APPDATA || join(home, 'AppData', 'Roaming');
+    return [join(appData, 'Antigravity', 'app_storage.json')];
+  }
+  const xdg = env.XDG_CONFIG_HOME || join(home, '.config');
+  return [join(xdg, 'Antigravity', 'app_storage.json')];
+}
+
 export function defaultIdeStateDbPaths({ home = homedir(), platform = process.platform, env = process.env } = {}) {
   if (platform === 'darwin') {
     return [join(home, 'Library', 'Application Support', 'Antigravity', 'User', 'globalStorage', 'state.vscdb')];
@@ -145,9 +161,36 @@ export function defaultIdeStateDbPaths({ home = homedir(), platform = process.pl
   return [join(xdg, 'Antigravity', 'User', 'globalStorage', 'state.vscdb')];
 }
 
+function safeMtimeMs(filePath) {
+  try {
+    return statSync(filePath).mtimeMs || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readEmailFromDesktopAppStorage(filePath) {
+  if (!filePath || !existsSync(filePath)) return { email: '', mtimeMs: 0 };
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return { email: '', mtimeMs: 0 };
+    const email = normalizeEmail(
+      parsed['agy.onboarding.lastLoginUsername'] ||
+        parsed['agy.auth.email'] ||
+        parsed.email ||
+        parsed.userEmail ||
+        parsed.account?.email ||
+        '',
+    );
+    return { email, mtimeMs: email ? safeMtimeMs(filePath) : 0 };
+  } catch {
+    return { email: '', mtimeMs: 0 };
+  }
+}
+
 function readEmailFromCliTokenFile(home) {
   const tokPath = join(home, '.gemini', 'jetski-standalone-oauth-token');
-  if (!existsSync(tokPath)) return '';
+  if (!existsSync(tokPath)) return { email: '', mtimeMs: 0 };
   try {
     let raw = readFileSync(tokPath, 'utf8').trim();
     const prefix = 'go-keyring-base64:';
@@ -155,13 +198,13 @@ function readEmailFromCliTokenFile(home) {
       raw = Buffer.from(raw.slice(prefix.length), 'base64').toString('utf8').trim();
     }
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return '';
-    return (
+    if (!parsed || typeof parsed !== 'object') return { email: '', mtimeMs: 0 };
+    const email =
       normalizeEmail(parsed.id_token_email || parsed.email || parsed.token?.email || '') ||
-      decodeJwtEmailUnsafe(parsed.id_token || parsed.token?.id_token || '')
-    );
+      decodeJwtEmailUnsafe(parsed.id_token || parsed.token?.id_token || '');
+    return { email, mtimeMs: email ? safeMtimeMs(tokPath) : 0 };
   } catch {
-    return '';
+    return { email: '', mtimeMs: 0 };
   }
 }
 
@@ -223,21 +266,42 @@ export async function detectLocalActiveAccountHash({
 
   let ideHash = '';
   let ideSource = '';
-  if (ideStateDbPath) {
+  let ideMtimeMs = 0;
+
+  // 1. Antigravity 2.0 Desktop App (`app_storage.json` -> `agy.onboarding.lastLoginUsername`) — directly readable by unified CLI!
+  for (const appStoragePath of defaultDesktopAppStoragePaths({ home, platform, env })) {
+    const res = readEmailFromDesktopAppStorage(appStoragePath);
+    const h = hashEmailSha256(res.email) || '';
+    if (h) {
+      ideHash = h;
+      ideSource = 'desktop-app-storage';
+      ideMtimeMs = res.mtimeMs;
+      break;
+    }
+  }
+
+  // 2. Fallback for Antigravity 1.x VS Code fork (`state.vscdb`)
+  if (!ideHash && ideStateDbPath) {
     ideHash = hashEmailSha256(await readEmailFromIdeStateDb(ideStateDbPath, sqlJsModule)) || '';
-    if (ideHash) ideSource = 'ide-state';
+    if (ideHash) {
+      ideSource = 'ide-state';
+      ideMtimeMs = safeMtimeMs(ideStateDbPath);
+    }
   }
   if (!ideHash) {
     for (const candidate of defaultIdeStateDbPaths({ home, platform, env })) {
       ideHash = hashEmailSha256(await readEmailFromIdeStateDb(candidate, sqlJsModule)) || '';
       if (ideHash) {
         ideSource = 'ide-state';
+        ideMtimeMs = safeMtimeMs(candidate);
         break;
       }
     }
   }
 
-  const cliHash = hashEmailSha256(readEmailFromCliTokenFile(home)) || '';
+  const cliInfo = readEmailFromCliTokenFile(home);
+  const cliHash = hashEmailSha256(cliInfo.email) || '';
+  const cliMtimeMs = cliInfo.mtimeMs;
   const cached = readActiveAccountCache(home, now);
 
   const resolvedDesktop = ideHash || cached.desktop || explicitHint || cliHash || cached.any || null;
@@ -261,6 +325,15 @@ export async function detectLocalActiveAccountHash({
     } else if (cached.any) {
       primaryHash = cached.any;
       primarySource = 'hook-cache';
+    }
+  } else if (cliHash && ideHash) {
+    // Unified CLI covers BOTH Desktop IDE and agy CLI: prefer whichever auth file was updated most recently
+    if (ideMtimeMs > cliMtimeMs) {
+      primaryHash = ideHash;
+      primarySource = ideSource;
+    } else {
+      primaryHash = cliHash;
+      primarySource = 'cli-token';
     }
   } else if (cliHash) {
     primaryHash = cliHash;

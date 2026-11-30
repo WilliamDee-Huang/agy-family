@@ -27,7 +27,7 @@ import {
   uninstallBackgroundDaemon,
 } from '../src/hook.mjs';
 
-const CLI_VERSION = '0.2.3';
+const CLI_VERSION = '0.2.4';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 
 function configBaseDir(home = homedir()) {
