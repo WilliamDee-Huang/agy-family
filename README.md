@@ -6,7 +6,7 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-![agy-family Transparent Family Usage Board Preview](./assets/dashboard-preview.png)
+![agy-family Transparent Family Usage Board Preview](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-preview.png)
 
 ---
 
@@ -90,13 +90,18 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ### Option 1: Unified CLI + Native `/family` Slash Command (Recommended)
 
-No `.vsix` or `git clone` needed. Paste the 1-line command copied from the Family Group Manager console (requires Node.js ≥ 22.13):
+Install via npm (macOS / Linux / Windows, Node.js ≥ 22.13):
+
+```sh
+npm i -g agy-family
+agy-family join "agyfam://join?d=..." --daemon
+```
+
+Or use the 1-line curl installer on macOS / Linux (no `git clone` needed):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
 ```
-
-*(Once published to npm, members can also run `npm i -g agy-family && agy-family join "agyfam://join?d=..." --daemon`.)*
 
 This installs the zero-dependency `agy-family` CLI, enables a background OS heartbeat, and registers a global **`/family` zero-token slash command** + **`Stop` auto-sync hook** inside both **Antigravity IDE** and **`agy` CLI**:
 - `/family` or `/family 7d` / `/family cycle` — view family leaderboard & personal cap progress inline (**0 tokens**)

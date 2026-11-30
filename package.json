@@ -17,9 +17,13 @@
     "README.zh-CN.md",
     "LICENSE"
   ],
+  "author": "xy-tuoren",
   "repository": {
     "type": "git",
     "url": "https://github.com/xy-tuoren/agy-family.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xy-tuoren/agy-family/issues"
   },
   "homepage": "https://github.com/xy-tuoren/agy-family#readme",
   "keywords": [

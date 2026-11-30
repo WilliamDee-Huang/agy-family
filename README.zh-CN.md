@@ -6,7 +6,7 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-![Antigravity 家庭组透明看板预览](./assets/dashboard-preview.png)
+![Antigravity 家庭组透明看板预览](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-preview.png)
 
 ---
 
@@ -94,13 +94,18 @@ AGY_FAMILY_ADMIN_KEY=my-secret npm run serve
 
 ### 方式 1：统一 CLI + 原生 `/family` 零 Token 指令（推荐 · 通吃 Antigravity IDE 与 `agy` CLI）
 
-无需下载 `.vsix`、无需 `git clone`，直接粘贴家庭组管理员从看板复制的 **1 行命令**（需 Node.js ≥ 22.13）：
+通过 npm 安装（Windows / macOS / Linux 全平台通用，需 Node.js ≥ 22.13）：
+
+```sh
+npm i -g agy-family
+agy-family join "agyfam://join?d=..." --daemon
+```
+
+或者在 macOS / Linux 上直接跑一行安装脚本（无需 `git clone`）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
 ```
-
-*(发布到 npm 后，也可直接 `npm i -g agy-family && agy-family join "agyfam://join?d=..." --daemon`。)*
 
 这 1 行会自动完成：**安装轻量全局命令 `agy-family` → 绑定邀请码 → 在 Antigravity IDE 与 `agy` CLI 全局注册 `/family` 指令与 `Stop` 自动同步 Hook → 开启系统后台定时心跳**。
 

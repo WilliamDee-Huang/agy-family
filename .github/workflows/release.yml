@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release-vsix:
@@ -73,14 +74,17 @@ jobs:
             echo "VSCE_PAT secret not set; skipping VS Code Marketplace publish."
           fi
 
-      - name: Publish CLI package to npm (optional)
+      - name: Publish CLI package to npm (optional, supports OIDC Trusted Publishing or NPM_TOKEN)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_OIDC_PUBLISH: ${{ vars.NPM_OIDC_PUBLISH }}
         run: |
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
+          if [ "$NPM_OIDC_PUBLISH" = "true" ]; then
+            npm publish --provenance --access public
+          elif [ -n "$NODE_AUTH_TOKEN" ]; then
             echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
-            npm publish --access public
+            npm publish --provenance --access public
             rm -f .npmrc
           else
-            echo "NPM_TOKEN secret not set; skipping npm publish."
+            echo "Neither NPM_OIDC_PUBLISH=true nor NPM_TOKEN is configured; skipping npm publish."
           fi
