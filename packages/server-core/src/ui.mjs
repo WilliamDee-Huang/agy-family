@@ -205,6 +205,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     gap: 1px;
   }
   .seg-group button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     border: none;
     background: transparent;
     color: var(--body);
@@ -215,12 +219,23 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     cursor: pointer;
     white-space: nowrap;
     line-height: 1.2;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
   }
   .seg-group button:hover { color: var(--ink); }
   .seg-group button.active {
     background: var(--surface-card);
     color: var(--ink);
     box-shadow: 0 0 0 1px var(--hairline);
+  }
+  .seg-group button.is-tab-loading::after {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1.5px solid var(--hairline-strong);
+    border-top-color: var(--primary);
+    animation: agf-spin 0.65s linear infinite;
+    flex-shrink: 0;
   }
 
   .header-actions {
@@ -879,7 +894,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     overflow-y: auto;
   }
   .tab-pane { display: none; }
-  .tab-pane.active { display: block; }
+  .tab-pane.active {
+    display: block;
+    animation: agf-pane-in 0.17s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 
   .modal-card {
     width: min(560px, 100%);
@@ -1062,6 +1080,163 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   }
   .toast.err .toast-dot { background: #f05277; }
 
+  /* Subtle Cursor-Style Loading & Tab Transition Animations */
+  .top-progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    z-index: 999;
+    pointer-events: none;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .top-progress.active { opacity: 1; }
+  .top-progress-bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 42%;
+    background: linear-gradient(90deg, transparent 0%, var(--primary) 45%, #ff864c 70%, transparent 100%);
+    transform: translateX(-110%);
+    animation: agf-progress-glide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .top-progress.finishing .top-progress-bar {
+    width: 100%;
+    animation: none;
+    transform: translateX(0);
+    background: var(--primary);
+    transition: transform 0.16s ease-out;
+  }
+  @keyframes agf-progress-glide {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(340%); }
+  }
+  @keyframes agf-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes agf-pane-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes agf-chart-pop {
+    from { opacity: 0.35; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .skel {
+    display: inline-block;
+    border-radius: 5px;
+    background: linear-gradient(90deg, var(--surface-strong) 25%, var(--canvas-soft) 50%, var(--surface-strong) 75%);
+    background-size: 240% 100%;
+    animation: agf-shimmer 1.35s ease-in-out infinite;
+    vertical-align: middle;
+  }
+  .shell.is-fetching .kpi-val,
+  .shell.is-fetching .kpi-sub,
+  .shell.is-fetching #memberRows,
+  .shell.is-fetching #hourlyChart,
+  .shell.is-fetching #modelList,
+  .shell.is-fetching #shareRibbon {
+    opacity: 0.56;
+    transition: opacity 0.14s ease;
+  }
+  .kpi-val, .kpi-sub, #memberRows, #hourlyChart, #modelList, #shareRibbon {
+    transition: opacity 0.18s ease;
+  }
+  .agf-reveal {
+    animation: agf-pane-in 0.19s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .svg-chart.chart-pop {
+    animation: agf-chart-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .panel-card { position: relative; }
+  .panel-load-line {
+    position: absolute;
+    top: 0;
+    left: 1px;
+    right: 1px;
+    height: 2px;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+  }
+  .shell.is-fetching .panel-load-line { opacity: 1; }
+  .panel-load-line::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 38%;
+    background: linear-gradient(90deg, transparent, var(--primary), transparent);
+    animation: agf-progress-glide 1.1s ease-in-out infinite;
+  }
+  .inline-spin {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.6px solid var(--hairline-strong);
+    border-top-color: var(--primary);
+    animation: agf-spin 0.65s linear infinite;
+    flex-shrink: 0;
+    vertical-align: -1.5px;
+  }
+  .btn.btn-loading {
+    pointer-events: none;
+    opacity: 0.84;
+  }
+  .btn.btn-loading::before {
+    content: "";
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.6px solid currentColor;
+    border-right-color: transparent;
+    animation: agf-spin 0.65s linear infinite;
+    flex-shrink: 0;
+  }
+  .admin-loading-box {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    min-height: 240px;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .admin-loading-box.show { display: flex; }
+  .admin-loading-box .inline-spin {
+    width: 18px;
+    height: 18px;
+    border-width: 2px;
+  }
+  .detail-skel-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 2px 0;
+  }
+  .detail-skel-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .top-progress-bar, .panel-load-line::after, .skel, .inline-spin,
+    .btn.btn-loading::before, .seg-group button.is-tab-loading::after,
+    .icon-refresh.spinning svg, .tab-pane.active, .agf-reveal, .svg-chart.chart-pop {
+      animation: none !important;
+    }
+  }
+
   @media (max-width: 1039px) {
     body { overflow: auto; }
     .topbar { height: auto; padding: 10px 14px; flex-wrap: wrap; }
@@ -1081,6 +1256,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 </style>
 </head>
 <body>
+<div class="top-progress" id="topProgress" aria-hidden="true"><div class="top-progress-bar"></div></div>
 <header class="topbar">
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">
@@ -1180,6 +1356,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   <!-- Row 2: Left Member Ledger + Right Telemetry Stack -->
   <section class="workspace-grid">
     <div class="panel-card">
+      <div class="panel-load-line" aria-hidden="true"></div>
       <div class="panel-head">
         <div class="panel-title-wrap">
           <h2 class="panel-h2" data-i18n="membersPanelTitle">家庭组成员配额与使用占比</h2>
@@ -1208,6 +1385,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
     <div class="telemetry-col">
       <div class="panel-card">
+        <div class="panel-load-line" aria-hidden="true"></div>
         <div class="panel-head">
           <h2 class="panel-h2" id="chartHeading" data-i18n="hourlyTitle">最近 24 小时用量占比节律</h2>
           <div class="seg-group" id="chartModeTabs">
@@ -1238,7 +1416,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.8 · MIT</span>
+    <span class="mono">agy-family v0.2.9 · MIT</span>
   </footer>
 </main>
 
@@ -1290,6 +1468,11 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
           <button class="btn btn-primary" id="adminLoginBtn" data-i18n="unlock">解锁控制台</button>
           <div id="adminAuthErr" class="msg-line" style="color:var(--danger)"></div>
         </div>
+      </div>
+
+      <div id="adminLoadingBox" class="admin-loading-box" role="status" aria-live="polite">
+        <span class="inline-spin" aria-hidden="true"></span>
+        <span id="adminLoadingText">正在加载家庭组管理数据...</span>
       </div>
 
       <div id="adminContent" class="settings-body" style="display:none">
@@ -1701,13 +1884,125 @@ function renderGuideBody() {
   }
 }
 
-async function fetchBoard() {
+let hasLoadedBoard = false;
+let boardReqSeq = 0;
+let detailReqSeq = 0;
+let topProgressDoneTimer = null;
+let fetchDimTimer = null;
+
+function setTopProgress(loading) {
+  const bar = document.getElementById('topProgress');
+  if (!bar) return;
+  if (topProgressDoneTimer) {
+    clearTimeout(topProgressDoneTimer);
+    topProgressDoneTimer = null;
+  }
+  if (loading) {
+    bar.classList.remove('finishing');
+    bar.classList.add('active');
+  } else {
+    bar.classList.add('finishing');
+    topProgressDoneTimer = setTimeout(() => {
+      bar.classList.remove('active', 'finishing');
+    }, 220);
+  }
+}
+
+function clearTabLoadingSpinners() {
+  document.querySelectorAll('.seg-group button.is-tab-loading').forEach((b) => b.classList.remove('is-tab-loading'));
+}
+
+async function withBtnLoading(btn, fn) {
+  if (!btn) return fn();
+  if (btn.classList.contains('btn-loading')) return;
+  btn.classList.add('btn-loading');
+  btn.setAttribute('aria-busy', 'true');
+  const prevDisabled = btn.disabled;
+  btn.disabled = true;
+  try {
+    return await fn();
+  } finally {
+    btn.classList.remove('btn-loading');
+    btn.removeAttribute('aria-busy');
+    btn.disabled = prevDisabled || btn.dataset.seatFull === '1';
+  }
+}
+
+function triggerReveal(el) {
+  if (!el) return;
+  el.classList.remove('agf-reveal');
+  void el.offsetWidth;
+  el.classList.add('agf-reveal');
+}
+
+function renderInitialSkeleton() {
+  const hero = document.getElementById('heroTotalUsd');
+  if (hero) hero.innerHTML = '<span class="skel" style="width:140px;height:26px"></span>';
+  const heroSub = document.getElementById('heroCapContext');
+  if (heroSub) heroSub.innerHTML = '<span class="skel" style="width:128px;height:12px"></span>';
+  const qMain = document.getElementById('kpiQuotaMain');
+  if (qMain) qMain.innerHTML = '<span class="skel" style="width:88px;height:22px;border-radius:999px"></span>';
+  const qSub = document.getElementById('kpiQuotaSub');
+  if (qSub) qSub.innerHTML = '<span class="skel" style="width:116px;height:12px"></span>';
+  const cVal = document.getElementById('kpiCacheVal');
+  if (cVal) cVal.innerHTML = '<span class="skel" style="width:78px;height:26px"></span>';
+  const cSub = document.getElementById('kpiCacheSub');
+  if (cSub) cSub.innerHTML = '<span class="skel" style="width:108px;height:12px"></span>';
+  const crVal = document.getElementById('kpiCreditsVal');
+  if (crVal) crVal.innerHTML = '<span class="skel" style="width:68px;height:26px"></span>';
+  const crSub = document.getElementById('kpiCreditsSub');
+  if (crSub) crSub.innerHTML = '<span class="skel" style="width:98px;height:12px"></span>';
+
+  const tbody = document.getElementById('memberRows');
+  if (tbody) {
+    tbody.innerHTML = [0, 1].map(() =>
+      '<tr>' +
+        '<td><div class="member-cell"><span class="skel" style="width:8px;height:8px;border-radius:50%"></span><div><div class="skel" style="width:110px;height:13px;margin-bottom:6px"></div><div class="skel" style="width:74px;height:10px"></div></div></div></td>' +
+        '<td><div class="meter-box"><div class="skel" style="width:100%;height:10px;margin-bottom:6px"></div><div class="skel" style="width:100%;height:5px;border-radius:999px"></div></div></td>' +
+        '<td class="r"><div class="skel" style="width:46px;height:14px;margin-bottom:5px"></div><div class="skel" style="width:64px;height:10px"></div></td>' +
+        '<td class="r"><div class="skel" style="width:60px;height:14px;margin-bottom:5px"></div><div class="skel" style="width:76px;height:10px"></div></td>' +
+        '<td><div class="skel" style="width:120px;height:13px;margin-bottom:5px"></div><div class="skel" style="width:54px;height:10px"></div></td>' +
+      '</tr>'
+    ).join('');
+  }
+  const ml = document.getElementById('modelList');
+  if (ml) {
+    ml.innerHTML = [86, 48].map((w) =>
+      '<div class="model-row">' +
+        '<div class="model-top"><span class="skel" style="width:124px;height:12px"></span><span class="skel" style="width:74px;height:12px"></span></div>' +
+        '<div class="model-bar-bg"><span class="skel" style="width:' + w + '%;height:5px;display:block"></span></div>' +
+      '</div>'
+    ).join('');
+  }
+}
+
+async function fetchBoard(opts) {
+  const triggerBtn = opts && opts.triggerBtn ? opts.triggerBtn : null;
+  const silent = Boolean(opts && opts.silent);
+  const seq = ++boardReqSeq;
   const rfBtn = document.getElementById('refreshBtn');
-  if (rfBtn) rfBtn.classList.add('spinning');
+  const shell = document.getElementById('app');
+
+  if (!silent) {
+    if (rfBtn) rfBtn.classList.add('spinning');
+    setTopProgress(true);
+    clearTabLoadingSpinners();
+    if (triggerBtn) triggerBtn.classList.add('is-tab-loading');
+    if (!hasLoadedBoard) {
+      renderInitialSkeleton();
+    } else if (shell) {
+      if (fetchDimTimer) clearTimeout(fetchDimTimer);
+      fetchDimTimer = setTimeout(() => {
+        if (seq === boardReqSeq) shell.classList.add('is-fetching');
+      }, 80);
+    }
+  }
+
   const qs = new URLSearchParams({ period });
   if (sourceFilter !== 'all') qs.set('source', sourceFilter);
   try {
     const res = await fetch('/api/board?' + qs.toString(), { headers: viewHeaders() });
+    if (seq !== boardReqSeq) return;
     if (res.status === 401 || res.status === 429) {
       const errJson = await res.json().catch(() => ({}));
       document.getElementById('app').innerHTML =
@@ -1724,13 +2019,29 @@ async function fetchBoard() {
       return;
     }
     const data = await res.json();
+    if (seq !== boardReqSeq) return;
+    const isTabOrManual = !silent && hasLoadedBoard;
+    hasLoadedBoard = true;
     lastBoardData = data;
     renderBoard(data);
+    if (isTabOrManual) {
+      triggerReveal(document.getElementById('memberRows'));
+      triggerReveal(document.getElementById('modelList'));
+    }
     if (expandedMemberId) {
       loadMemberDetail(expandedMemberId);
     }
   } finally {
-    if (rfBtn) setTimeout(() => rfBtn.classList.remove('spinning'), 260);
+    if (seq === boardReqSeq && !silent) {
+      if (fetchDimTimer) {
+        clearTimeout(fetchDimTimer);
+        fetchDimTimer = null;
+      }
+      if (shell) shell.classList.remove('is-fetching');
+      clearTabLoadingSpinners();
+      setTopProgress(false);
+      if (rfBtn) setTimeout(() => rfBtn.classList.remove('spinning'), 220);
+    }
   }
 }
 
@@ -1808,6 +2119,9 @@ function renderActivityChart(d) {
   });
 
   svg.innerHTML = parts.join('');
+  svg.classList.remove('chart-pop');
+  void svg.offsetWidth;
+  svg.classList.add('chart-pop');
   svg.onmousemove = (e) => {
     const g = e.target.closest('.h-bar-g');
     if (!g) return;
@@ -1825,12 +2139,23 @@ function renderActivityChart(d) {
 async function loadMemberDetail(memberId) {
   const box = document.getElementById('detail-cell-' + memberId);
   if (!box) return;
-  box.innerHTML = '<div style="font-size:12px;color:var(--muted)">' + (lang === 'zh' ? '加载明细中...' : 'Loading details...') + '</div>';
+  const seq = ++detailReqSeq;
+  box.innerHTML =
+    '<div class="detail-skel-wrap">' +
+      '<div class="detail-skel-head"><span class="inline-spin"></span><span>' + (lang === 'zh' ? '加载成员明细中...' : 'Loading member details...') + '</span></div>' +
+      '<div class="detail-grid">' +
+        '<div class="detail-col"><div class="skel" style="width:92px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:86%;height:12px"></div></div>' +
+        '<div class="detail-col"><div class="skel" style="width:108px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:34px"></div></div>' +
+        '<div class="detail-col"><div class="skel" style="width:88px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:74%;height:12px"></div></div>' +
+      '</div>' +
+    '</div>';
   const qs = new URLSearchParams({ period });
   try {
     const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders() });
+    if (seq !== detailReqSeq) return;
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
+    if (seq !== detailReqSeq) return;
     const caps = d.caps || {};
     const q = d.quota || {};
     const isPoolMode = q.quotaMode === 'pool';
@@ -1900,7 +2225,7 @@ async function loadMemberDetail(memberId) {
       : (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev');
 
     box.innerHTML =
-      '<div class="detail-grid">' +
+      '<div class="detail-grid agf-reveal">' +
         '<div class="detail-col"><h4>' + (lang === 'zh' ? '多窗口占比与缓存' : 'Window shares & cache') + '</h4>' +
           shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
           shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
@@ -2347,7 +2672,25 @@ function showInvite(uri, name) {
 }
 
 async function loadAdmin() {
-  const data = await adminReq('/api/admin/overview');
+  const authBox = document.getElementById('adminAuthBox');
+  const contentBox = document.getElementById('adminContent');
+  const loadBox = document.getElementById('adminLoadingBox');
+  const loadTxt = document.getElementById('adminLoadingText');
+  const showLoader = contentBox && contentBox.style.display === 'none';
+  if (showLoader && loadBox) {
+    if (loadTxt) loadTxt.textContent = lang === 'zh' ? '正在加载家庭组管理数据...' : 'Loading family console...';
+    if (authBox) authBox.style.display = 'none';
+    loadBox.classList.add('show');
+  }
+  let data;
+  try {
+    data = await adminReq('/api/admin/overview');
+  } catch (err) {
+    if (loadBox) loadBox.classList.remove('show');
+    if (showLoader && authBox) authBox.style.display = 'block';
+    throw err;
+  }
+  if (loadBox) loadBox.classList.remove('show');
   document.getElementById('adminAuthBox').style.display = 'none';
   document.getElementById('adminContent').style.display = 'block';
   document.getElementById('adminLockBtn').style.display = 'inline-flex';
@@ -2410,7 +2753,11 @@ async function loadAdmin() {
     }
   }
   const createBtn = document.getElementById('createMemberBtn');
-  if (createBtn) createBtn.disabled = adminMembersCache.length >= maxMembers;
+  if (createBtn) {
+    const isFull = adminMembersCache.length >= maxMembers;
+    createBtn.dataset.seatFull = isFull ? '1' : '0';
+    createBtn.disabled = isFull;
+  }
   const hasManager = adminMembersCache.some((m) => m.role === 'manager');
   const newRoleSel = document.getElementById('newMemberRole');
   if (newRoleSel && !hasManager) newRoleSel.value = 'manager';
@@ -2562,13 +2909,22 @@ document.getElementById('creditsPropBtn')?.addEventListener('click', () => {
   if (adminKey) activateAdminTab('credits');
 });
 
+function toggleMemberExpand(id) {
+  expandedMemberId = expandedMemberId === id ? null : id;
+  if (lastBoardData) {
+    renderMemberRows(lastBoardData);
+    if (expandedMemberId) loadMemberDetail(expandedMemberId);
+  } else {
+    fetchBoard();
+  }
+}
+
 document.getElementById('shareRibbon').addEventListener('click', (e) => {
   const seg = e.target.closest('.ribbon-seg');
   if (!seg) return;
   const id = seg.getAttribute('data-jump-member');
   if (!id) return;
-  expandedMemberId = expandedMemberId === id ? null : id;
-  fetchBoard();
+  toggleMemberExpand(id);
 });
 
 document.getElementById('memberRows').addEventListener('click', (e) => {
@@ -2576,8 +2932,7 @@ document.getElementById('memberRows').addEventListener('click', (e) => {
   if (!row) return;
   const id = row.getAttribute('data-member-id');
   if (!id) return;
-  expandedMemberId = expandedMemberId === id ? null : id;
-  fetchBoard();
+  toggleMemberExpand(id);
 });
 
 document.getElementById('adminMemberList').addEventListener('click', async (e) => {
@@ -2610,43 +2965,51 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
       quotaPct: numOrNull('quotaPct'),
     };
     if (emailInput !== '') patchBody.email = emailInput;
-    try {
-      await adminReq('/api/admin/members/' + encodeURIComponent(id), {
-        method: 'PATCH',
-        body: JSON.stringify(patchBody),
-      });
-      showToast(lang === 'zh' ? '已保存成员设置' : 'Member updated');
-      await loadAdmin();
-      await fetchBoard();
-    } catch (err) {
-      if (errSpan) errSpan.textContent = err.message;
-    }
+    await withBtnLoading(btn, async () => {
+      try {
+        await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          body: JSON.stringify(patchBody),
+        });
+        showToast(lang === 'zh' ? '已保存成员设置' : 'Member updated');
+        await loadAdmin();
+        await fetchBoard({ silent: true });
+      } catch (err) {
+        if (errSpan) errSpan.textContent = err.message;
+      }
+    });
     return;
   }
   if (act === 'toggle') {
     const isActive = btn.getAttribute('data-active') === '1';
-    await adminReq('/api/admin/members/' + encodeURIComponent(id), {
-      method: 'PATCH',
-      body: JSON.stringify({ active: !isActive }),
+    await withBtnLoading(btn, async () => {
+      await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify({ active: !isActive }),
+      });
+      showToast(lang === 'zh' ? (isActive ? '已停用成员' : '已恢复成员') : (isActive ? 'Member paused' : 'Member resumed'));
+      await loadAdmin();
+      await fetchBoard({ silent: true });
     });
-    showToast(lang === 'zh' ? (isActive ? '已停用成员' : '已恢复成员') : (isActive ? 'Member paused' : 'Member resumed'));
-    await loadAdmin();
-    await fetchBoard();
     return;
   }
   if (act === 'rotate') {
-    const res = await adminReq('/api/admin/members/' + encodeURIComponent(id) + '/rotate', { method: 'POST' });
-    showInvite(res.inviteUri, res.member.name);
-    document.getElementById('newInviteOut')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    showToast(lang === 'zh' ? '已重置专属接入命令，请复制发给成员' : 'Invite rotated');
+    await withBtnLoading(btn, async () => {
+      const res = await adminReq('/api/admin/members/' + encodeURIComponent(id) + '/rotate', { method: 'POST' });
+      showInvite(res.inviteUri, res.member.name);
+      document.getElementById('newInviteOut')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      showToast(lang === 'zh' ? '已重置专属接入命令，请复制发给成员' : 'Invite rotated');
+    });
     return;
   }
   if (act === 'delete') {
     if (!confirm(lang === 'zh' ? '确认移除该成员并清空其统计数据？' : 'Remove this member and their usage records?')) return;
-    await adminReq('/api/admin/members/' + encodeURIComponent(id), { method: 'DELETE' });
-    if (expandedMemberId === id) expandedMemberId = null;
-    await loadAdmin();
-    await fetchBoard();
+    await withBtnLoading(btn, async () => {
+      await adminReq('/api/admin/members/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (expandedMemberId === id) expandedMemberId = null;
+      await loadAdmin();
+      await fetchBoard({ silent: true });
+    });
   }
 });
 
@@ -2655,63 +3018,75 @@ document.getElementById('adminSnapshotsList').addEventListener('click', async (e
   if (!btn) return;
   const id = btn.getAttribute('data-del-snap');
   if (!confirm(lang === 'zh' ? '删除这条水位记录？' : 'Delete this snapshot?')) return;
-  await adminReq('/api/admin/credits/' + encodeURIComponent(id), { method: 'DELETE' });
-  await loadAdmin();
-  await fetchBoard();
+  await withBtnLoading(btn, async () => {
+    await adminReq('/api/admin/credits/' + encodeURIComponent(id), { method: 'DELETE' });
+    await loadAdmin();
+    await fetchBoard({ silent: true });
+  });
 });
 
 document.getElementById('adminIntegrityList').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-del-int]');
   if (!btn) return;
   const id = btn.getAttribute('data-del-int');
-  await adminReq('/api/admin/integrity/' + encodeURIComponent(id), { method: 'DELETE' });
-  await loadAdmin();
-  await fetchBoard();
+  await withBtnLoading(btn, async () => {
+    await adminReq('/api/admin/integrity/' + encodeURIComponent(id), { method: 'DELETE' });
+    await loadAdmin();
+    await fetchBoard({ silent: true });
+  });
 });
 
 document.getElementById('clearIntegrityBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('clearIntegrityBtn');
   if (!confirm(lang === 'zh' ? '清空全部防篡改审计记录？' : 'Clear all integrity audit events?')) return;
-  await adminReq('/api/admin/integrity/clear', { method: 'POST' });
-  await loadAdmin();
-  await fetchBoard();
+  await withBtnLoading(btn, async () => {
+    await adminReq('/api/admin/integrity/clear', { method: 'POST' });
+    await loadAdmin();
+    await fetchBoard({ silent: true });
+  });
 });
 
 document.getElementById('checkOfflineBtn').addEventListener('click', async () => {
-  const res = await adminReq('/api/admin/check-offline', { method: 'POST' });
-  const msg = document.getElementById('offlineCheckMsg');
-  if (!res.offlineCount) {
-    msg.style.color = 'var(--good)';
-    msg.textContent = lang === 'zh' ? '全员在线（均在 ' + res.thresholdHours + 'h 阈值内）' : 'All members online within ' + res.thresholdHours + 'h';
-  } else {
-    msg.style.color = 'var(--warn)';
-    const names = (res.offlineMembers || []).map((m) => m.name + '(' + m.offlineHours + 'h)').join('、');
-    msg.textContent = lang === 'zh'
-      ? '发现 ' + res.offlineCount + ' 人离线：' + names + (res.alertedMembers?.length ? '（已发送提醒）' : '（今日已提醒过）')
-      : res.offlineCount + ' offline: ' + names;
-  }
-  await loadAdmin();
+  const btn = document.getElementById('checkOfflineBtn');
+  await withBtnLoading(btn, async () => {
+    const res = await adminReq('/api/admin/check-offline', { method: 'POST' });
+    const msg = document.getElementById('offlineCheckMsg');
+    if (!res.offlineCount) {
+      msg.style.color = 'var(--good)';
+      msg.textContent = lang === 'zh' ? '全员在线（均在 ' + res.thresholdHours + 'h 阈值内）' : 'All members online within ' + res.thresholdHours + 'h';
+    } else {
+      msg.style.color = 'var(--warn)';
+      const names = (res.offlineMembers || []).map((m) => m.name + '(' + m.offlineHours + 'h)').join('、');
+      msg.textContent = lang === 'zh'
+        ? '发现 ' + res.offlineCount + ' 人离线：' + names + (res.alertedMembers?.length ? '（已发送提醒）' : '（今日已提醒过）')
+        : res.offlineCount + ' offline: ' + names;
+    }
+    await loadAdmin();
+  });
 });
 
 document.getElementById('refreshBtn')?.addEventListener('click', () => fetchBoard());
 
 document.querySelectorAll('#periodTabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const nextPeriod = btn.dataset.p;
     document.querySelectorAll('#periodTabs button').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    period = btn.dataset.p;
+    period = nextPeriod;
     if (!chartModeManual) {
       chartMode = period === 'today' ? 'hourly' : 'daily';
     }
-    fetchBoard();
+    fetchBoard({ triggerBtn: btn });
   });
 });
 
 document.querySelectorAll('#sourceFilter button').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const nextSrc = btn.getAttribute('data-src') || 'all';
     document.querySelectorAll('#sourceFilter button').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    sourceFilter = btn.getAttribute('data-src') || 'all';
-    fetchBoard();
+    sourceFilter = nextSrc;
+    fetchBoard({ triggerBtn: btn });
   });
 });
 
@@ -2736,26 +3111,31 @@ document.getElementById('memberTableHead')?.addEventListener('click', (e) => {
   }
   if (lastBoardData) {
     renderMemberRows(lastBoardData);
+    triggerReveal(document.getElementById('memberRows'));
     if (expandedMemberId) loadMemberDetail(expandedMemberId);
   }
 });
 
 document.getElementById('exportCsvBtn').addEventListener('click', async () => {
-  const qs = new URLSearchParams({ period });
-  if (sourceFilter !== 'all') qs.set('source', sourceFilter);
-  try {
-    const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders() });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const objUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objUrl;
-    a.download = 'agy-family-' + period + (sourceFilter !== 'all' ? '-' + sourceFilter : '') + '.csv';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(objUrl);
-  } catch {}
+  const btn = document.getElementById('exportCsvBtn');
+  await withBtnLoading(btn, async () => {
+    const qs = new URLSearchParams({ period });
+    if (sourceFilter !== 'all') qs.set('source', sourceFilter);
+    try {
+      const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders() });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = 'agy-family-' + period + (sourceFilter !== 'all' ? '-' + sourceFilter : '') + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(objUrl);
+      showToast(lang === 'zh' ? 'CSV 报表已导出' : 'CSV exported');
+    } catch {}
+  });
 });
 
 document.getElementById('guideBtn').addEventListener('click', () => {
@@ -2801,15 +3181,18 @@ document.getElementById('adminLockBtn').addEventListener('click', () => {
   updateAdminHeaderTitle();
 });
 document.getElementById('adminLoginBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('adminLoginBtn');
   adminKey = document.getElementById('adminKeyInput').value.trim();
   document.getElementById('adminAuthErr').textContent = '';
-  try {
-    await loadAdmin();
-    sessionStorage.setItem('agf_admin_key', adminKey);
-  } catch (e) {
-    adminKey = '';
-    document.getElementById('adminAuthErr').textContent = e.message;
-  }
+  await withBtnLoading(btn, async () => {
+    try {
+      await loadAdmin();
+      sessionStorage.setItem('agf_admin_key', adminKey);
+    } catch (e) {
+      adminKey = '';
+      document.getElementById('adminAuthErr').textContent = e.message;
+    }
+  });
 });
 document.getElementById('adminKeyInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('adminLoginBtn').click();
@@ -2822,6 +3205,7 @@ document.getElementById('poolPresets')?.addEventListener('click', (e) => {
 });
 
 document.getElementById('createMemberBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('createMemberBtn');
   const name = document.getElementById('newMemberName').value.trim();
   const errEl = document.getElementById('createMemberErr');
   if (errEl) errEl.textContent = '';
@@ -2829,106 +3213,116 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
   const rawQuota = document.getElementById('newQuotaPct').value.trim();
   const quotaPct = rawQuota === '' ? null : Number(rawQuota);
   const rawEmail = (document.getElementById('newMemberEmail')?.value || '').trim();
-  try {
-    const res = await adminReq('/api/admin/members', {
-      method: 'POST',
-      body: JSON.stringify({
-        name,
-        role: document.getElementById('newMemberRole').value,
-        color: document.getElementById('newMemberColor').value,
-        quotaPct,
-        ...(rawEmail ? { email: rawEmail } : {}),
-      }),
-    });
-    document.getElementById('newMemberName').value = '';
-    document.getElementById('newQuotaPct').value = '';
-    if (document.getElementById('newMemberEmail')) document.getElementById('newMemberEmail').value = '';
-    showInvite(res.inviteUri, res.member.name);
-    showToast(lang === 'zh' ? '成员已创建，点击按钮即可复制接入命令' : 'Member created');
-    await loadAdmin();
-    await fetchBoard();
-  } catch (e) {
-    if (errEl) errEl.textContent = e.message;
-  }
+  await withBtnLoading(btn, async () => {
+    try {
+      const res = await adminReq('/api/admin/members', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          role: document.getElementById('newMemberRole').value,
+          color: document.getElementById('newMemberColor').value,
+          quotaPct,
+          ...(rawEmail ? { email: rawEmail } : {}),
+        }),
+      });
+      document.getElementById('newMemberName').value = '';
+      document.getElementById('newQuotaPct').value = '';
+      if (document.getElementById('newMemberEmail')) document.getElementById('newMemberEmail').value = '';
+      showInvite(res.inviteUri, res.member.name);
+      showToast(lang === 'zh' ? '成员已创建，点击按钮即可复制接入命令' : 'Member created');
+      await loadAdmin();
+      await fetchBoard({ silent: true });
+    } catch (e) {
+      if (errEl) errEl.textContent = e.message;
+    }
+  });
 });
 document.getElementById('recordCreditsBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('recordCreditsBtn');
   const balance = Number(document.getElementById('creditsBalance').value);
   if (!Number.isFinite(balance)) return;
   const note = document.getElementById('creditsNote').value.trim();
-  await adminReq('/api/admin/credits', { method: 'POST', body: JSON.stringify({ balance, note }) });
-  document.getElementById('creditsBalance').value = '';
-  document.getElementById('creditsNote').value = '';
-  document.getElementById('creditsMsg').textContent = lang === 'zh' ? '已记录并完成对账' : 'Snapshot recorded';
-  await loadAdmin();
-  await fetchBoard();
+  await withBtnLoading(btn, async () => {
+    await adminReq('/api/admin/credits', { method: 'POST', body: JSON.stringify({ balance, note }) });
+    document.getElementById('creditsBalance').value = '';
+    document.getElementById('creditsNote').value = '';
+    document.getElementById('creditsMsg').textContent = lang === 'zh' ? '已记录并完成对账' : 'Snapshot recorded';
+    showToast(lang === 'zh' ? '余额快照已记录' : 'Balance recorded');
+    await loadAdmin();
+    await fetchBoard({ silent: true });
+  });
 });
 document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('saveSettingsBtn');
   const nextViewKey = document.getElementById('setViewKey').value.trim();
   const msg = document.getElementById('settingsMsg');
-  try {
-    await adminReq('/api/admin/settings', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        boardTitle: document.getElementById('setBoardTitle').value.trim(),
-        poolTotalCredits: Math.max(0, Number(document.getElementById('setPoolTotalCredits').value) || 0),
-        defaultDailyCapUsd: 0,
-        defaultWeeklyCapUsd: 0,
-        defaultCycleCapUsd: 0,
-        cycleResetDay: Number(document.getElementById('setResetDay').value),
-        warnPct: Number(document.getElementById('setWarnPct').value),
-        offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
-        timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
-        creditsPerUsd: Number(document.getElementById('setCreditsPerUsd').value),
-        monthlyPlanCost: Number(document.getElementById('setPlanCost').value) || 0,
-        monthlyPlanCurrency: document.getElementById('setPlanCurrency').value || 'USD',
-        boardViewKey: nextViewKey,
-        webhookType: document.getElementById('setWebhookType').value,
-        webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
-      }),
-    });
-    if (nextViewKey) {
-      urlKey = nextViewKey;
-      localStorage.setItem('agf_view_key', nextViewKey);
+  await withBtnLoading(btn, async () => {
+    try {
+      await adminReq('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          boardTitle: document.getElementById('setBoardTitle').value.trim(),
+          poolTotalCredits: Math.max(0, Number(document.getElementById('setPoolTotalCredits').value) || 0),
+          defaultDailyCapUsd: 0,
+          defaultWeeklyCapUsd: 0,
+          defaultCycleCapUsd: 0,
+          cycleResetDay: Number(document.getElementById('setResetDay').value),
+          warnPct: Number(document.getElementById('setWarnPct').value),
+          offlineAlertHours: Number(document.getElementById('setOfflineHrs').value),
+          timezoneOffsetMin: Number(document.getElementById('setTimezone').value),
+          creditsPerUsd: Number(document.getElementById('setCreditsPerUsd').value),
+          monthlyPlanCost: Number(document.getElementById('setPlanCost').value) || 0,
+          monthlyPlanCurrency: document.getElementById('setPlanCurrency').value || 'USD',
+          boardViewKey: nextViewKey,
+          webhookType: document.getElementById('setWebhookType').value,
+          webhookUrl: document.getElementById('setWebhookUrl').value.trim(),
+        }),
+      });
+      if (nextViewKey) {
+        urlKey = nextViewKey;
+        localStorage.setItem('agf_view_key', nextViewKey);
+      }
+      msg.style.color = 'var(--good)';
+      msg.textContent = lang === 'zh' ? '已保存' : 'Saved';
+      showToast(lang === 'zh' ? '配置已保存' : 'Settings saved');
+      await fetchBoard({ silent: true });
+    } catch (e) {
+      msg.style.color = 'var(--danger)';
+      msg.textContent = e.message;
     }
-    msg.style.color = 'var(--good)';
-    msg.textContent = lang === 'zh' ? '已保存' : 'Saved';
-    showToast(lang === 'zh' ? '配置已保存' : 'Settings saved');
-    await fetchBoard();
-  } catch (e) {
-    msg.style.color = 'var(--danger)';
-    msg.textContent = e.message;
-  }
+  });
 });
 document.getElementById('syncPricingBtn')?.addEventListener('click', async () => {
   const btn = document.getElementById('syncPricingBtn');
-  if (!btn) return;
-  btn.disabled = true;
-  try {
-    const res = await adminReq('/api/admin/pricing-sync', { method: 'POST', body: JSON.stringify({ source: 'auto' }) });
-    showToast(
-      lang === 'zh'
-        ? '已从 ' + res.source + ' 同步 ' + res.count + ' 个模型最新单价'
-        : 'Synced ' + res.count + ' model rates from ' + res.source,
-    );
-    await loadAdmin();
-    await fetchBoard();
-  } catch (e) {
-    showToast(e.message, 'err');
-  } finally {
-    btn.disabled = false;
-  }
+  await withBtnLoading(btn, async () => {
+    try {
+      const res = await adminReq('/api/admin/pricing-sync', { method: 'POST', body: JSON.stringify({ source: 'auto' }) });
+      showToast(
+        lang === 'zh'
+          ? '已从 ' + res.source + ' 同步 ' + res.count + ' 个模型最新单价'
+          : 'Synced ' + res.count + ' model rates from ' + res.source,
+      );
+      await loadAdmin();
+      await fetchBoard({ silent: true });
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  });
 });
 
 document.getElementById('testWebhookBtn').addEventListener('click', async () => {
-  const res = await adminReq('/api/admin/webhook-test', { method: 'POST' });
-  const msg = document.getElementById('settingsMsg');
-  msg.style.color = res.sent ? 'var(--good)' : 'var(--danger)';
-  msg.textContent = res.sent ? (lang === 'zh' ? '测试通知已发送' : 'Test alert sent') : (res.error || res.reason || 'Failed');
+  const btn = document.getElementById('testWebhookBtn');
+  await withBtnLoading(btn, async () => {
+    const res = await adminReq('/api/admin/webhook-test', { method: 'POST' });
+    const msg = document.getElementById('settingsMsg');
+    msg.style.color = res.sent ? 'var(--good)' : 'var(--danger)';
+    msg.textContent = res.sent ? (lang === 'zh' ? '测试通知已发送' : 'Test alert sent') : (res.error || res.reason || 'Failed');
+  });
 });
 
 applyI18n();
 fetchBoard();
-setInterval(fetchBoard, 60000);
+setInterval(() => fetchBoard({ silent: true }), 60000);
 </script>
 </body>
 </html>`;
