@@ -1028,6 +1028,39 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     border: 1px solid var(--hairline);
   }
   .msg-line { font-size: 12px; margin-top: 7px; min-height: 16px; }
+  .toast {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    transform: translate(-50%, -10px);
+    z-index: 220;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: var(--r-pill);
+    background: var(--ink);
+    color: var(--canvas);
+    border: 1px solid var(--hairline-strong);
+    font-size: 12.5px;
+    font-weight: 500;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+    white-space: nowrap;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  .toast-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #34b385;
+    flex-shrink: 0;
+  }
+  .toast.err .toast-dot { background: #f05277; }
 
   @media (max-width: 1039px) {
     body { overflow: auto; }
@@ -1419,6 +1452,8 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
   </div>
 </div>
 
+<div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-dot"></span><span id="toastText"></span></div>
+
 <script>
 const I18N = {
   zh: {
@@ -1575,19 +1610,45 @@ const fmtAgo = (ts) => {
   return lang === 'zh' ? d + ' 天前' : d + 'd ago';
 };
 
+let toastTimer = null;
+function showToast(message, kind = 'ok') {
+  const box = document.getElementById('toast');
+  const txt = document.getElementById('toastText');
+  if (!box || !txt) return;
+  txt.textContent = message;
+  box.className = 'toast show' + (kind === 'err' ? ' err' : '');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.classList.remove('show');
+  }, 2400);
+}
+
 async function copyText(str) {
   if (navigator.clipboard && window.isSecureContext) {
-    await navigator.clipboard.writeText(str);
-    return;
+    try {
+      await navigator.clipboard.writeText(str);
+      return true;
+    } catch {
+      // Fall through to legacy textarea selection copy.
+    }
   }
   const ta = document.createElement('textarea');
   ta.value = str;
+  ta.setAttribute('readonly', '');
   ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
   ta.style.opacity = '0';
   document.body.appendChild(ta);
+  ta.focus();
   ta.select();
-  document.execCommand('copy');
-  document.body.removeChild(ta);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } finally {
+    document.body.removeChild(ta);
+  }
+  if (!ok) throw new Error('Clipboard unavailable');
+  return true;
 }
 
 function updateAdminHeaderTitle() {
@@ -2229,14 +2290,41 @@ function showInvite(uri, name) {
       '<button class="btn btn-sm btn-primary" id="copyCliCmdBtn">' + esc(lang === 'zh' ? '复制一行接入命令 (IDE + CLI)' : 'Copy 1-line setup (IDE + CLI)') + '</button>' +
       '<button class="btn btn-sm" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
     '</div>';
-  document.getElementById('copyCliCmdBtn').addEventListener('click', async (ev) => {
-    try { await copyText(cliOneLiner); ev.currentTarget.textContent = t('copied'); }
-    catch { ev.currentTarget.textContent = 'Select & Copy'; }
-  });
-  document.getElementById('copyInviteBtn').addEventListener('click', async (ev) => {
-    try { await copyText(latestInviteUri); ev.currentTarget.textContent = t('copied'); }
-    catch { ev.currentTarget.textContent = 'Select & Copy'; }
-  });
+  const bindCopyBtn = (btnId, textToCopy, toastMsg) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    const origLabel = btn.textContent;
+    btn.addEventListener('click', async () => {
+      try {
+        await copyText(textToCopy);
+        btn.textContent = '✓ ' + t('copied');
+        showToast(toastMsg, 'ok');
+        setTimeout(() => {
+          if (btn.isConnected) btn.textContent = origLabel;
+        }, 2200);
+      } catch {
+        const uriEl = document.getElementById('inviteUriText');
+        if (uriEl && window.getSelection) {
+          const range = document.createRange();
+          range.selectNodeContents(uriEl);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        showToast(lang === 'zh' ? '已自动全选，请按 Cmd+C / Ctrl+C 复制' : 'Selected — press Cmd+C / Ctrl+C to copy', 'err');
+      }
+    });
+  };
+  bindCopyBtn(
+    'copyCliCmdBtn',
+    cliOneLiner,
+    lang === 'zh' ? '已复制一行接入命令到剪贴板' : 'Copied 1-line setup command',
+  );
+  bindCopyBtn(
+    'copyInviteBtn',
+    latestInviteUri,
+    lang === 'zh' ? '已复制专属邀请码到剪贴板' : 'Copied invite URI',
+  );
 }
 
 async function loadAdmin() {
@@ -2498,6 +2586,7 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
         method: 'PATCH',
         body: JSON.stringify(patchBody),
       });
+      showToast(lang === 'zh' ? '已保存成员设置' : 'Member updated');
       await loadAdmin();
       await fetchBoard();
     } catch (err) {
@@ -2511,6 +2600,7 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
       method: 'PATCH',
       body: JSON.stringify({ active: !isActive }),
     });
+    showToast(lang === 'zh' ? (isActive ? '已停用成员' : '已恢复成员') : (isActive ? 'Member paused' : 'Member resumed'));
     await loadAdmin();
     await fetchBoard();
     return;
@@ -2518,6 +2608,8 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
   if (act === 'rotate') {
     const res = await adminReq('/api/admin/members/' + encodeURIComponent(id) + '/rotate', { method: 'POST' });
     showInvite(res.inviteUri, res.member.name);
+    document.getElementById('newInviteOut')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    showToast(lang === 'zh' ? '已重置专属接入命令，请复制发给成员' : 'Invite rotated');
     return;
   }
   if (act === 'delete') {
@@ -2723,6 +2815,7 @@ document.getElementById('createMemberBtn').addEventListener('click', async () =>
     document.getElementById('newQuotaPct').value = '';
     if (document.getElementById('newMemberEmail')) document.getElementById('newMemberEmail').value = '';
     showInvite(res.inviteUri, res.member.name);
+    showToast(lang === 'zh' ? '成员已创建，点击按钮即可复制接入命令' : 'Member created');
     await loadAdmin();
     await fetchBoard();
   } catch (e) {
@@ -2770,6 +2863,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
     }
     msg.style.color = 'var(--good)';
     msg.textContent = lang === 'zh' ? '已保存' : 'Saved';
+    showToast(lang === 'zh' ? '配置已保存' : 'Settings saved');
     await fetchBoard();
   } catch (e) {
     msg.style.color = 'var(--danger)';
