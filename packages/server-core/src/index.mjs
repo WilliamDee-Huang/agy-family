@@ -20,10 +20,10 @@ import {
   roundUsd,
   syncServerPricingCache,
 } from './stats.mjs';
-import { renderDashboardHtml } from './ui.mjs';
+import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.2.10';
+export const SERVER_VERSION = '0.2.11';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -323,6 +323,18 @@ export function createApp({
       // Health check
       if (request.method === 'GET' && path === '/health') {
         return jsonRes({ ok: true, version: SERVER_VERSION, runtime, time: now });
+      }
+
+      // Favicon (SVG icon served at both /favicon.svg and /favicon.ico)
+      if (request.method === 'GET' && (path === '/favicon.svg' || path === '/favicon.ico')) {
+        return new Response(FAVICON_SVG, {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/svg+xml; charset=utf-8',
+            'Cache-Control': 'public, max-age=86400',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
       }
 
       // Public Transparent Dashboard UI

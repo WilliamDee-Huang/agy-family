@@ -6,7 +6,16 @@
 // - Signature AI-timeline pastel palette (#dfa88f, #9fc9a2, #9fbbe0, #c0a8dd, #c08532) scoped to telemetry visualizations
 // - Engineered to fit 1920x1080 (viewport ~940-1080px) in one single glanceable screen without page scrolling.
 
-export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } = {}) {
+export const FAVICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">' +
+  '<rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7.5" fill="#26251e" stroke="#454339" stroke-width="1.5"/>' +
+  '<path d="M9.2 22.8L16 8.2L22.8 22.8" stroke="#f7f7f4" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<circle cx="16" cy="20.4" r="2.7" fill="#f54e00"/>' +
+  '</svg>';
+
+const FAVICON_DATA_URI = 'data:image/svg+xml,' + encodeURIComponent(FAVICON_SVG);
+
+export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {}) {
   const safeTitle = String(boardTitle)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -18,7 +27,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${safeTitle} — agy-family</title>
+<title>${safeTitle}</title>
+<link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}" />
+<link rel="shortcut icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="apple-touch-icon" href="/favicon.svg" />
+<meta name="theme-color" content="#f7f7f4" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#171612" media="(prefers-color-scheme: dark)" />
 <style>
   :root {
     --primary: #f54e00;
@@ -128,22 +142,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
     width: 24px;
     height: 24px;
     border-radius: 6px;
-    background: var(--ink);
-    color: var(--canvas);
-    display: grid;
-    place-items: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    position: relative;
   }
-  .brand-mark::after {
-    content: "";
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--primary);
+  .brand-mark svg {
+    width: 24px;
+    height: 24px;
+    display: block;
   }
   .brand-title {
     font-size: 15px;
@@ -1486,11 +1493,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 <div class="top-progress" id="topProgress" aria-hidden="true"><div class="top-progress-bar"></div></div>
 <header class="topbar">
   <div class="brand-cluster">
-    <div class="brand-mark" aria-hidden="true">
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-        <path d="M3 11.5L8 3L13 11.5H3Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-      </svg>
-    </div>
+    <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
     <span class="sync-pill">
       <span class="sync-dot"></span>
@@ -1673,7 +1676,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity Family Board' } 
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.2.10 · MIT</span>
+    <span class="mono">agy-family v0.2.11 · MIT</span>
   </footer>
 </main>
 
@@ -2703,9 +2706,9 @@ function renderMemberRows(d) {
 }
 
 function renderBoard(d) {
-  const title = d.boardTitle || 'Antigravity Family Board';
+  const title = d.boardTitle || 'Antigravity 家庭组';
   document.getElementById('boardTitle').textContent = title;
-  document.title = title + ' — agy-family';
+  document.title = title;
   document.getElementById('updatedLine').textContent = new Date(d.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   const s = d.summary || {};

@@ -1088,6 +1088,19 @@ test('Custom date range & yesterday window: filters both lower and upper bounds 
   assert.equal(csvRes.status, 200);
   assert.match(csvRes.headers.get('content-disposition') || '', /agy-family-2026-11-27_2026-11-29\.csv/);
 
+  // 4. Clean title & SVG favicon served on /favicon.svg and /favicon.ico
+  const htmlRes = await req('/');
+  const html = await htmlRes.text();
+  assert.equal(htmlRes.status, 200);
+  assert.ok(html.includes('<title>Antigravity 家庭组</title>'));
+  assert.ok(html.includes('rel="icon" type="image/svg+xml"'));
+  const favSvg = await req('/favicon.svg');
+  assert.equal(favSvg.status, 200);
+  assert.match(favSvg.headers.get('content-type') || '', /image\/svg\+xml/);
+  assert.ok((await favSvg.text()).includes('#f54e00'));
+  const favIco = await req('/favicon.ico');
+  assert.equal(favIco.status, 200);
+
   db.close();
 });
 

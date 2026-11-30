@@ -88,7 +88,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
 ]);
 
 export const DEFAULT_SETTINGS = Object.freeze({
-  boardTitle: 'Antigravity Family Board',
+  boardTitle: 'Antigravity 家庭组',
   defaultDailyCapUsd: 10,
   defaultWeeklyCapUsd: 50,
   defaultCycleCapUsd: 150,

@@ -107,7 +107,7 @@ export function buildWranglerConfig({
   workerName = 'agy-family',
   databaseName = 'agy-family-db',
   databaseId = '',
-  boardTitle = 'Antigravity Family Board',
+  boardTitle = 'Antigravity 家庭组',
   defaultDailyCapUsd = 10,
   defaultWeeklyCapUsd = 50,
   defaultCycleCapUsd = 150,
@@ -127,7 +127,7 @@ export function buildWranglerConfig({
       },
     ],
     vars: {
-      BOARD_TITLE: String(boardTitle || 'Antigravity Family Board').trim(),
+      BOARD_TITLE: String(boardTitle || 'Antigravity 家庭组').trim(),
       DEFAULT_DAILY_CAP_USD: String(defaultDailyCapUsd),
       DEFAULT_WEEKLY_CAP_USD: String(defaultWeeklyCapUsd),
       DEFAULT_CYCLE_CAP_USD: String(defaultCycleCapUsd),
@@ -291,7 +291,7 @@ export async function deployToCloudflare({
   const finalDbName = String(
     databaseName || (existing.workerName === finalWorkerName ? existing.databaseName : '') || `${finalWorkerName}-db`,
   ).trim();
-  const finalTitle = String(boardTitle || existing.boardTitle || 'Antigravity Family Board').trim();
+  const finalTitle = String(boardTitle || existing.boardTitle || 'Antigravity 家庭组').trim();
 
   const explicitAdminKey = String(adminKey || '').trim();
   const reusedKey = !rotateKey && !explicitAdminKey && existing.adminKey && (!existing.workerName || existing.workerName === finalWorkerName);

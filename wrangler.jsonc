@@ -20,7 +20,7 @@
     }
   ],
   "vars": {
-    "BOARD_TITLE": "Antigravity Family Board",
+    "BOARD_TITLE": "Antigravity 家庭组",
     "DEFAULT_DAILY_CAP_USD": "10",
     "DEFAULT_WEEKLY_CAP_USD": "50",
     "DEFAULT_CYCLE_CAP_USD": "150"
