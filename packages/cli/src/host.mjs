@@ -401,6 +401,22 @@ export async function deployToCloudflare({
       log('5/5 Preserving existing AGY_FAMILY_ADMIN_KEY & syncing live models.dev pricing...');
     }
 
+    if (needSecretPut && !existing.url) {
+      try {
+        await adminApiRequest({
+          url: deployedUrl,
+          adminKey: finalAdminKey,
+          path: '/api/admin/settings',
+          method: 'PATCH',
+          body: { boardAccessMode: 'cli-only' },
+          fetchFn,
+          timeoutMs: 10_000,
+        });
+      } catch {
+        // Non-fatal: manager can switch access mode anytime in Admin Console.
+      }
+    }
+
     let pricingSync = null;
     try {
       pricingSync = await adminApiRequest({

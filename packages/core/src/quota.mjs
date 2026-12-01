@@ -1,22 +1,17 @@
-// Read-only local Antigravity subscription quota reader & master quota helper.
-// Reads ONLY numeric quota fractions, reset timestamps, and coarse plan tier labels
-// from local agy-bar / agy-family caches. NEVER reads or transmits OAuth credentials.
+// Standalone, zero-secret, zero-external-tool subscription quota capture & master sync for agy-family.
+// Captures official Antigravity CLI `statusLine` JSON payloads (plan_tier + 5h/weekly remaining_fraction & reset_time)
+// into `~/.config/agy-family/quota-cache.json`, chaining cleanly with any existing user statusLine command.
+// NEVER reads, stores, or transmits Google OAuth tokens or client secrets.
 
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { hashEmailSha256, maskEmailHint, normalizeEmail, normalizeSha256Hex } from './account.mjs';
 
 const EPOCH_SENTINEL_MS = 86_400_000;
-const AUTO_REFRESH_MIN_AGE_MS = 10 * 60 * 1000;
-
-export function hashQuotaKeySha1(email) {
-  const clean = normalizeEmail(email);
-  if (!clean) return '';
-  return createHash('sha1').update(clean).digest('hex').slice(0, 12);
-}
+const RESET_TOLERANCE_MS = 5_000;
+const MAX_CACHE_AGE_MS = 6 * 60 * 60 * 1000;
 
 export function normalizePlanTier(raw) {
   const s = String(raw || '').trim();
@@ -28,10 +23,6 @@ export function normalizePlanTier(raw) {
   return s.slice(0, 40);
 }
 
-export function agyBarDir(home = homedir()) {
-  return join(home, '.gemini', 'config', 'agy-bar');
-}
-
 export function masterConfigPath(home = homedir()) {
   return join(home, '.config', 'agy-family', 'master.json');
 }
@@ -40,20 +31,37 @@ export function localQuotaCachePath(home = homedir()) {
   return join(home, '.config', 'agy-family', 'quota-cache.json');
 }
 
+export function statusLineChainPath(home = homedir()) {
+  return join(home, '.config', 'agy-family', 'statusline-chain.json');
+}
+
+export function agyCliSettingsPath(home = homedir()) {
+  return join(home, '.gemini', 'antigravity-cli', 'settings.json');
+}
+
 function readJsonSafe(filePath) {
   if (!filePath || !existsSync(filePath)) return null;
   try {
-    return JSON.parse(readFileSync(filePath, 'utf8'));
+    return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     return null;
   }
 }
 
-function writePrivateJson(filePath, data) {
+function writeJsonAtomic(filePath, data, mode = 0o600) {
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode });
   try {
-    chmodSync(filePath, 0o600);
+    renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
+    throw err;
+  }
+  try {
+    chmodSync(filePath, mode);
   } catch {
     // Ignore on non-POSIX filesystems.
   }
@@ -66,93 +74,203 @@ export function readMasterConfig({ home = homedir() } = {}) {
 
 export function writeMasterConfig(data, { home = homedir() } = {}) {
   const fp = masterConfigPath(home);
-  writePrivateJson(fp, data);
+  writeJsonAtomic(fp, data, 0o600);
   return fp;
 }
 
 export function removeMasterConfig({ home = homedir() } = {}) {
   const fp = masterConfigPath(home);
-  if (!existsSync(fp)) return false;
-  rmSync(fp, { force: true });
-  return true;
+  const hadCfg = existsSync(fp);
+  if (hadCfg) rmSync(fp, { force: true });
+  const qFp = localQuotaCachePath(home);
+  if (existsSync(qFp)) rmSync(qFp, { force: true });
+  return hadCfg;
 }
 
-export function readAgyBarAccounts({ home = homedir() } = {}) {
-  const idx = readJsonSafe(join(agyBarDir(home), 'accounts', 'index.json'));
-  if (!idx || !Array.isArray(idx.accounts)) return [];
-  return idx.accounts
-    .filter((a) => a && typeof a === 'object')
-    .map((a) => ({
-      id: String(a.id || ''),
-      alias: String(a.alias || ''),
-      maskedEmail: String(a.maskedEmail || ''),
-      quotaKey: String(a.quotaKey || a.emailHash || ''),
-      tier: normalizePlanTier(a.tier || ''),
-      rawTier: String(a.tier || ''),
-      authStatus: String(a.authStatus || 'ok'),
-      lastRefreshedAt: Number(a.lastRefreshedAt) || null,
-    }));
-}
-
-export function readAgyBarQuotaCache({ home = homedir() } = {}) {
-  const raw = readJsonSafe(join(agyBarDir(home), 'quota-cache.json'));
+export function readLocalQuotaCache({ home = homedir() } = {}) {
+  const raw = readJsonSafe(localQuotaCachePath(home));
   return raw && typeof raw === 'object' ? raw : null;
 }
 
-function readLocalActiveEmailInMemory(home = homedir()) {
-  const tokPath = join(home, '.gemini', 'jetski-standalone-oauth-token');
-  if (!existsSync(tokPath)) return '';
-  try {
-    let raw = readFileSync(tokPath, 'utf8').trim();
-    const prefix = 'go-keyring-base64:';
-    if (raw.startsWith(prefix)) {
-      raw = Buffer.from(raw.slice(prefix.length), 'base64').toString('utf8').trim();
-    }
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return '';
-    const direct = normalizeEmail(parsed.id_token_email || parsed.email || parsed.token?.email || '');
-    if (direct) return direct;
-    const jwt = parsed.id_token || parsed.token?.id_token || '';
-    if (typeof jwt === 'string' && jwt.includes('.')) {
-      const parts = jwt.trim().split('.');
-      if (parts[1]) {
-        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-        return normalizeEmail(claims?.email || '');
-      }
-    }
-  } catch {
-    return '';
-  }
-  return '';
+export function writeLocalQuotaCache(cacheObj, { home = homedir() } = {}) {
+  const fp = localQuotaCachePath(home);
+  writeJsonAtomic(fp, cacheObj, 0o600);
+  return fp;
 }
 
-function normalizeBucketEntry(raw) {
+export function readLocalActiveEmailHint({ home = homedir(), platform = process.platform, env = process.env } = {}) {
+  const tokPath = join(home, '.gemini', 'jetski-standalone-oauth-token');
+  if (existsSync(tokPath)) {
+    try {
+      let raw = readFileSync(tokPath, 'utf8').trim();
+      const prefix = 'go-keyring-base64:';
+      if (raw.startsWith(prefix)) {
+        raw = Buffer.from(raw.slice(prefix.length), 'base64').toString('utf8').trim();
+      }
+      const parsed = JSON.parse(raw);
+      let email = normalizeEmail(parsed?.id_token_email || parsed?.email || parsed?.token?.email || '');
+      if (!email) {
+        const jwt = parsed?.id_token || parsed?.token?.id_token || '';
+        if (typeof jwt === 'string' && jwt.includes('.')) {
+          const p1 = jwt.trim().split('.')[1];
+          if (p1) {
+            const claims = JSON.parse(Buffer.from(p1, 'base64url').toString('utf8'));
+            email = normalizeEmail(claims?.email || '');
+          }
+        }
+      }
+      if (email) {
+        return { emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'cli-token' };
+      }
+    } catch {}
+  }
+
+  // Fallback: Antigravity 2.0 Desktop app_storage.json
+  const useEnvDirs = home === homedir() || env !== process.env;
+  const appStorageCandidates =
+    platform === 'darwin'
+      ? [join(home, 'Library', 'Application Support', 'Antigravity', 'app_storage.json')]
+      : platform === 'win32'
+        ? [
+            join((useEnvDirs && env.APPDATA) || join(home, 'AppData', 'Roaming'), 'Antigravity', 'app_storage.json'),
+            join((useEnvDirs && env.LOCALAPPDATA) || join(home, 'AppData', 'Local'), 'Antigravity', 'app_storage.json'),
+          ]
+        : [join((useEnvDirs && env.XDG_CONFIG_HOME) || join(home, '.config'), 'Antigravity', 'app_storage.json')];
+
+  for (const fp of appStorageCandidates) {
+    const parsed = readJsonSafe(fp);
+    const email = normalizeEmail(
+      parsed?.['agy.onboarding.lastLoginUsername'] || parsed?.['agy.auth.email'] || parsed?.email || '',
+    );
+    if (email) {
+      return { emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'desktop-app-storage' };
+    }
+  }
+  return null;
+}
+
+function normalizeBucketEntry(raw, observedAt) {
   if (!raw || typeof raw !== 'object' || raw.disabled === true) return null;
   const f = Number(raw.remaining_fraction ?? raw.remainingFraction ?? raw.remaining);
   if (!Number.isFinite(f) || f < 0) return null;
-  const clamped = Math.max(0, Math.min(1, f > 1 && f <= 100 ? f / 100 : f));
+  const clamped = Math.round(Math.max(0, Math.min(1, f > 1 && f <= 100 ? f / 100 : f)) * 10_000) / 10_000;
   const rawReset = raw.reset_ts ?? raw.resetAt ?? raw.reset_time ?? raw.resetTime ?? null;
   let resetTime = null;
+  let resetTs = null;
   if (rawReset !== null && rawReset !== undefined && rawReset !== '') {
     const ms = typeof rawReset === 'number' ? rawReset : Date.parse(String(rawReset));
     if (Number.isFinite(ms) && ms > EPOCH_SENTINEL_MS) {
-      resetTime = new Date(ms).toISOString();
+      resetTs = Math.round(ms);
+      resetTime = new Date(resetTs).toISOString();
     }
   }
   return {
-    remainingFraction: Math.round(clamped * 10_000) / 10_000,
+    remainingFraction: clamped,
     ...(resetTime ? { resetTime } : {}),
+    ...(resetTs ? { resetTs } : {}),
+    observedAt: Number(raw.observedAt) || observedAt,
   };
 }
 
-function normalizeQuotaBucketsMap(rawBuckets) {
+function pickFresherQuotaBucket(incoming, cached, now) {
+  if (!incoming) return cached || null;
+  if (!cached) return incoming;
+  if (now - (Number(cached.observedAt) || 0) > MAX_CACHE_AGE_MS) return incoming;
+  const inTs = incoming.resetTs || null;
+  const caTs = cached.resetTs || null;
+  if (inTs && caTs) {
+    if (caTs > inTs + RESET_TOLERANCE_MS) return cached;
+    if (inTs > caTs + RESET_TOLERANCE_MS) return incoming;
+    return cached.remainingFraction < incoming.remainingFraction - 1e-6 ? cached : incoming;
+  }
+  if (!inTs && caTs && caTs > now && incoming.remainingFraction >= 0.999 && cached.remainingFraction < 0.999) {
+    return cached;
+  }
+  return incoming;
+}
+
+function normalizeBucketsForOutput(rawBuckets, observedAt) {
   if (!rawBuckets || typeof rawBuckets !== 'object') return null;
   const out = {};
   for (const key of ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']) {
-    const norm = normalizeBucketEntry(rawBuckets[key]);
-    if (norm) out[key] = norm;
+    const b = normalizeBucketEntry(rawBuckets[key], observedAt);
+    if (b) {
+      out[key] = {
+        remainingFraction: b.remainingFraction,
+        ...(b.resetTime ? { resetTime: b.resetTime } : {}),
+      };
+    }
   }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Passively ingest Antigravity CLI's official `statusLine` JSON payload into `~/.config/agy-family/quota-cache.json`.
+ * Never stores plaintext email — stores only SHA-256 hash + masked hint + numeric quota fractions & reset timestamps.
+ */
+export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = Date.now() } = {}) {
+  if (!payload || typeof payload !== 'object' || !payload.quota || typeof payload.quota !== 'object') {
+    return { captured: false, matchedMaster: false, quota: null };
+  }
+
+  const rawEmail = normalizeEmail(payload.email || payload.account?.email || payload.user_email || '');
+  const emailHash = rawEmail ? hashEmailSha256(rawEmail) : '';
+  const maskedEmail = rawEmail ? maskEmailHint(rawEmail) : '';
+  const accountKey = emailHash || 'default';
+  const planTier = normalizePlanTier(payload.plan_tier || payload.planTier || payload.tier || '');
+
+  const existing = readLocalQuotaCache({ home }) || { version: 1, accounts: {} };
+  const accounts = existing.accounts && typeof existing.accounts === 'object' ? { ...existing.accounts } : {};
+  const prevSlot = accounts[accountKey] && typeof accounts[accountKey] === 'object' ? accounts[accountKey] : {};
+  const prevBuckets = prevSlot.buckets && typeof prevSlot.buckets === 'object' ? prevSlot.buckets : {};
+
+  const mergedBuckets = {};
+  for (const key of ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']) {
+    const inc = normalizeBucketEntry(payload.quota[key], now);
+    const prev = normalizeBucketEntry(prevBuckets[key], prevSlot.updatedAt || now);
+    const winner = pickFresherQuotaBucket(inc, prev, now);
+    if (winner) mergedBuckets[key] = winner;
+  }
+
+  if (Object.keys(mergedBuckets).length === 0) {
+    return { captured: false, matchedMaster: false, quota: null };
+  }
+
+  const nextSlot = {
+    emailHash,
+    accountLabel: maskedEmail || prevSlot.accountLabel || '',
+    planTier: planTier || prevSlot.planTier || '',
+    source: 'agy-family-statusline',
+    observedAt: now,
+    updatedAt: now,
+    buckets: mergedBuckets,
+  };
+  accounts[accountKey] = nextSlot;
+
+  writeLocalQuotaCache(
+    {
+      version: 1,
+      lastAccountKey: accountKey,
+      updatedAt: now,
+      accounts,
+    },
+    { home },
+  );
+
+  const mCfg = readMasterConfig({ home });
+  const mHash = normalizeSha256Hex(mCfg?.emailHash || '');
+  const matchedMaster = Boolean(mCfg && (!mHash || (emailHash && emailHash === mHash)));
+
+  const quotaOut = {
+    planTier: nextSlot.planTier,
+    accountLabel: nextSlot.accountLabel || mCfg?.maskedEmail || '',
+    source: nextSlot.source,
+    isMasterExplicit: matchedMaster,
+    observedAt: now,
+    buckets: normalizeBucketsForOutput(mergedBuckets, now),
+  };
+
+  return { captured: true, matchedMaster, emailHash, quota: quotaOut };
 }
 
 export function extractLocalSubscriptionQuota({
@@ -162,110 +280,168 @@ export function extractLocalSubscriptionQuota({
   now = Date.now(),
 } = {}) {
   const mCfg = masterConfig !== undefined ? masterConfig : readMasterConfig({ home });
-  const barAccounts = readAgyBarAccounts({ home });
-  const barCache = readAgyBarQuotaCache({ home });
+  const cache = readLocalQuotaCache({ home });
+  if (!cache || typeof cache !== 'object') return null;
 
-  // Priority 1: Explicitly bound Master Account (via `agy-family master bind`)
-  if (mCfg && (mCfg.quotaKey || mCfg.alias)) {
-    const matchedAcct =
-      barAccounts.find((a) => mCfg.quotaKey && a.quotaKey === mCfg.quotaKey) ||
-      barAccounts.find((a) => mCfg.alias && a.alias.toLowerCase() === String(mCfg.alias).toLowerCase()) ||
-      null;
-    const key = matchedAcct?.quotaKey || mCfg.quotaKey || '';
-    const cacheEntry =
-      (key && barCache?.accounts?.[key]) ||
-      (key && barCache?.accountKey === key ? { updatedAt: barCache.updatedAt, buckets: barCache.buckets } : null) ||
-      null;
-    const buckets = normalizeQuotaBucketsMap(cacheEntry?.buckets);
-    if (buckets) {
-      const obsMs = Math.max(
-        Number(cacheEntry?.updatedAt) || 0,
-        ...Object.values(cacheEntry?.buckets || {}).map((b) => Number(b?.observedAt) || 0),
-      );
-      return {
-        planTier: matchedAcct?.tier || normalizePlanTier(mCfg.planTier || ''),
-        accountLabel: matchedAcct?.maskedEmail || mCfg.maskedEmail || mCfg.alias || '',
-        source: 'agy-bar',
-        isMasterExplicit: true,
-        observedAt: obsMs > EPOCH_SENTINEL_MS ? obsMs : now,
-        buckets,
-      };
-    }
+  const pickSlot = (key) => {
+    if (!key || !cache.accounts || typeof cache.accounts !== 'object') return null;
+    const slot = cache.accounts[key];
+    return slot && typeof slot === 'object' ? slot : null;
+  };
+
+  let slot = null;
+  let isMasterExplicit = false;
+
+  // Priority 1: Explicitly bound Master Account by SHA-256 emailHash
+  const mHash = normalizeSha256Hex(mCfg?.emailHash || '');
+  if (mCfg) {
+    slot = (mHash && pickSlot(mHash)) || (!mHash && pickSlot(cache.lastAccountKey)) || (!mHash && pickSlot('default')) || null;
+    if (slot) isMasterExplicit = true;
   }
 
-  // Priority 2: Auto-match active CLI account in agy-bar cache (ONLY if unbound or matches expectedEmailHash)
-  const activeEmail = readLocalActiveEmailInMemory(home);
+  // Priority 2: Expected family member emailHash
   const cleanExpected = normalizeSha256Hex(expectedEmailHash);
-  const activeSha256 = activeEmail ? hashEmailSha256(activeEmail) : '';
-  const emailAllowed = !cleanExpected || (activeSha256 && activeSha256 === cleanExpected);
+  if (!slot && cleanExpected) {
+    slot = pickSlot(cleanExpected);
+  }
 
-  if (activeEmail && emailAllowed && barCache) {
-    const qKey = hashQuotaKeySha1(activeEmail);
-    const cacheEntry =
-      (qKey && barCache.accounts?.[qKey]) ||
-      (qKey && barCache.accountKey === qKey ? { updatedAt: barCache.updatedAt, buckets: barCache.buckets } : null) ||
-      null;
-    const buckets = normalizeQuotaBucketsMap(cacheEntry?.buckets);
-    if (buckets) {
-      const matchedAcct = barAccounts.find((a) => a.quotaKey === qKey) || null;
-      const obsMs = Math.max(
-        Number(cacheEntry?.updatedAt) || 0,
-        ...Object.values(cacheEntry?.buckets || {}).map((b) => Number(b?.observedAt) || 0),
-      );
-      return {
-        planTier: matchedAcct?.tier || '',
-        accountLabel: matchedAcct?.maskedEmail || maskEmailHint(activeEmail) || '',
-        source: 'agy-bar',
-        isMasterExplicit: false,
-        observedAt: obsMs > EPOCH_SENTINEL_MS ? obsMs : now,
-        buckets,
-      };
+  // Priority 3: Unbound single-account fallback (legacy flat cache or lastAccountKey when no email hash bound)
+  if (!slot && !cleanExpected && !mHash) {
+    if (cache.buckets && typeof cache.buckets === 'object') {
+      slot = cache;
+    } else {
+      slot = pickSlot(cache.lastAccountKey) || pickSlot('default');
     }
   }
 
-  // Priority 3: Local agy-family quota cache fallback (e.g. `agy-family master set` / statusline capture)
-  const localCache = readJsonSafe(localQuotaCachePath(home));
-  if (localCache && typeof localCache === 'object') {
-    const buckets = normalizeQuotaBucketsMap(localCache.buckets);
-    if (buckets) {
-      return {
-        planTier: normalizePlanTier(localCache.planTier || localCache.tier || ''),
-        accountLabel: String(localCache.accountLabel || mCfg?.maskedEmail || mCfg?.alias || ''),
-        source: String(localCache.source || 'local-cache'),
-        isMasterExplicit: Boolean(localCache.isMasterExplicit || mCfg),
-        observedAt: Number(localCache.observedAt || localCache.updatedAt) || now,
-        buckets,
-      };
+  if (!slot) return null;
+  const obs = Number(slot.observedAt || slot.updatedAt) || now;
+  const buckets = normalizeBucketsForOutput(slot.buckets, obs);
+  if (!buckets) return null;
+
+  return {
+    planTier: normalizePlanTier(slot.planTier || slot.tier || mCfg?.planTier || ''),
+    accountLabel: String(slot.accountLabel || mCfg?.maskedEmail || ''),
+    source: String(slot.source || 'agy-family-statusline'),
+    isMasterExplicit,
+    observedAt: obs,
+    buckets,
+  };
+}
+
+function shQuote(val) {
+  return `'${String(val).replaceAll("'", "'\\''")}'`;
+}
+
+export function buildStatusLineTapCommand(executable, cliPath, platform = process.platform) {
+  if (platform === 'win32') {
+    const encoded = Buffer.from(pathToFileURL(cliPath).href).toString('base64');
+    return `node -e "process.argv.push('hook-run','statusline');import(Buffer.from('${encoded}','base64').toString())"`;
+  }
+  return `${shQuote(executable)} ${shQuote(cliPath)} hook-run statusline`;
+}
+
+export function isManagedStatusLineCommand(cmd) {
+  const s = String(cmd || '');
+  return s.includes('agy-family') && s.includes('statusline');
+}
+
+export function installStatusLineTap({
+  executable = process.execPath,
+  cliPath,
+  home = homedir(),
+  platform = process.platform,
+} = {}) {
+  const settingsFile = agyCliSettingsPath(home);
+  const chainFile = statusLineChainPath(home);
+  const existingSettings = readJsonSafe(settingsFile) || {};
+  const existingSl = existingSettings.statusLine && typeof existingSettings.statusLine === 'object' ? existingSettings.statusLine : null;
+
+  let chainedCommand = '';
+  if (existingSl && typeof existingSl.command === 'string' && existingSl.command.trim() && !isManagedStatusLineCommand(existingSl.command)) {
+    chainedCommand = existingSl.command.trim();
+    writeJsonAtomic(
+      chainFile,
+      {
+        command: chainedCommand,
+        enabled: existingSl.enabled !== false,
+        type: existingSl.type || 'command',
+        savedAt: Date.now(),
+      },
+      0o600,
+    );
+  } else {
+    const savedChain = readJsonSafe(chainFile);
+    if (savedChain?.command) chainedCommand = String(savedChain.command);
+  }
+
+  const tapCommand = buildStatusLineTapCommand(executable, cliPath, platform);
+  const nextSettings = {
+    ...existingSettings,
+    statusLine: {
+      type: 'command',
+      command: tapCommand,
+      enabled: true,
+    },
+  };
+  writeJsonAtomic(settingsFile, nextSettings, 0o600);
+
+  return {
+    settingsFile,
+    tapCommand,
+    chained: Boolean(chainedCommand),
+    chainedCommand,
+  };
+}
+
+export function uninstallStatusLineTap({ home = homedir() } = {}) {
+  const settingsFile = agyCliSettingsPath(home);
+  const chainFile = statusLineChainPath(home);
+  const settings = readJsonSafe(settingsFile);
+  const chain = readJsonSafe(chainFile);
+  let restored = false;
+
+  if (settings && typeof settings === 'object') {
+    const curCmd = settings.statusLine?.command || '';
+    if (isManagedStatusLineCommand(curCmd)) {
+      const next = { ...settings };
+      if (chain?.command) {
+        next.statusLine = {
+          type: chain.type || 'command',
+          command: chain.command,
+          enabled: chain.enabled !== false,
+        };
+      } else {
+        delete next.statusLine;
+      }
+      writeJsonAtomic(settingsFile, next, 0o600);
+      restored = true;
     }
   }
-
-  return null;
+  if (existsSync(chainFile)) rmSync(chainFile, { force: true });
+  return { restored, hadChained: Boolean(chain?.command) };
 }
 
-export function refreshAgyBarAliasQuota(
-  alias,
-  { execFileSyncFn = execFileSync, timeoutMs = 25_000 } = {},
-) {
-  const cleanAlias = String(alias || '').trim();
-  if (!cleanAlias || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,48}$/.test(cleanAlias)) {
-    return { ok: false, error: 'Invalid agy-bar alias.' };
-  }
-  try {
-    execFileSyncFn('agy-bar', ['account', 'refresh', cleanAlias], {
-      stdio: 'pipe',
-      timeout: timeoutMs,
-      encoding: 'utf8',
-    });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err?.stderr || err?.message || err).trim().slice(0, 200) };
-  }
+export function inspectStatusLineTap({ home = homedir() } = {}) {
+  const settings = readJsonSafe(agyCliSettingsPath(home));
+  const chain = readJsonSafe(statusLineChainPath(home));
+  const cmd = settings?.statusLine?.command || '';
+  return {
+    installed: isManagedStatusLineCommand(cmd),
+    enabled: Boolean(settings?.statusLine?.enabled !== false && isManagedStatusLineCommand(cmd)),
+    chained: Boolean(chain?.command),
+  };
 }
 
-export function shouldAutoRefreshMasterQuota(masterConfig, quota, now = Date.now()) {
-  if (!masterConfig?.autoRefresh || !masterConfig?.alias) return false;
-  if (!quota || !quota.observedAt) return true;
-  return now - Number(quota.observedAt) >= AUTO_REFRESH_MIN_AGE_MS;
+export function formatCompactStatusLineOutput(quota) {
+  if (!quota || !quota.buckets) return '';
+  const tier = (quota.planTier || '').replace(/^Google AI\s+/i, '').trim() || 'AGY';
+  const g5 = quota.buckets['gemini-5h']?.remainingFraction;
+  const gw = quota.buckets['gemini-weekly']?.remainingFraction;
+  const parts = [tier];
+  if (g5 !== undefined) parts.push(`G5h ${Math.round(g5 * 100)}%`);
+  if (gw !== undefined) parts.push(`Wk ${Math.round(gw * 100)}%`);
+  return parts.join(' · ');
 }
 
 export async function pushMasterQuotaToServer({

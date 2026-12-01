@@ -95,10 +95,17 @@ test('deployToCloudflare: fresh deploy provisions D1, deploys before secret put,
     };
 
     let pricingSyncCalled = 0;
+    let cliOnlyEnabled = 0;
     const mockFetch = async (url, init) => {
+      assert.match(init.headers['X-Admin-Key'], /^adm_[0-9a-f]{32}$/);
+      if (url === 'https://fam-board.alice.workers.dev/api/admin/settings') {
+        assert.equal(init.method, 'PATCH');
+        assert.equal(JSON.parse(init.body).boardAccessMode, 'cli-only');
+        cliOnlyEnabled += 1;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
       assert.equal(url, 'https://fam-board.alice.workers.dev/api/admin/pricing-sync');
       assert.equal(init.method, 'POST');
-      assert.match(init.headers['X-Admin-Key'], /^adm_[0-9a-f]{32}$/);
       pricingSyncCalled += 1;
       return new Response(JSON.stringify({ ok: true, source: 'models.dev', count: 40 }), { status: 200 });
     };
@@ -121,6 +128,7 @@ test('deployToCloudflare: fresh deploy provisions D1, deploys before secret put,
     assert.equal(first.secretUpdated, true);
     assert.equal(first.pricingSync.count, 40);
     assert.equal(pricingSyncCalled, 1);
+    assert.equal(cliOnlyEnabled, 1);
 
     // Ensure `deploy` happened BEFORE `secret put` so brand-new Workers succeed
     const deployIdx = calls.findIndex((c) => c.args[0] === 'deploy');

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import {
   aggregateHourlyBuckets,
+  agyCliSettingsPath,
   buildSyncPayload,
   createSqlJsReader,
   decodeInviteInput,
@@ -16,14 +17,21 @@ import {
   estimateUsageUsd,
   extractLocalSubscriptionQuota,
   extractModelsDevRates,
+  formatCompactStatusLineOutput,
   hashEmailSha256,
-  hashQuotaKeySha1,
+  ingestStatusLineQuotaPayload,
+  inspectStatusLineTap,
+  installStatusLineTap,
   isKnownModelRate,
+  localQuotaCachePath,
   lookupRates,
   maskEmailHint,
   normalizeModelName,
   parseStepUsageMetadata,
+  readLocalActiveEmailHint,
   resolveModelEnum,
+  uninstallStatusLineTap,
+  writeMasterConfig,
 } from '../packages/core/src/index.mjs';
 
 function encodeVarint(value) {
@@ -385,7 +393,7 @@ test('unknown model enums receive conservative fallback pricing and invite URI c
   assert.equal(decoded.viewKey, 'secret-view-2026');
   assert.equal(decoded.memberName, '小红');
 
-  // Verify agy-bar 3-tier pricing priority: Tier 1 customPricing -> Tier 2 models.dev cache -> Tier 3 builtin
+  // Verify 3-tier pricing priority: Tier 1 customPricing -> Tier 2 models.dev cache -> Tier 3 builtin
   const t3 = lookupRates('Claude Opus 5.5', { useLocalSources: false });
   assert.equal(t3.source, 'builtin');
   assert.equal(t3.input, 4.0);
@@ -601,83 +609,119 @@ test('SHA-256 email binding: detects local CLI/IDE account hash and excludes mid
   }
 });
 
-test('extractLocalSubscriptionQuota: matches explicit master slot even when switched away and blocks mismatched personal accounts', () => {
-  const fakeHome = join(tmpdir(), `agy-family-mq-${Date.now()}`);
-  const barDir = join(fakeHome, '.gemini', 'config', 'agy-bar');
-  const barAcctsDir = join(barDir, 'accounts');
-  const geminiDir = join(fakeHome, '.gemini');
-  mkdirSync(barAcctsDir, { recursive: true });
+test('standalone zero-secret statusLine tap: installs & chains existing command, captures master quota with SHA-256 isolation, and restores cleanly on uninstall', () => {
+  const fakeHome = join(tmpdir(), `agy-family-sl-${Date.now()}`);
+  const settingsDir = join(fakeHome, '.gemini', 'antigravity-cli');
+  mkdirSync(settingsDir, { recursive: true });
 
   const masterEmail = 'master.ultra@gmail.com';
-  const personalEmail = 'personal.free@gmail.com';
-  const masterKey = hashQuotaKeySha1(masterEmail);
-  const personalKey = hashQuotaKeySha1(personalEmail);
+  const otherEmail = 'personal.alt@gmail.com';
   const masterSha256 = hashEmailSha256(masterEmail);
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0);
 
   try {
+    // 1. Pre-existing user statusLine command in settings.json must be preserved and chained cleanly
+    const settingsFile = agyCliSettingsPath(fakeHome);
     writeFileSync(
-      join(barAcctsDir, 'index.json'),
+      settingsFile,
       JSON.stringify({
-        version: 1,
-        accounts: [
-          { id: 'a1', alias: 'master-ultra', maskedEmail: 'ma***@gmail.com', quotaKey: masterKey, tier: 'ULTRA' },
-          { id: 'a2', alias: 'personal-free', maskedEmail: 'pe***@gmail.com', quotaKey: personalKey, tier: 'FREE' },
-        ],
+        theme: 'dark',
+        statusLine: { type: 'command', command: 'echo "my-custom-bar"', enabled: true },
       }),
       'utf8',
     );
+
+    const installed = installStatusLineTap({
+      executable: '/usr/local/bin/node',
+      cliPath: '/opt/agy-family/packages/cli/bin/agy-family.mjs',
+      home: fakeHome,
+      platform: 'darwin',
+    });
+    assert.equal(installed.chained, true);
+    assert.equal(installed.chainedCommand, 'echo "my-custom-bar"');
+    const st = inspectStatusLineTap({ home: fakeHome });
+    assert.equal(st.installed, true);
+    assert.equal(st.enabled, true);
+    assert.equal(st.chained, true);
+
+    const updatedSettings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    assert.equal(updatedSettings.theme, 'dark');
+    assert.ok(updatedSettings.statusLine.command.includes('hook-run statusline'));
+
+    // 2. Local active email hint reads CLI token file in memory without storing any OAuth tokens
+    const rawCred = JSON.stringify({
+      token: { access_token: 'never_stored_anywhere' },
+      id_token_email: masterEmail,
+    });
     writeFileSync(
-      join(barDir, 'quota-cache.json'),
-      JSON.stringify({
-        version: 2,
-        accountKey: personalKey,
-        updatedAt: Date.UTC(2026, 10, 30, 12, 0, 0),
-        accounts: {
-          [masterKey]: {
-            updatedAt: Date.UTC(2026, 10, 30, 11, 55, 0),
-            buckets: {
-              'gemini-5h': { remaining_fraction: 0.72, reset_time: '2026-11-30T16:00:00Z' },
-              'gemini-weekly': { remaining_fraction: 0.41, reset_time: '2026-12-03T07:00:00Z' },
-              '3p-5h': { remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
-              '3p-weekly': { remaining_fraction: 0.95, reset_time: '2026-12-05T00:00:00Z' },
-            },
-          },
-          [personalKey]: {
-            updatedAt: Date.UTC(2026, 10, 30, 12, 0, 0),
-            buckets: {
-              'gemini-5h': { remaining_fraction: 0.05, reset_time: '2026-11-30T15:00:00Z' },
-            },
-          },
+      join(fakeHome, '.gemini', 'jetski-standalone-oauth-token'),
+      `go-keyring-base64:${Buffer.from(rawCred, 'utf8').toString('base64')}`,
+      'utf8',
+    );
+    const hint = readLocalActiveEmailHint({ home: fakeHome });
+    assert.equal(hint.emailHash, masterSha256);
+    assert.equal(hint.maskedEmail, 'ma***@gmail.com');
+
+    writeMasterConfig({ emailHash: hint.emailHash, maskedEmail: hint.maskedEmail, boundAt: now }, { home: fakeHome });
+
+    // 3. Ingest official Antigravity CLI statusLine JSON payload for master account
+    const capMaster = ingestStatusLineQuotaPayload(
+      {
+        email: masterEmail,
+        plan_tier: 'ULTRA',
+        quota: {
+          'gemini-5h': { remaining_fraction: 0.72, reset_time: '2026-11-30T16:00:00Z' },
+          'gemini-weekly': { remaining_fraction: 0.41, reset_time: '2026-12-03T07:00:00Z' },
+          '3p-5h': { remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+          '3p-weekly': { remaining_fraction: 0.95, reset_time: '2026-12-05T00:00:00Z' },
         },
-      }),
-      'utf8',
+      },
+      { home: fakeHome, now },
     );
-    writeFileSync(
-      join(geminiDir, 'jetski-standalone-oauth-token'),
-      JSON.stringify({ id_token_email: personalEmail }),
-      'utf8',
+    assert.equal(capMaster.captured, true);
+    assert.equal(capMaster.matchedMaster, true);
+    assert.equal(capMaster.quota.planTier, 'Google AI Ultra');
+    assert.equal(capMaster.quota.accountLabel, 'ma***@gmail.com');
+    assert.equal(capMaster.quota.buckets['gemini-5h'].remainingFraction, 0.72);
+    assert.equal(capMaster.quota.buckets['gemini-weekly'].remainingFraction, 0.41);
+    assert.equal(capMaster.quota.buckets['3p-5h'].resetTime, undefined);
+    assert.equal(capMaster.quota.buckets['3p-weekly'].remainingFraction, 0.95);
+    assert.equal(formatCompactStatusLineOutput(capMaster.quota), 'Ultra · G5h 72% · Wk 41%');
+
+    // Privacy invariant: quota-cache.json must NEVER contain plaintext email or OAuth tokens
+    const cacheRaw = readFileSync(localQuotaCachePath(fakeHome), 'utf8');
+    assert.equal(cacheRaw.includes(masterEmail), false);
+    assert.equal(cacheRaw.includes('never_stored_anywhere'), false);
+
+    // 4. Switching CLI to another account must NOT match or overwrite master subscription quota
+    const capOther = ingestStatusLineQuotaPayload(
+      {
+        email: otherEmail,
+        plan_tier: 'FREE',
+        quota: {
+          'gemini-5h': { remaining_fraction: 0.1, reset_time: '2026-11-30T17:00:00Z' },
+        },
+      },
+      { home: fakeHome, now: now + 10_000 },
     );
+    assert.equal(capOther.captured, true);
+    assert.equal(capOther.matchedMaster, false);
 
-    const blocked = extractLocalSubscriptionQuota({
-      home: fakeHome,
-      masterConfig: null,
-      expectedEmailHash: masterSha256,
-    });
-    assert.equal(blocked, null);
+    const extracted = extractLocalSubscriptionQuota({ home: fakeHome, now: now + 10_000 });
+    assert.ok(extracted);
+    assert.equal(extracted.isMasterExplicit, true);
+    assert.equal(extracted.planTier, 'Google AI Ultra');
+    assert.equal(extracted.accountLabel, 'ma***@gmail.com');
+    assert.equal(extracted.buckets['gemini-5h'].remainingFraction, 0.72);
+    assert.equal(extracted.buckets['gemini-weekly'].remainingFraction, 0.41);
 
-    const explicit = extractLocalSubscriptionQuota({
-      home: fakeHome,
-      masterConfig: { alias: 'master-ultra', quotaKey: masterKey, maskedEmail: 'ma***@gmail.com', planTier: 'Google AI Ultra' },
-      expectedEmailHash: masterSha256,
-    });
-    assert.ok(explicit);
-    assert.equal(explicit.planTier, 'Google AI Ultra');
-    assert.equal(explicit.accountLabel, 'ma***@gmail.com');
-    assert.equal(explicit.isMasterExplicit, true);
-    assert.equal(explicit.buckets['gemini-5h'].remainingFraction, 0.72);
-    assert.equal(explicit.buckets['gemini-weekly'].remainingFraction, 0.41);
-    assert.equal(explicit.buckets['3p-5h'].resetTime, undefined);
-    assert.equal(explicit.buckets['3p-weekly'].remainingFraction, 0.95);
+    // 5. Uninstalling statusLine tap restores the user's original statusLine command cleanly
+    const un = uninstallStatusLineTap({ home: fakeHome });
+    assert.equal(un.restored, true);
+    assert.equal(un.hadChained, true);
+    const restoredSettings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    assert.equal(restoredSettings.statusLine.command, 'echo "my-custom-bar"');
+    assert.equal(inspectStatusLineTap({ home: fakeHome }).installed, false);
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

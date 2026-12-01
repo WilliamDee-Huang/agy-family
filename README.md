@@ -40,27 +40,37 @@ packages/
 
 ---
 
-## 1. One CLI for Both Joining & Hosting
+## 1. One Standalone CLI for Hosting, Master Quota & Joining (Zero External Dependencies)
 
-Install `agy-family` once — the same CLI handles **joining a family board** and **deploying/managing your own board** (zero `git clone` needed):
+Install `agy-family` once — the same self-contained CLI handles **hosting**, **live master subscription quota sync**, **passwordless browser access**, and **joining a family board** (zero `git clone`, zero external tools required):
 
 ```sh
 npm i -g agy-family
 ```
 
-- **Join someone's family board** (works for both Antigravity Desktop IDE & `agy` CLI):
+- **Host your own board on Cloudflare Workers + D1 (free tier, 1 command)** — auto-provisions D1, applies migrations, enables `cli-only` private mode by default, generates `AGY_FAMILY_ADMIN_KEY`, syncs live `models.dev` 3-tier pricing, and with `--self` joins you automatically:
   ```sh
-  agy-family join "agyfam://join?d=..." --daemon
+  agy-family deploy --self --member "Owner" --email "master@gmail.com" --daemon
   ```
-- **Host your own board on Cloudflare Workers + D1 (free tier, 1 command)** — auto-provisions D1, applies migrations, generates `AGY_FAMILY_ADMIN_KEY`, syncs live `models.dev` 3-tier pricing, and with `--self` joins you automatically:
+- **Bind the Master Account for live 5h / weekly subscription quota sync** (built-in official `statusLine` passive tap — zero external tools, zero OAuth secrets, transparently chains any existing status line):
   ```sh
-  agy-family deploy --self --member "Owner" --email "you@gmail.com" --daemon
+  agy-family master bind --daemon
   ```
-- **Invite members, inspect keys, or upgrade anytime**:
+- **Open the web board passwordlessly** (60s one-time ticket -> 7-day `HttpOnly` cookie; manager machines auto-unlock Admin Console):
+  ```sh
+  agy-family open                      # Open directly in your default browser
+  agy-family open --link               # Print a 5-minute single-use link for mobile
+  ```
+- **Invite members, inspect host, or upgrade anytime**:
   ```sh
   agy-family invite "Alice" --email "alice@gmail.com" --quota 20     # Prints ready-to-paste join command
   agy-family host                                                    # Show board URL, Admin Key & member list
   npm i -g agy-family@latest && agy-family deploy                    # Idempotent zero-downtime upgrade
+  ```
+- **Join someone's family board & view dashboard** (works for both Antigravity Desktop IDE & `agy` CLI):
+  ```sh
+  agy-family join "agyfam://join?d=..." --daemon
+  agy-family open
   ```
 - **Self-host locally or on any VPS (built-in Node SQLite)**:
   ```sh

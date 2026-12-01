@@ -1,4 +1,4 @@
-// 3-Tier Dynamic Model Pricing Engine (unified with agy-bar):
+// 3-Tier Dynamic Model Pricing Engine:
 //   Tier 1: User / Admin custom overrides (`customPricing` map)
 //   Tier 2: Auto-synced live pricing cache (`models.dev` -> fallback `litellm`, 24h TTL)
 //   Tier 3: Calibrated built-in table seeded from models.dev (offline fallback)
@@ -13,7 +13,7 @@ export const PRICING_SOURCES = Object.freeze({
   litellm: 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json',
 });
 
-// Tier 3 exact normalized-key map (calibrated directly from models.dev / agy-bar, USD per 1M tokens)
+// Tier 3 exact normalized-key map (calibrated from models.dev, USD per 1M tokens)
 export const BUILTIN_RATES_MAP = Object.freeze({
   'claude-opus-5-5': Object.freeze({ label: 'Claude Opus 5.5', input: 4.0, output: 20.0, cacheRead: 0.2, cacheWrite: 5.0 }),
   'claude-opus-5': Object.freeze({ label: 'Claude Opus 5', input: 5.0, output: 25.0, cacheRead: 0.5, cacheWrite: 6.25 }),

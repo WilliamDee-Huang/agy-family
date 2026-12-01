@@ -9,7 +9,7 @@ process.emitWarning = function (warning, ...args) {
   return _origEmitWarning.call(this, warning, ...args);
 };
 
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,22 +20,27 @@ import {
   extractEmailFromHookPayload,
   extractLocalSubscriptionQuota,
   fetchBoardSummary,
+  formatCompactStatusLineOutput,
   formatResetCountdown,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
+  ingestStatusLineQuotaPayload,
+  inspectStatusLineTap,
+  installStatusLineTap,
+  isManagedStatusLineCommand,
+  maskEmailHint,
   masterConfigPath,
   normalizePlanTier,
   pushMasterQuotaToServer,
   pushSyncPayload,
-  readAgyBarAccounts,
-  readAgyBarQuotaCache,
+  readLocalActiveEmailHint,
   readLocalPricingSources,
   readMasterConfig,
-  refreshAgyBarAliasQuota,
   removeMasterConfig,
   requestWebLoginTicket,
-  shouldAutoRefreshMasterQuota,
+  statusLineChainPath,
   syncLocalPricingCache,
+  uninstallStatusLineTap,
   writeActiveAccountCache,
   writeMasterConfig,
 } from '../../core/src/index.mjs';
@@ -61,7 +66,7 @@ import {
   writeHostConfig,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.5.0';
+const CLI_VERSION = '0.6.0';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -158,8 +163,8 @@ Join a Family Group (Member):
 Host Your Own Board (Family Manager):
   agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>] [--daemon]
                                                 One-command deploy/upgrade on Cloudflare Workers + D1 (free tier, no git clone)
-  agy-family master [bind [alias]|sync|set|status|unlink] [--refresh] [--daemon]
-                                                Bind & sync the master account's live subscription quota (5h / weekly) to the board
+  agy-family master [bind|sync|set|status|unlink] [--email <gmail>] [--daemon]
+                                                Bind master account & auto-capture live 5h / weekly subscription quota (100% standalone, zero secrets)
   agy-family invite <name> [--email <gmail>] [--quota <pct>] [--role member|manager]
                                                 Create a member and print their ready-to-paste one-line join command
   agy-family host [show|link|unlink]            View or link your hosted board URL, Admin Key, and D1 metadata
@@ -202,7 +207,6 @@ function formatMasterQuotaLine(mq) {
 
 async function runMasterQuotaSync({
   home = homedir(),
-  forceRefresh = false,
   quiet = false,
   urlOverride = '',
   adminKeyOverride = '',
@@ -213,20 +217,11 @@ async function runMasterQuotaSync({
   const targetKey = adminKeyOverride || host?.adminKey || '';
   if (!mCfg || !targetUrl || !targetKey) return null;
 
-  let quota = extractLocalSubscriptionQuota({ home, masterConfig: mCfg });
-  if (mCfg.alias && (forceRefresh || shouldAutoRefreshMasterQuota(mCfg, quota))) {
-    const ref = refreshAgyBarAliasQuota(mCfg.alias);
-    if (ref.ok) {
-      quota = extractLocalSubscriptionQuota({ home, masterConfig: mCfg });
-      if (quota) quota = { ...quota, source: 'agy-bar-refresh' };
-    } else if (!quiet && forceRefresh) {
-      console.warn(`! Live agy-bar refresh failed (${ref.error}); falling back to cached quota.`);
-    }
-  }
+  const quota = extractLocalSubscriptionQuota({ home, masterConfig: mCfg });
   if (!quota) {
     if (!quiet) {
       console.warn(
-        `! No cached subscription quota found for master "${mCfg.alias || mCfg.quotaKey}". Run "agy-bar account refresh ${mCfg.alias || ''}" or use "agy-family master set".`,
+        '! No captured master subscription quota yet. Send any turn in `agy` CLI while signed into the master account, or calibrate manually with "agy-family master set".',
       );
     }
     return null;
@@ -342,11 +337,64 @@ async function runHookCommand(eventArg) {
       raw += chunk;
     }
     const trimmed = raw.trim();
-    const payload = trimmed ? JSON.parse(trimmed) : {};
+    let payload = {};
+    if (trimmed) {
+      try {
+        payload = JSON.parse(trimmed);
+      } catch {
+        payload = {};
+      }
+    }
 
     if (eventArg === 'pre-invocation') {
       const response = await handlePreInvocation(payload, { home: homedir() });
       process.stdout.write(JSON.stringify(response || {}));
+      return;
+    }
+    if (eventArg === 'statusline') {
+      const home = homedir();
+      let capturedRes = { captured: false, matchedMaster: false, quota: null };
+      try {
+        capturedRes = ingestStatusLineQuotaPayload(payload, { home });
+      } catch {}
+
+      if (capturedRes.matchedMaster) {
+        try {
+          const throttlePath = join(configBaseDir(home), 'last-master-push.json');
+          const prev = readJsonSafe(throttlePath);
+          const now = Date.now();
+          if (!prev?.ts || now - Number(prev.ts) >= 60_000) {
+            writePrivateJson(throttlePath, { ts: now });
+            const child = spawn(process.execPath, [THIS_CLI_PATH, 'master', 'sync', '--quiet'], {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+            });
+            child.unref();
+          }
+        } catch {}
+      }
+
+      const chain = readJsonSafe(statusLineChainPath(home));
+      if (chain?.command && !isManagedStatusLineCommand(chain.command)) {
+        try {
+          const out = execSync(chain.command, {
+            input: raw,
+            encoding: 'utf8',
+            timeout: 8_000,
+            stdio: ['pipe', 'pipe', 'ignore'],
+          });
+          if (out) process.stdout.write(out);
+          return;
+        } catch {
+          return;
+        }
+      }
+
+      if (capturedRes.quota) {
+        const compact = formatCompactStatusLineOutput(capturedRes.quota);
+        if (compact) process.stdout.write(compact);
+      }
       return;
     }
     if (eventArg === 'stop') {
@@ -366,7 +414,7 @@ async function runHookCommand(eventArg) {
     process.stdout.write('{}');
   } catch {
     // Always fail open so hook glitches never block Antigravity IDE or CLI turns.
-    process.stdout.write('{}');
+    if (eventArg !== 'statusline') process.stdout.write('{}');
   }
 }
 
@@ -449,7 +497,6 @@ async function main() {
     const watch = args.includes('--watch');
     const fullSync = args.includes('--full');
     const quiet = args.includes('--quiet');
-    const forceRefresh = args.includes('--refresh-quota') || args.includes('--refresh');
     const daysIdx = args.indexOf('--days');
     const lookbackDays = daysIdx >= 0 ? Number(args[daysIdx + 1]) || 31 : 31;
     const intervalIdx = args.indexOf('--interval');
@@ -462,7 +509,7 @@ async function main() {
     const runTick = async (isFirst) => {
       if (!dryRun && hasMasterHost) {
         try {
-          await runMasterQuotaSync({ forceRefresh: isFirst && forceRefresh, quiet });
+          await runMasterQuotaSync({ quiet });
         } catch (err) {
           if (!quiet) console.error(`Master quota sync error: ${err.message}`);
         }
@@ -678,7 +725,9 @@ async function main() {
 
   if (cmd === 'uninstall') {
     uninstallAntigravityIntegration();
+    uninstallStatusLineTap();
     uninstallBackgroundDaemon();
+    removeMasterConfig();
     rmSync(clientConfigPath(), { force: true });
     rmSync(syncedHashesPath(), { force: true });
     rmSync(accountLedgerPath(), { force: true });
@@ -771,7 +820,8 @@ async function main() {
     }
 
     console.log('\nNext steps:');
-    console.log(`  Open board    : ${res.url}`);
+    console.log('  Open board    : agy-family open');
+    console.log('  Master quota  : agy-family master bind --daemon');
     console.log('  Invite member : agy-family invite "Alice" --email "alice@gmail.com"');
     if (!joinSelf) {
       console.log('  Join yourself : agy-family deploy --self --member "YourName" --daemon');
@@ -830,6 +880,7 @@ async function main() {
     if (m.quotaPct != null) console.log(`  Quota Share        : ${m.quotaPct}%`);
     console.log('\nSend this one-line join command (works for both Antigravity Desktop IDE & agy CLI):');
     console.log(`  ${res.joinCommand}`);
+    console.log('Then open the web board anytime with: agy-family open');
     console.log('\nRaw invite code:');
     console.log(`  ${res.inviteUri}`);
     return;
@@ -844,8 +895,12 @@ async function main() {
     const targetKey = adminKeyOverride || host?.adminKey || '';
 
     if (action === 'unlink' || action === 'remove' || action === 'clear') {
+      const sl = uninstallStatusLineTap();
       const removed = removeMasterConfig();
       console.log(`✓ Local master subscription binding: ${removed ? 'removed' : 'not configured'}.`);
+      if (sl.restored) {
+        console.log(`✓ Antigravity statusLine: ${sl.hadChained ? 'restored previous statusLine command' : 'removed capture hook'}.`);
+      }
       return;
     }
 
@@ -882,11 +937,10 @@ async function main() {
       }
       const mCfg = readMasterConfig();
       if (!mCfg) {
-        console.error('No master account bound yet. Run "agy-family master bind" to pick your master account.');
+        console.error('No master account bound yet. Run "agy-family master bind --daemon".');
         process.exit(1);
       }
       const res = await runMasterQuotaSync({
-        forceRefresh: args.includes('--refresh'),
         quiet: args.includes('--quiet'),
         urlOverride: targetUrl,
         adminKeyOverride: targetKey,
@@ -896,81 +950,36 @@ async function main() {
     }
 
     if (action === 'bind') {
-      const valueFlags = new Set(['--url', '--admin-key', '--tier', '--label']);
-      const positional = [];
-      for (let i = 2; i < args.length; i++) {
-        const a = args[i];
-        if (valueFlags.has(a)) {
-          i++;
-          continue;
-        }
-        if (a.startsWith('--')) continue;
-        positional.push(a);
-      }
-      const query = positional[0] || '';
-      const barAccounts = readAgyBarAccounts();
-      const barCache = readAgyBarQuotaCache();
-      const sortedAccounts = [...barAccounts].sort((a, b) => {
-        const rank = (t) => (t.includes('Ultra') ? 3 : t.includes('Pro') ? 2 : 1);
-        return rank(b.tier) - rank(a.tier);
-      });
-
-      if (!query) {
-        if (sortedAccounts.length === 0) {
-          console.log('No agy-bar accounts found on this machine.');
-          console.log('You can either:');
-          console.log('  1. Save your master account in agy-bar ("agy-bar account save"), then run "agy-family master bind <alias> --refresh --daemon"');
-          console.log('  2. Or push manually: agy-family master set --tier "Google AI Ultra" --gemini-5h 80 --gemini-weekly 40 --3p-5h 100 --3p-weekly 100');
-          return;
-        }
-        console.log('Detected local agy-bar accounts (choose your Google Family Master account):');
-        sortedAccounts.forEach((a, idx) => {
-          const entry = barCache?.accounts?.[a.quotaKey];
-          const g5 = entry?.buckets?.['gemini-5h']?.remaining_fraction;
-          const gw = entry?.buckets?.['gemini-weekly']?.remaining_fraction;
-          const qSummary =
-            g5 !== undefined || gw !== undefined
-              ? `Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'}`
-              : 'no cached quota yet';
-          console.log(
-            `  #${idx + 1}  ${a.alias.padEnd(16)} ${(a.tier || 'Unknown').padEnd(16)} ${(a.maskedEmail || '').padEnd(22)} ${qSummary}`,
-          );
-        });
-        const suggested = sortedAccounts[0].alias;
-        console.log(`\nBind master & enable background quota sync:\n  agy-family master bind ${suggested} --refresh --daemon`);
-        return;
-      }
-
-      let matched = null;
-      const numMatch = /^#?([1-9]\d*)$/.exec(query);
-      if (numMatch) {
-        matched = sortedAccounts[Number(numMatch[1]) - 1] || null;
+      const explicitEmail = readFlag(args, '--email').trim().toLowerCase();
+      let emailHash = '';
+      let maskedEmail = '';
+      if (explicitEmail) {
+        emailHash = hashEmailSha256(explicitEmail);
+        maskedEmail = maskEmailHint(explicitEmail);
       } else {
-        const ql = query.toLowerCase();
-        matched =
-          sortedAccounts.find((a) => a.alias.toLowerCase() === ql) ||
-          sortedAccounts.find((a) => a.quotaKey.toLowerCase() === ql) ||
-          sortedAccounts.find((a) => a.alias.toLowerCase().startsWith(ql)) ||
-          null;
-      }
-      if (!matched) {
-        console.error(`Account "${query}" not found in agy-bar. Run "agy-family master bind" with no arguments to list available accounts.`);
-        process.exit(1);
+        const detected = readLocalActiveEmailHint();
+        if (detected) {
+          emailHash = detected.emailHash;
+          maskedEmail = detected.maskedEmail;
+        }
       }
 
-      const autoRefresh = !args.includes('--no-auto-refresh');
       const saved = {
-        alias: matched.alias,
-        quotaKey: matched.quotaKey,
-        maskedEmail: matched.maskedEmail,
-        planTier: matched.tier || '',
-        autoRefresh,
+        emailHash,
+        maskedEmail,
         boundAt: Date.now(),
       };
-      const fp = writeMasterConfig(saved);
-      console.log(`✓ Bound Master Subscription Account: ${matched.alias} (${matched.tier || 'Unknown'}${matched.maskedEmail ? ` · ${matched.maskedEmail}` : ''})`);
-      console.log(`  Saved to     : ${fp} (chmod 600)`);
-      console.log(`  Auto-refresh : ${autoRefresh ? 'enabled (via local agy-bar when cache > 10m)' : 'passive cache only'}`);
+      const cfgFile = writeMasterConfig(saved);
+      const tap = installStatusLineTap({
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+      });
+
+      console.log(`✓ Bound Master Subscription Account${maskedEmail ? `: ${maskedEmail}` : ' (will lock onto active agy account)'}`);
+      console.log(`  Master Config : ${cfgFile} (SHA-256 fingerprint only; zero Google tokens stored)`);
+      console.log(
+        `  Quota Capture : installed built-in statusLine tap (${tap.chained ? 'chained seamlessly with your existing statusLine' : 'standalone'})`,
+      );
 
       if (args.includes('--daemon')) {
         const d = installBackgroundDaemon({ executable: process.execPath, cliPath: THIS_CLI_PATH });
@@ -979,25 +988,26 @@ async function main() {
         }
       }
 
-      if (targetUrl && targetKey) {
-        await runMasterQuotaSync({
-          forceRefresh: args.includes('--refresh'),
-          quiet: false,
-          urlOverride: targetUrl,
-          adminKeyOverride: targetKey,
-        });
+      const existingQ = extractLocalSubscriptionQuota({ masterConfig: saved });
+      if (existingQ && targetUrl && targetKey) {
+        await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey });
+      } else if (targetUrl && targetKey) {
+        console.log('ℹ Quota auto-captures on your next `agy` turn (0 secrets, 100% standalone), or calibrate immediately with `agy-family master set`.');
       } else {
-        console.log('ℹ No hosted board linked yet — run "agy-family host link --url <...> --admin-key <...>" or "agy-family deploy", then "agy-family master sync".');
+        console.log('ℹ No hosted board linked yet — run "agy-family deploy" or "agy-family host link".');
       }
       return;
     }
 
     // Default: `agy-family master status`
     const mCfg = readMasterConfig();
-    console.log('Master Subscription Quota Status:');
+    const tapStatus = inspectStatusLineTap();
+    console.log('Master Subscription Quota Status (100% Standalone · Zero Secrets):');
     if (mCfg) {
-      console.log(`  Bound Account : ${mCfg.alias || mCfg.quotaKey}${mCfg.planTier ? ` (${mCfg.planTier})` : ''}${mCfg.maskedEmail ? ` · ${mCfg.maskedEmail}` : ''}`);
-      console.log(`  Auto-refresh  : ${mCfg.autoRefresh ? 'on (local agy-bar)' : 'passive cache only'}`);
+      console.log(`  Bound Account : ${mCfg.maskedEmail || '(any active agy account)'}`);
+      console.log(
+        `  Quota Capture : ${tapStatus.installed ? `active (${tapStatus.chained ? 'chained with existing statusLine' : 'standalone'})` : 'not installed (run "agy-family master bind --daemon")'}`,
+      );
       console.log(`  Config File   : ${masterConfigPath()}`);
       const localQ = extractLocalSubscriptionQuota({ masterConfig: mCfg });
       if (localQ) {
@@ -1006,17 +1016,20 @@ async function main() {
         const c5 = localQ.buckets['3p-5h']?.remainingFraction;
         const cw = localQ.buckets['3p-weekly']?.remainingFraction;
         console.log(
-          `  Local Cache   : Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'} | 3P 5h ${c5 !== undefined ? `${Math.round(c5 * 100)}%` : '—'} · wk ${cw !== undefined ? `${Math.round(cw * 100)}%` : '—'}`,
+          `  Local Cache   : ${localQ.planTier ? `${localQ.planTier} · ` : ''}Gemini 5h ${g5 !== undefined ? `${Math.round(g5 * 100)}%` : '—'} · wk ${gw !== undefined ? `${Math.round(gw * 100)}%` : '—'} | 3P 5h ${c5 !== undefined ? `${Math.round(c5 * 100)}%` : '—'} · wk ${cw !== undefined ? `${Math.round(cw * 100)}%` : '—'}`,
         );
+      } else {
+        console.log('  Local Cache   : waiting for next `agy` turn (or run `agy-family master set ...`)');
       }
     } else {
-      console.log('  Bound Account : none (run "agy-family master bind" to pick your master account)');
+      console.log('  Bound Account : none');
+      console.log('  Quick setup   : agy-family master bind --daemon [--email master@gmail.com]');
     }
     if (targetUrl && targetKey) {
       try {
         const ov = await adminApiRequest({ url: targetUrl, adminKey: targetKey, path: '/api/admin/overview', timeoutMs: 8_000 });
         const line = formatMasterQuotaLine(ov.masterSubscriptionQuota);
-        console.log(`  Live Board    : ${line || 'not synced yet (run "agy-family master sync --refresh")'}`);
+        console.log(`  Live Board    : ${line || 'not synced yet'}`);
       } catch (err) {
         console.log(`  Live Board    : unreachable (${err.message})`);
       }
@@ -1121,7 +1134,7 @@ async function main() {
 
 main().catch((err) => {
   if (process.argv[2] === 'hook-run') {
-    process.stdout.write('{}');
+    if (process.argv[3] !== 'statusline') process.stdout.write('{}');
     return;
   }
   console.error(`Error: ${err?.message || err}`);

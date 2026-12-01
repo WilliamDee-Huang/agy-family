@@ -40,27 +40,37 @@ packages/
 
 ---
 
-## 一、一个 CLI：既能「上车」也能「自己开车」
+## 一、一个 CLI：既能「上车」也能「自己开车」（零外部依赖、零密码）
 
-只需全局安装一次 `agy-family`，**成员上车**和**车主部署/发邀请/自托管**全用同一个命令行完成（免 `git clone`）：
+只需全局安装一次 `agy-family`，**成员上车**、**主号订阅余量同步**、**免密打开网页看板**和**车主部署/发邀请/自托管**全部由这一个包独立完成（免 `git clone`、不依赖任何其他工具）：
 
 ```sh
 npm i -g agy-family
 ```
 
-- **🚌 成员上车**（收到管理员发来的邀请码，桌面 IDE 和 `agy` CLI 通用）：
+- **🚗 车主免费云端开车**（Cloudflare Workers + D1 永久免费层，自动创建 D1、跑迁移、默认开启 `cli-only` 隐私保护、生成 Admin Key、同步 `models.dev` 三级定价，加 `--self` 顺便把自己也接上车）：
   ```sh
-  agy-family join "agyfam://join?d=..." --daemon
+  agy-family deploy --self --member "你的名字" --email "主号@gmail.com" --daemon
   ```
-- **🚗 车主免费云端开车**（Cloudflare Workers + D1 永久免费层，自动创建 D1、跑迁移、生成 Admin Key、同步 `models.dev` 三级定价，加 `--self` 顺便把自己也接上车）：
+- **⚡ 绑定主号实时订阅额度**（内置 `statusLine` 官方被动采集钩子，零外部工具依赖、零 Google 凭据、自动透明串联保留你原有的终端状态栏）：
   ```sh
-  agy-family deploy --self --member "你的名字" --email "你的家庭组@gmail.com" --daemon
+  agy-family master bind --daemon     # 绑定主号并自动捕获同步 5h / 周订阅余量
   ```
-- **🎟️ 车主发车票 / 查密钥 / 后续升级**：
+- **🔐 零密码打开网页看板**（一次性 60s 票据换取 7 天 `HttpOnly` 会话，主号电脑自动免密解锁「家庭组管理」后台）：
+  ```sh
+  agy-family open                     # 自动打开浏览器
+  agy-family open --link              # 生成 5 分钟单次有效链接（方便手机临时看）
+  ```
+- **🎟️ 车主发车票 / 查状态 / 后续升级**：
   ```sh
   agy-family invite "成员名" --email "member@gmail.com" --quota 20   # 生成一行上车命令
-  agy-family host                                                    # 随时查看看板地址与 Admin Key
+  agy-family host                                                    # 查看看板地址与 Admin Key
   npm i -g agy-family@latest && agy-family deploy                    # 一键平滑升级云端看板（保留数据与密钥）
+  ```
+- **🚌 成员上车 & 查看面板**（桌面 IDE 和 `agy` CLI 通用）：
+  ```sh
+  agy-family join "agyfam://join?d=..." --daemon   # 加入家庭组并开启后台同步
+  agy-family open                                  # 零密码打开网页看板
   ```
 - **🏠 本地 / VPS 自托管开车**（零依赖内置 SQLite）：
   ```sh

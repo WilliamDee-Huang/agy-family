@@ -1924,7 +1924,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.5.0 · MIT</span>
+    <span class="mono">agy-family v0.6.0 · MIT</span>
   </footer>
 </main>
 
@@ -2044,10 +2044,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div class="sec-h" data-i18n="masterAutoSyncHead">命令行自动同步主号订阅额度（推荐）</div>
           <div class="guide-card" style="margin-bottom:12px">
             <div style="font-size:12px;color:var(--body);line-height:1.55" id="masterCliGuideDesc">
-              在登录主号（或装有 <code>agy-bar</code>）的电脑上运行一次即可自动识别主号套餐并每 5 分钟同步 5h / 周剩余额度；<strong>Google 登录凭据仅留本机，绝不上传服务器</strong>：
+              在主号电脑运行下方命令，内置被动采集钩子自动从 Antigravity 官方 <code>statusLine</code> 捕获 5h / 周订阅余量并同步到看板（<strong>完全独立于单一 <code>agy-family</code> 包、不依赖任何其他工具、不读取 Google 凭据</strong>；若原本已装其他状态栏会自动透明串联保留）：
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind</div>
+              <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind --daemon</div>
               <button type="button" class="btn btn-sm" id="copyMasterCmdBtn">复制</button>
             </div>
           </div>

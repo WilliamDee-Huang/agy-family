@@ -1,6 +1,6 @@
 // Local Node.js disk adapter for the 3-Tier Dynamic Pricing Engine.
-// Automatically shares `~/.gemini/config/agy-bar/pricing-cache.json` and `config.json` (`customPricing`)
-// when `agy-bar` is installed, or maintains `~/.config/agy-family/pricing-cache.json` (24h TTL from models.dev / litellm).
+// Standalone: maintains `~/.config/agy-family/pricing-cache.json` (24h TTL from models.dev / litellm)
+// and optional custom overrides in `~/.config/agy-family/config.json` (`customPricing`).
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -34,39 +34,19 @@ function readJsonIfFreshMtime(filePath, slot) {
 }
 
 const slotFamCache = { path: '', mtimeMs: -1, data: null };
-const slotBarCache = { path: '', mtimeMs: -1, data: null };
 const slotFamCfg = { path: '', mtimeMs: -1, data: null };
-const slotBarCfg = { path: '', mtimeMs: -1, data: null };
 
 export function agyFamilyPricingCachePath(home = homedir()) {
   return join(home, '.config', 'agy-family', 'pricing-cache.json');
 }
 
-export function agyBarPricingCachePath(home = homedir()) {
-  return join(home, '.gemini', 'config', 'agy-bar', 'pricing-cache.json');
-}
-
 export function readLocalPricingSources({ home = homedir() } = {}) {
   const famCfg = readJsonIfFreshMtime(join(home, '.config', 'agy-family', 'config.json'), slotFamCfg);
-  const barCfg = readJsonIfFreshMtime(join(home, '.gemini', 'config', 'agy-bar', 'config.json'), slotBarCfg);
-
   const customPricing =
-    (famCfg?.customPricing && typeof famCfg.customPricing === 'object' ? famCfg.customPricing : null) ||
-    (barCfg?.customPricing && typeof barCfg.customPricing === 'object' ? barCfg.customPricing : null) ||
-    null;
+    famCfg?.customPricing && typeof famCfg.customPricing === 'object' ? famCfg.customPricing : null;
 
   const famCache = readJsonIfFreshMtime(agyFamilyPricingCachePath(home), slotFamCache);
-  const barCache = readJsonIfFreshMtime(agyBarPricingCachePath(home), slotBarCache);
-
-  const famValid = famCache && typeof famCache.rates === 'object' ? famCache : null;
-  const barValid = barCache && typeof barCache.rates === 'object' ? barCache : null;
-
-  let pricingCache = null;
-  if (famValid && barValid) {
-    pricingCache = Number(barValid.fetchedAt || 0) > Number(famValid.fetchedAt || 0) ? barValid : famValid;
-  } else {
-    pricingCache = famValid || barValid || null;
-  }
+  const pricingCache = famCache && typeof famCache.rates === 'object' ? famCache : null;
 
   return { customPricing, pricingCache };
 }
