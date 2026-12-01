@@ -993,7 +993,7 @@ export async function buildBoardPayload(
   }
 
   const membersRaw = await db.all(
-    'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
@@ -1338,6 +1338,7 @@ export async function buildBoardPayload(
       lastClientVersion: agg.lastClientVersion,
       online: !isOffline,
       accountBound: Boolean(raw.expected_email_hash),
+      emailHint: raw.email_hint || '',
       accountStatus: raw.expected_email_hash ? raw.last_account_status || 'unknown' : 'unbound',
       integrityFlags7d: integrityByMember.get(raw.id) || 0,
     };
@@ -1571,7 +1572,7 @@ export async function buildMemberDetailPayload(
   { period = 'today', from = '', to = '', envDefaults = {}, now = Date.now() } = {},
 ) {
   const member = await db.get(
-    'SELECT id, name, role, color, quota_pct, expected_email_hash, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
     [memberId],
   );
   if (!member) return null;
@@ -1865,6 +1866,7 @@ export async function buildMemberDetailPayload(
     period: win.period,
     online,
     accountBound: Boolean(member.expected_email_hash),
+    emailHint: member.email_hint || '',
     accountStatus: member.expected_email_hash ? member.last_account_status || 'unknown' : 'unbound',
     lastSeenAt: member.last_seen_at || null,
     lastClientKind: member.last_client_kind || null,

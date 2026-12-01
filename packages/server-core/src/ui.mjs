@@ -1924,7 +1924,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.4.0 · MIT</span>
+    <span class="mono">agy-family v0.4.1 · MIT</span>
   </footer>
 </main>
 
@@ -3082,6 +3082,9 @@ function renderMemberRows(d) {
     if (hasPlanSplit && m.usedUsd > 0) subParts.push((lang === 'zh' ? '分摊 ' : 'split ') + fmtMoney(m.estPlanSplit, planCur));
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
+    const emailHintHtml = m.emailHint
+      ? '<span class="mono" style="color:var(--body)">· ' + esc(m.emailHint) + '</span>'
+      : '';
     const devMetaBits = [];
     if (m.lastPlatform) devMetaBits.push(m.lastPlatform);
     if (m.lastMaskedIp && m.lastMaskedIp !== 'local') {
@@ -3102,7 +3105,7 @@ function renderMemberRows(d) {
         '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
         '<div>' +
           '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + statusTag + integrityTag + '</div>' +
-          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + devMetaHtml + '</div>' +
+          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + emailHintHtml + devMetaHtml + '</div>' +
         '</div>' +
       '</div></td>' +
       '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +

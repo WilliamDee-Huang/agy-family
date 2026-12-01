@@ -847,15 +847,15 @@ test('Google Family email SHA-256 binding: skips non-family sync buckets, verifi
   assert.equal(mismatchSync.member.expectedEmailHash, expectedHash);
   assert.equal(mismatchSync.member.dailyUsedUsd, 0);
 
-  // 4. Public board shows accountStatus='mismatch' and NEVER leaks email, email_hint, or expected_email_hash
+  // 4. Public board shows masked emailHint + accountStatus='mismatch', and NEVER leaks raw email or expected_email_hash
   const boardMismatch = await (await req('/api/board?period=today')).json();
   const aliceMismatch = boardMismatch.members[0];
   assert.equal(aliceMismatch.accountBound, true);
+  assert.equal(aliceMismatch.emailHint, 'al***@gmail.com');
   assert.equal(aliceMismatch.accountStatus, 'mismatch');
   assert.equal(aliceMismatch.usedUsd, 0);
   const rawBoardStr = JSON.stringify(boardMismatch);
   assert.equal(rawBoardStr.includes('alice.member@gmail.com'), false);
-  assert.equal(rawBoardStr.includes('al***@gmail.com'), false);
   assert.equal(rawBoardStr.includes(expectedHash), false);
 
   // 5. Switch to bound family email (`expectedHash`) -> server accepts buckets and flips status to 'verified'

@@ -59,7 +59,7 @@ import {
   writeHostConfig,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.4.0';
+const CLI_VERSION = '0.4.1';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
