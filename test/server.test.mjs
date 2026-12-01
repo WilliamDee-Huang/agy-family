@@ -1377,6 +1377,130 @@ test('master subscription quota: only manager or admin API updates master quota,
   db.close();
 });
 
+test('cli-only passwordless auth: one-time CLI tickets, HttpOnly sessions, instant revocation, and CSRF-guarded admin cookie', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const now = Date.UTC(2026, 10, 30, 18, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'cli-auth-admin-key',
+    publicBaseUrl: 'https://private.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'cli-auth-admin-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://private.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // Switch board to cli-only access mode
+  const setRes = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { boardAccessMode: 'cli-only' },
+  });
+  assert.equal(setRes.status, 200);
+
+  const mem = await (
+    await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob', role: 'member' } })
+  ).json();
+
+  // 1. Anonymous requests to board/member/csv are strictly blocked (401, cli-only, no wildcard CORS)
+  const anonBoard = await req('/api/board?period=today');
+  assert.equal(anonBoard.status, 401);
+  assert.equal(anonBoard.headers.get('access-control-allow-origin'), null);
+  assert.equal((await anonBoard.json()).authMode, 'cli-only');
+  assert.equal((await req(`/api/board/member/${mem.member.id}`)).status, 401);
+  assert.equal((await req('/api/board/export.csv')).status, 401);
+
+  // 2. CLI Bearer member token works directly for /api/board
+  const cliBoardRes = await req('/api/board?period=today', { headers: { Authorization: `Bearer ${mem.token}` } });
+  assert.equal(cliBoardRes.status, 200);
+  const cliBoard = await cliBoardRes.json();
+  assert.equal(cliBoard.viewer.authenticated, true);
+  assert.equal(cliBoard.viewer.memberId, mem.member.id);
+  assert.equal(cliBoard.viewer.isAdmin, false);
+
+  // 3. Member mints one-time CLI login ticket & redeems via /auth/enter -> HttpOnly Secure cookie
+  const ticketRes = await req('/api/auth/ticket', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mem.token}` },
+    body: { ttlSec: 60 },
+  });
+  assert.equal(ticketRes.status, 200);
+  const ticketData = await ticketRes.json();
+  assert.equal(ticketData.scope, 'member');
+  assert.ok(ticketData.enterUrl.startsWith('https://private.example.com/auth/enter?t='));
+
+  const enterPath = new URL(ticketData.enterUrl).pathname + new URL(ticketData.enterUrl).search;
+  const enterRes = await req(enterPath);
+  assert.equal(enterRes.status, 302);
+  assert.equal(enterRes.headers.get('location'), '/');
+  const setCookie = enterRes.headers.get('set-cookie') || '';
+  assert.ok(setCookie.includes('agf_session='));
+  assert.ok(setCookie.includes('HttpOnly'));
+  assert.ok(setCookie.includes('Secure'));
+  assert.ok(setCookie.includes('SameSite=Lax'));
+  const memberCookie = setCookie.split(';')[0];
+
+  // 4. Replaying the same one-time ticket immediately fails (401)
+  const replayRes = await req(enterPath);
+  assert.equal(replayRes.status, 401);
+
+  // 5. Member cookie unlocks /api/board, identifies viewer, and CANNOT access /api/admin/overview
+  const cookieBoard = await (await req('/api/board?period=today', { headers: { Cookie: memberCookie } })).json();
+  assert.equal(cookieBoard.viewer.authenticated, true);
+  assert.equal(cookieBoard.viewer.memberId, mem.member.id);
+  assert.equal(cookieBoard.viewer.isAdmin, false);
+  assert.equal((await req('/api/admin/overview', { headers: { Cookie: memberCookie } })).status, 401);
+
+  // 6. Rotating member token IMMEDIATELY invalidates their active browser cookie
+  const rotRes = await req(`/api/admin/members/${mem.member.id}/rotate`, { method: 'POST', headers: adminHeaders });
+  assert.equal(rotRes.status, 200);
+  assert.equal((await req('/api/board?period=today', { headers: { Cookie: memberCookie } })).status, 401);
+
+  // 7. Admin mints ticket (even with stale revoked Bearer alongside valid X-Admin-Key!) -> passwordless admin cookie
+  const admTicket = await (
+    await req('/api/auth/ticket', {
+      method: 'POST',
+      headers: { ...adminHeaders, Authorization: `Bearer ${mem.token}` },
+      body: {},
+    })
+  ).json();
+  assert.equal(admTicket.scope, 'admin');
+  const admEnterPath = new URL(admTicket.enterUrl).pathname + new URL(admTicket.enterUrl).search;
+  const admEnterRes = await req(admEnterPath);
+  assert.equal(admEnterRes.status, 302);
+  const adminCookie = (admEnterRes.headers.get('set-cookie') || '').split(';')[0];
+
+  // Passwordless admin GET works; cross-site mutation without CSRF header/Origin blocked (403); valid CSRF succeeds (200)
+  const admOv = await req('/api/admin/overview', { headers: { Cookie: adminCookie } });
+  assert.equal(admOv.status, 200);
+  const csrfBlocked = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: { Cookie: adminCookie },
+    body: { boardTitle: 'Should Fail' },
+  });
+  assert.equal(csrfBlocked.status, 403);
+  const csrfAllowed = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: { Cookie: adminCookie, 'X-Requested-With': 'agy-family' },
+    body: { boardTitle: 'Private Family Board' },
+  });
+  assert.equal(csrfAllowed.status, 200);
+
+  // 8. Logout invalidates the admin session cookie immediately
+  const logoutRes = await req('/api/auth/logout', { method: 'POST', headers: { Cookie: adminCookie } });
+  assert.equal(logoutRes.status, 200);
+  assert.ok((logoutRes.headers.get('set-cookie') || '').includes('Max-Age=0'));
+  assert.equal((await req('/api/admin/overview', { headers: { Cookie: adminCookie } })).status, 401);
+
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

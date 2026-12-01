@@ -26,7 +26,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.4.1';
+export const SERVER_VERSION = '0.5.0';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -48,8 +48,59 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'customPricing',
   'webhookUrl',
   'webhookType',
+  'boardAccessMode',
   'boardViewKey',
 ]);
+
+const SESSION_COOKIE_NAME = 'agf_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_SEC = 7 * 24 * 60 * 60;
+
+function parseCookieValue(request, name) {
+  const header = request.headers.get('cookie') || '';
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+function isHttpsRequest(request, url) {
+  if (url.protocol === 'https:') return true;
+  const proto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https';
+}
+
+function buildSessionCookie(value, request, url, maxAgeSec = SESSION_TTL_SEC) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
+  ];
+  if (isHttpsRequest(request, url)) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function renderTicketErrorHtml(title, detail) {
+  const escHtml = (s) =>
+    String(s || '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f7f4;color:#26251e;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:24px}.card{max-width:420px;width:100%;background:#fff;border:1px solid rgba(38,37,30,.12);border-radius:12px;padding:24px;box-shadow:0 8px 24px rgba(38,37,30,.06)}h1{margin:0 0 8px;font-size:17px;font-weight:600}p{margin:0 0 14px;font-size:13px;line-height:1.6;color:#626058}code{display:block;padding:10px 12px;border-radius:8px;background:#f2f1ed;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:#26251e;margin-bottom:14px}a{display:inline-block;padding:7px 14px;border-radius:8px;background:#26251e;color:#fff;text-decoration:none;font-size:12.5px;font-weight:500}</style></head><body><div class="card"><h1>${escHtml(title)}</h1><p>${escHtml(detail)}</p><code>agy-family open</code><a href="/">返回看板首页</a></div></body></html>`;
+}
 
 function parseQuotaPctInput(val) {
   if (val === null || val === undefined || val === '') return null;
@@ -371,7 +422,114 @@ export function createApp({
     }
   }
 
-  async function requireAdmin(request, now) {
+  async function resolveCallerAuth(request, now) {
+    // 1. Check HttpOnly browser session cookie (`agf_session`)
+    const rawCookie = parseCookieValue(request, SESSION_COOKIE_NAME);
+    if (rawCookie) {
+      try {
+        const sHash = await sha256Hex(rawCookie);
+        const sess = await db.get(
+          'SELECT session_hash, member_id, token_hash_snapshot, scope, expires_at FROM web_sessions WHERE session_hash = ? AND expires_at > ?',
+          [sHash, now],
+        );
+        if (sess) {
+          if (sess.member_id) {
+            const mem = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE id = ?', [sess.member_id]);
+            if (!mem || !mem.active || (sess.token_hash_snapshot && mem.token_hash !== sess.token_hash_snapshot)) {
+              await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
+            } else {
+              return {
+                authenticated: true,
+                via: 'cookie',
+                scope: sess.scope === 'admin' ? 'admin' : 'member',
+                isAdmin: sess.scope === 'admin',
+                memberId: mem.id,
+                memberName: mem.name,
+                memberRole: mem.role,
+                sessionHash: sHash,
+              };
+            }
+          } else {
+            return {
+              authenticated: true,
+              via: 'cookie',
+              scope: sess.scope === 'admin' ? 'admin' : 'member',
+              isAdmin: sess.scope === 'admin',
+              memberId: null,
+              memberName: null,
+              memberRole: null,
+              sessionHash: sHash,
+            };
+          }
+        }
+      } catch {
+        // Table may not exist yet during partial migration; fall through cleanly.
+      }
+    }
+
+    // 2. Check Admin Key header
+    const xAdmin = request.headers.get('x-admin-key') || '';
+    if (adminKey && xAdmin && (await timingSafeEqualStr(xAdmin, adminKey))) {
+      return {
+        authenticated: true,
+        via: 'admin-key',
+        scope: 'admin',
+        isAdmin: true,
+        memberId: null,
+        memberName: null,
+        memberRole: null,
+      };
+    }
+
+    // 3. Check Authorization: Bearer <token> (admin key OR active member token)
+    const bearer = extractBearer(request);
+    if (bearer) {
+      if (adminKey && (await timingSafeEqualStr(bearer, adminKey))) {
+        return {
+          authenticated: true,
+          via: 'admin-key',
+          scope: 'admin',
+          isAdmin: true,
+          memberId: null,
+          memberName: null,
+          memberRole: null,
+        };
+      }
+      const mHash = await sha256Hex(bearer);
+      const mem = await db.get('SELECT id, name, role, active FROM members WHERE token_hash = ? AND active = 1', [mHash]);
+      if (mem) {
+        return {
+          authenticated: true,
+          via: 'member-token',
+          scope: 'member',
+          isAdmin: false,
+          memberId: mem.id,
+          memberName: mem.name,
+          memberRole: mem.role,
+        };
+      }
+    }
+
+    return {
+      authenticated: false,
+      via: 'none',
+      scope: 'none',
+      isAdmin: false,
+      memberId: null,
+      memberName: null,
+      memberRole: null,
+    };
+  }
+
+  function hasValidCsrfGuard(request, url) {
+    if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return true;
+    if ((request.headers.get('x-requested-with') || '').toLowerCase() === 'agy-family') return true;
+    const origin = request.headers.get('origin') || '';
+    if (origin && origin === url.origin) return true;
+    return false;
+  }
+
+  async function requireAdmin(request, now, url = null) {
     if (!adminKey) {
       return adminJsonRes(
         {
@@ -391,34 +549,98 @@ export function createApp({
       );
     }
     const provided = request.headers.get('x-admin-key') || extractBearer(request);
-    const ok = await timingSafeEqualStr(provided, adminKey);
-    if (!ok) {
+    if (provided) {
+      const ok = await timingSafeEqualStr(provided, adminKey);
+      if (ok) {
+        clearAuthFailure('admin', ip);
+        return null;
+      }
       recordAuthFailure('admin', ip, now);
       return adminJsonRes({ error: 'Invalid admin key.' }, 401);
     }
-    clearAuthFailure('admin', ip);
-    return null;
+
+    // Passwordless admin access via HttpOnly CLI session cookie (with CSRF guard on mutations)
+    const caller = await resolveCallerAuth(request, now);
+    if (caller.via === 'cookie' && caller.isAdmin) {
+      const reqUrl = url || new URL(request.url);
+      if (!hasValidCsrfGuard(request, reqUrl)) {
+        return adminJsonRes({ error: 'Cross-site request blocked.' }, 403);
+      }
+      clearAuthFailure('admin', ip);
+      return null;
+    }
+
+    recordAuthFailure('admin', ip, now);
+    return adminJsonRes({ error: 'Invalid admin key.' }, 401);
   }
 
-  async function requireViewKeyIfEnabled(request, url, settings, now) {
-    if (!settings.boardViewKey) return null;
-    const ip = extractClientIp(request);
-    const blocked = checkRateLimit('view', ip, now);
-    if (blocked) {
-      return jsonRes(
-        { error: `Too many failed view-key attempts. Retry in ${blocked.retrySec}s.` },
-        429,
-        { 'Retry-After': String(blocked.retrySec) },
-      );
+  async function requireBoardAccess(request, url, settings, now) {
+    const viewer = await resolveCallerAuth(request, now);
+    const accessMode = settings.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
+    const effectiveAuthMode = accessMode === 'cli-only' ? 'cli-only' : settings.boardViewKey ? 'view-key' : 'public';
+
+    if (viewer.authenticated) {
+      return {
+        ok: true,
+        viewer: {
+          authenticated: true,
+          via: viewer.via,
+          scope: viewer.scope,
+          isAdmin: viewer.isAdmin,
+          memberId: viewer.memberId,
+          memberName: viewer.memberName,
+          authMode: effectiveAuthMode,
+        },
+      };
     }
-    const providedKey = request.headers.get('x-view-key') || url.searchParams.get('key') || '';
-    const ok = await timingSafeEqualStr(providedKey, settings.boardViewKey);
-    if (!ok) {
-      recordAuthFailure('view', ip, now);
-      return jsonRes({ error: 'View key required.' }, 401);
+
+    if (accessMode === 'cli-only') {
+      return {
+        ok: false,
+        response: adminJsonRes(
+          {
+            error: 'CLI authentication required. Run "agy-family open" from an enrolled device.',
+            authMode: 'cli-only',
+          },
+          401,
+        ),
+      };
     }
-    clearAuthFailure('view', ip);
-    return null;
+
+    if (settings.boardViewKey) {
+      const ip = extractClientIp(request);
+      const blocked = checkRateLimit('view', ip, now);
+      if (blocked) {
+        return {
+          ok: false,
+          response: jsonRes(
+            { error: `Too many failed view-key attempts. Retry in ${blocked.retrySec}s.`, authMode: 'view-key' },
+            429,
+            { 'Retry-After': String(blocked.retrySec) },
+          ),
+        };
+      }
+      const providedKey = request.headers.get('x-view-key') || url.searchParams.get('key') || '';
+      const ok = await timingSafeEqualStr(providedKey, settings.boardViewKey);
+      if (!ok) {
+        recordAuthFailure('view', ip, now);
+        return { ok: false, response: jsonRes({ error: 'View key required.', authMode: 'view-key' }, 401) };
+      }
+      clearAuthFailure('view', ip);
+    }
+
+    return {
+      ok: true,
+      viewer: {
+        authenticated: false,
+        via: 'none',
+        scope: 'none',
+        isAdmin: false,
+        memberId: null,
+        memberName: null,
+        authMode: effectiveAuthMode,
+      },
+    };
   }
 
   return async function fetch(request) {
@@ -426,7 +648,7 @@ export function createApp({
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     if (request.method === 'OPTIONS') {
-      if (path.startsWith('/api/admin/')) {
+      if (path.startsWith('/api/admin/') || path.startsWith('/api/auth/')) {
         return new Response(null, { status: 204 });
       }
       return jsonRes({ ok: true }, 204);
@@ -453,17 +675,195 @@ export function createApp({
         });
       }
 
-      // Public Transparent Dashboard UI
+      // One-time CLI login ticket redemption -> HttpOnly session cookie -> redirect to clean /
+      if (request.method === 'GET' && path === '/auth/enter') {
+        const rawTicket = (url.searchParams.get('t') || '').trim();
+        if (!rawTicket) {
+          return htmlRes(
+            renderTicketErrorHtml('登录票据缺失', '请在终端运行下方命令重新免密打开家庭组看板：'),
+            400,
+          );
+        }
+        const tHash = await sha256Hex(rawTicket);
+        const ticketRow = await db.get(
+          'SELECT ticket_hash, member_id, scope, expires_at FROM web_tickets WHERE ticket_hash = ? AND expires_at > ?',
+          [tHash, now],
+        );
+        // Atomic single-use burn + opportunistic cleanup of expired tickets
+        await db.run('DELETE FROM web_tickets WHERE ticket_hash = ? OR expires_at <= ?', [tHash, now]);
+        if (!ticketRow) {
+          return htmlRes(
+            renderTicketErrorHtml('登录票据已失效或已使用', '一次性登录链接仅限单次使用（60 秒有效）。请在终端重新执行：'),
+            401,
+          );
+        }
+
+        let tokenHashSnapshot = null;
+        if (ticketRow.member_id) {
+          const mem = await db.get('SELECT id, token_hash, active FROM members WHERE id = ?', [ticketRow.member_id]);
+          if (!mem || !mem.active) {
+            return htmlRes(
+              renderTicketErrorHtml('成员权限已失效', '该家庭组成员已被停用或移除，无法登录看板。'),
+              403,
+            );
+          }
+          tokenHashSnapshot = mem.token_hash;
+        }
+
+        const rawSession = randomToken('ags', 24);
+        const sessionHash = await sha256Hex(rawSession);
+        await runBatchedWrites(db, [
+          { sql: 'DELETE FROM web_sessions WHERE expires_at <= ?', params: [now] },
+          {
+            sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            params: [
+              sessionHash,
+              ticketRow.member_id || null,
+              tokenHashSnapshot,
+              ticketRow.scope === 'admin' ? 'admin' : 'member',
+              now + SESSION_TTL_MS,
+              now,
+              now,
+            ],
+          },
+        ]);
+
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: '/',
+            'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC),
+            'Cache-Control': 'no-store',
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
+      // Mint one-time CLI login ticket (authenticated via member Bearer token and/or Admin Key)
+      if (request.method === 'POST' && path === '/api/auth/ticket') {
+        const ip = extractClientIp(request);
+        const blocked = checkRateLimit('ticket', ip, now);
+        if (blocked) {
+          return adminJsonRes(
+            { error: `Too many failed auth attempts. Retry in ${blocked.retrySec}s.` },
+            429,
+            { 'Retry-After': String(blocked.retrySec) },
+          );
+        }
+
+        let body = {};
+        try {
+          const txt = await request.text();
+          body = txt.trim() ? JSON.parse(txt) : {};
+        } catch {
+          return adminJsonRes({ error: 'Invalid JSON body.' }, 400);
+        }
+
+        const xAdmin = request.headers.get('x-admin-key') || '';
+        const bearer = extractBearer(request);
+        const isAdminByHeader = Boolean(adminKey && xAdmin && (await timingSafeEqualStr(xAdmin, adminKey)));
+        const isAdminByBearer = Boolean(!isAdminByHeader && adminKey && bearer && (await timingSafeEqualStr(bearer, adminKey)));
+        const isAdminAuth = isAdminByHeader || isAdminByBearer;
+
+        let memberRow = null;
+        if (bearer && !isAdminByBearer) {
+          const mHash = await sha256Hex(bearer);
+          memberRow = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE token_hash = ? AND active = 1', [mHash]);
+        }
+
+        if (!isAdminAuth && !memberRow) {
+          recordAuthFailure('ticket', ip, now);
+          return adminJsonRes({ error: 'Valid member token or admin key required.' }, 401);
+        }
+        clearAuthFailure('ticket', ip);
+
+        const wantReadonly = Boolean(body?.readonly);
+        const scope = isAdminAuth && !wantReadonly ? 'admin' : 'member';
+        const ttlSec = Math.max(30, Math.min(300, Math.round(Number(body?.ttlSec) || 60)));
+        const rawTicket = randomToken('agt', 24);
+        const ticketHash = await sha256Hex(rawTicket);
+
+        await runBatchedWrites(db, [
+          { sql: 'DELETE FROM web_tickets WHERE expires_at <= ?', params: [now] },
+          {
+            sql: 'INSERT INTO web_tickets (ticket_hash, member_id, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
+            params: [ticketHash, memberRow?.id || null, scope, now + ttlSec * 1000, now],
+          },
+        ]);
+
+        const origin = inferPublicOrigin(request, publicBaseUrl);
+        return adminJsonRes({
+          ok: true,
+          ticket: rawTicket,
+          enterUrl: `${origin}/auth/enter?t=${encodeURIComponent(rawTicket)}`,
+          scope,
+          memberId: memberRow?.id || null,
+          memberName: memberRow?.name || null,
+          expiresInSec: ttlSec,
+        });
+      }
+
+      // Emergency browser Admin Key -> HttpOnly admin session cookie (works even in cli-only mode)
+      if (request.method === 'POST' && path === '/api/auth/admin-session') {
+        const authErr = await requireAdmin(request, now, url);
+        if (authErr) return authErr;
+        const rawSession = randomToken('ags', 24);
+        const sessionHash = await sha256Hex(rawSession);
+        await runBatchedWrites(db, [
+          { sql: 'DELETE FROM web_sessions WHERE expires_at <= ?', params: [now] },
+          {
+            sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, expires_at, created_at, last_seen_at) VALUES (?, NULL, NULL, ?, ?, ?, ?)',
+            params: [sessionHash, 'admin', now + SESSION_TTL_MS, now, now],
+          },
+        ]);
+        return adminJsonRes(
+          { ok: true, scope: 'admin', isAdmin: true },
+          200,
+          { 'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC) },
+        );
+      }
+
+      // Current web session viewer identity
+      if (request.method === 'GET' && path === '/api/auth/me') {
+        const settings = await loadSettings(db, envDefaults);
+        const caller = await resolveCallerAuth(request, now);
+        const authMode = settings.boardAccessMode === 'cli-only' ? 'cli-only' : settings.boardViewKey ? 'view-key' : 'public';
+        return adminJsonRes({
+          authenticated: caller.authenticated,
+          authMode,
+          scope: caller.scope,
+          isAdmin: caller.isAdmin,
+          memberId: caller.memberId,
+          memberName: caller.memberName,
+        });
+      }
+
+      // Logout browser session (deletes session row + clears HttpOnly cookie)
+      if (request.method === 'POST' && path === '/api/auth/logout') {
+        const rawCookie = parseCookieValue(request, SESSION_COOKIE_NAME);
+        if (rawCookie) {
+          const sHash = await sha256Hex(rawCookie);
+          await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
+        }
+        return adminJsonRes(
+          { ok: true },
+          200,
+          { 'Set-Cookie': buildSessionCookie('', request, url, 0) },
+        );
+      }
+
+      // Dashboard Shell HTML
       if (request.method === 'GET' && path === '/') {
         const settings = await loadSettings(db, envDefaults);
         return htmlRes(renderDashboardHtml({ boardTitle: settings.boardTitle }));
       }
 
-      // Public Board JSON
+      // Board JSON
       if (request.method === 'GET' && path === '/api/board') {
         const settings = await loadSettings(db, envDefaults);
-        const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
-        if (viewErr) return viewErr;
+        const access = await requireBoardAccess(request, url, settings, now);
+        if (!access.ok) return access.response;
         const from = (url.searchParams.get('from') || '').trim();
         const to = (url.searchParams.get('to') || '').trim();
         const rawPeriod = url.searchParams.get('period');
@@ -476,14 +876,15 @@ export function createApp({
           ? url.searchParams.get('source')
           : 'all';
         const board = await buildBoardPayload(db, { period, from, to, source, envDefaults, now });
-        return jsonRes(board);
+        const payload = { ...board, viewer: access.viewer };
+        return jsonRes(payload, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
       }
 
-      // Public Board CSV Settlement Export
+      // Board CSV Settlement Export
       if (request.method === 'GET' && path === '/api/board/export.csv') {
         const settings = await loadSettings(db, envDefaults);
-        const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
-        if (viewErr) return viewErr;
+        const access = await requireBoardAccess(request, url, settings, now);
+        if (!access.ok) return access.response;
         const from = (url.searchParams.get('from') || '').trim();
         const to = (url.searchParams.get('to') || '').trim();
         const rawPeriod = url.searchParams.get('period');
@@ -510,12 +911,12 @@ export function createApp({
         });
       }
 
-      // Public Per-Member Drill-Down Detail
+      // Per-Member Drill-Down Detail
       const boardMemberMatch = path.match(/^\/api\/board\/member\/([^/]+)$/);
       if (request.method === 'GET' && boardMemberMatch) {
         const settings = await loadSettings(db, envDefaults);
-        const viewErr = await requireViewKeyIfEnabled(request, url, settings, now);
-        if (viewErr) return viewErr;
+        const access = await requireBoardAccess(request, url, settings, now);
+        if (!access.ok) return access.response;
         const memberId = decodeURIComponent(boardMemberMatch[1]);
         const from = (url.searchParams.get('from') || '').trim();
         const to = (url.searchParams.get('to') || '').trim();
@@ -526,8 +927,8 @@ export function createApp({
             ? 'custom'
             : 'today';
         const detail = await buildMemberDetailPayload(db, memberId, { period, from, to, envDefaults, now });
-        if (!detail) return jsonRes({ error: 'Member not found.' }, 404);
-        return jsonRes(detail);
+        if (!detail) return jsonRes({ error: 'Member not found.' }, 404, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
+        return jsonRes(detail, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
       }
 
       // Member Usage Sync (Bearer member token)
@@ -966,7 +1367,7 @@ export function createApp({
 
       // --- Admin Routes (strict same-origin, zero wildcard CORS) ---
       if (path.startsWith('/api/admin/')) {
-        const authErr = await requireAdmin(request, now);
+        const authErr = await requireAdmin(request, now, url);
         if (authErr) return authErr;
 
         if (request.method === 'GET' && path === '/api/admin/overview') {
@@ -1146,7 +1547,11 @@ export function createApp({
 
           const token = randomToken('agf');
           const tokenHash = await sha256Hex(token);
-          await db.run('UPDATE members SET token_hash = ? WHERE id = ?', [tokenHash, id]);
+          await runBatchedWrites(db, [
+            { sql: 'UPDATE members SET token_hash = ? WHERE id = ?', params: [tokenHash, id] },
+            { sql: 'DELETE FROM web_sessions WHERE member_id = ?', params: [id] },
+            { sql: 'DELETE FROM web_tickets WHERE member_id = ?', params: [id] },
+          ]);
 
           const settings = await loadSettings(db, envDefaults);
           const origin = inferPublicOrigin(request, publicBaseUrl);
@@ -1229,6 +1634,10 @@ export function createApp({
                 id,
               ],
             });
+            if (!nextActive) {
+              stmts.push({ sql: 'DELETE FROM web_sessions WHERE member_id = ?', params: [id] });
+              stmts.push({ sql: 'DELETE FROM web_tickets WHERE member_id = ?', params: [id] });
+            }
             await runBatchedWrites(db, stmts);
             return adminJsonRes({
               ok: true,
@@ -1249,6 +1658,8 @@ export function createApp({
               { sql: 'DELETE FROM device_odometers WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM member_devices WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM subscription_quotas WHERE scope = ?', params: [`member:${id}`] },
+              { sql: 'DELETE FROM web_sessions WHERE member_id = ?', params: [id] },
+              { sql: 'DELETE FROM web_tickets WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM integrity_events WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM members WHERE id = ?', params: [id] },
             ]);
@@ -1270,6 +1681,9 @@ export function createApp({
           if (body && body.monthlyPlanCost !== undefined) {
             const n = Number(body.monthlyPlanCost);
             body.monthlyPlanCost = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+          }
+          if (body && body.boardAccessMode !== undefined) {
+            body.boardAccessMode = body.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
           }
           if (body && body.monthlyPlanCurrency !== undefined) {
             const cur = String(body.monthlyPlanCurrency || 'USD').toUpperCase();

@@ -18,6 +18,7 @@ import {
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   pushSyncPayload,
+  requestWebLoginTicket,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
 
@@ -404,6 +405,11 @@ export function parseFamilySlashCommand(rawInput) {
     if (flag && flag !== '--full' && flag !== 'full') return null;
     return { kind: 'sync', fullSync: Boolean(flag) };
   }
+  if (sub === 'open' && rest.length <= 2) {
+    const flag = rest[1]?.toLowerCase();
+    if (flag && flag !== '--link' && flag !== 'link') return null;
+    return { kind: 'open', linkOnly: Boolean(flag) };
+  }
   if (sub === 'audit' && rest.length === 1) {
     return { kind: 'audit' };
   }
@@ -620,7 +626,8 @@ export async function handlePreInvocation(
       [
         '### `/family` 指令速查 *(0 tokens)*',
         '',
-        '- `/family` 或 `/family 7d` / `/family cycle` / `/family 30d` — 查看家庭组用量排行与个人额度进度',
+        '- `/family` 或 `/family 7d` / `/family cycle` / `/family 30d` — 查看家庭组用量排行与主号订阅余量',
+        '- `/family open` — 生成一次性免密登录链接打开网页看板（无需任何密码）',
         '- `/family sync` 或 `/family sync --full` — 立即增量/全量同步本机 IDE + CLI 用量',
         '- `/family audit` — 查看最近一次上报的脱敏 JSON（隐私审计）',
         '- `/family join agyfam://join?d=...` — 粘贴邀请码加入或切换家庭组',
@@ -684,7 +691,51 @@ export async function handlePreInvocation(
   }
 
   const cfg = readJsonSafe(cfgPath);
+  const hostCfg = readJsonSafe(join(clientConfigDir(home), 'host.json'));
+  const effectiveUrl = cfg?.url || hostCfg?.url || '';
+  const effectiveToken = cfg?.token || '';
+  const effectiveAdminKey =
+    hostCfg?.url && effectiveUrl && hostCfg.url.replace(/\/+$/, '') === effectiveUrl.replace(/\/+$/, '')
+      ? hostCfg.adminKey || ''
+      : '';
+
+  if (cmd.kind === 'open') {
+    if (!effectiveUrl || (!effectiveToken && !effectiveAdminKey)) {
+      return buildZeroTokenMarkdownResponse(
+        '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n`/family join agyfam://join?d=...`',
+      );
+    }
+    try {
+      const ticketRes = await requestWebLoginTicket({
+        url: effectiveUrl,
+        token: effectiveToken,
+        adminKey: effectiveAdminKey,
+        ttlSec: 120,
+        fetchFn,
+      });
+      const roleNote = ticketRes.scope === 'admin' ? '管理员免密会话' : '成员免密会话';
+      return buildZeroTokenMarkdownResponse(
+        `### 一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 \`agy-family open\` 自动拉起浏览器。`,
+      );
+    } catch (err) {
+      return buildZeroTokenMarkdownResponse(`❌ 无法签发一次性登录票据：${err?.message || err}`);
+    }
+  }
+
   if (!cfg?.url || !cfg?.token) {
+    if (effectiveUrl && effectiveAdminKey && cmd.kind === 'status') {
+      try {
+        const board = await fetchBoardSummary({
+          url: effectiveUrl,
+          period: cmd.period,
+          adminKey: effectiveAdminKey,
+          fetchFn,
+        });
+        return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, { url: effectiveUrl }));
+      } catch (err) {
+        return buildZeroTokenMarkdownResponse(`❌ 无法拉取家庭组看板（${effectiveUrl}）：${err?.message || err}`);
+      }
+    }
     return buildZeroTokenMarkdownResponse(
       '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n`/family join agyfam://join?d=...`',
     );
@@ -712,7 +763,14 @@ export async function handlePreInvocation(
 
   // Default: /family [today|7d|cycle|30d]
   try {
-    const board = await fetchBoardSummary({ url: cfg.url, period: cmd.period, viewKey: cfg.viewKey || '', fetchFn });
+    const board = await fetchBoardSummary({
+      url: cfg.url,
+      period: cmd.period,
+      viewKey: cfg.viewKey || '',
+      token: cfg.token || '',
+      adminKey: effectiveAdminKey,
+      fetchFn,
+    });
     return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, cfg));
   } catch (err) {
     return buildZeroTokenMarkdownResponse(`❌ 无法拉取家庭组看板（${cfg.url}）：${err?.message || err}`);
@@ -736,7 +794,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.4.1',
+    clientVersion: '0.5.0',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

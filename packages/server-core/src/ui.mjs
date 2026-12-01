@@ -1924,7 +1924,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.4.1 · MIT</span>
+    <span class="mono">agy-family v0.5.0 · MIT</span>
   </footer>
 </main>
 
@@ -2090,6 +2090,13 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             <div class="field"><label data-i18n="boardNameLbl">家庭组看板名称</label><input id="setBoardTitle" /></div>
             <div class="field"><label data-i18n="resetDay">月度重置日</label><input id="setResetDay" class="mono" type="number" min="1" max="28" /></div>
           </div>
+          <div class="field">
+            <label data-i18n="accessModeLbl">看板访问权限</label>
+            <select id="setAccessMode">
+              <option value="cli-only">仅限 CLI / 成员登录（推荐 · 零密码 · agy-family open）</option>
+              <option value="public">公开只读（知道网址即可看脱敏看板）</option>
+            </select>
+          </div>
           <div class="row-2">
             <div class="field"><label data-i18n="planCostLbl">月订阅总费（可选，按占比算分摊）</label><input id="setPlanCost" class="mono" type="number" min="0" step="0.01" placeholder="如：249.99 或 1800" /></div>
             <div class="field">
@@ -2224,7 +2231,7 @@ const I18N = {
     masterManualHead: '手动更新主号订阅余量（兜底校准）',
     masterTierLbl: '订阅套餐等级', masterLabelLbl: '主号脱敏备注（选填）', saveMasterQuota: '更新主号订阅额度',
     rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。按「组内使用占比 (%) vs 分配份额 (%)」核算成员比例，主号实时同步套餐 5h / 周剩余额度。',
-    boardNameLbl: '家庭组看板名称',
+    boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
     resetDay: '月度重置日', warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
@@ -2264,7 +2271,7 @@ const I18N = {
     masterManualHead: 'Manual Master Quota Calibration',
     masterTierLbl: 'Subscription tier', masterLabelLbl: 'Masked account label (optional)', saveMasterQuota: 'Update master quota',
     rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 master + 5 members). Shares are evaluated in percentages (%), while the master account syncs live 5h / weekly subscription quota.',
-    boardNameLbl: 'Board title',
+    boardNameLbl: 'Board title', accessModeLbl: 'Board access mode',
     resetDay: 'Billing reset day', warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
@@ -2296,6 +2303,10 @@ let chartMode = 'hourly';
 let chartModeManual = false;
 let lastBoardData = null;
 let adminKey = sessionStorage.getItem('agf_admin_key') || '';
+let isAdminSession = false;
+function hasAdminAuth() {
+  return Boolean(adminKey || isAdminSession);
+}
 let expandedMemberId = null;
 let focusedMemberDetail = null;
 let latestInviteUri = '';
@@ -2413,7 +2424,7 @@ async function copyText(str) {
 function updateAdminHeaderTitle() {
   const map = { members: 'tabMembers', master: 'tabMaster', rules: 'tabRules', audit: 'tabAudit' };
   const el = document.getElementById('adminActiveTitle');
-  if (el) el.textContent = adminKey ? t(map[currentAdminTab] || 'adminPanel') : t('adminPanel');
+  if (el) el.textContent = hasAdminAuth() ? t(map[currentAdminTab] || 'adminPanel') : t('adminPanel');
 }
 
 function fmtResetCountdown(ms) {
@@ -2607,10 +2618,71 @@ async function fetchBoard(opts) {
 
   const qs = buildBoardQueryParams(true);
   try {
-    const res = await fetch('/api/board?' + qs.toString(), { headers: viewHeaders() });
+    const res = await fetch('/api/board?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
     if (seq !== boardReqSeq) return;
     if (res.status === 401 || res.status === 429) {
       const errJson = await res.json().catch(() => ({}));
+      const authMode = errJson.authMode || 'view-key';
+      if (authMode === 'cli-only') {
+        const lockSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="color:var(--primary);margin-bottom:8px"><rect x="4" y="11" width="16" height="10" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+        document.getElementById('app').innerHTML =
+          '<div class="gate">' + lockSvg +
+            '<h2 style="font-size:17px;font-weight:600;margin:0">' + esc(lang === 'zh' ? '仅限家庭组成员访问' : 'Members-only family board') + '</h2>' +
+            '<p style="color:var(--body);font-size:12.5px;line-height:1.6;margin:8px 0 14px">' +
+              esc(lang === 'zh'
+                ? '该看板已启用 CLI 零密码鉴权，无需输入密码。请在已加入家庭组的电脑终端执行：'
+                : 'This board uses passwordless CLI authentication. Run the command below on any enrolled device:') +
+            '</p>' +
+            '<div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">' +
+              '<div class="code-block mono" style="flex:1;margin:0;text-align:left">agy-family open</div>' +
+              '<button type="button" class="btn btn-primary btn-sm" id="copyOpenCmdBtn">' + esc(lang === 'zh' ? '复制' : 'Copy') + '</button>' +
+            '</div>' +
+            '<div style="font-size:11.5px;color:var(--muted);margin-bottom:14px">' +
+              esc(lang === 'zh'
+                ? '或手机临时访问：在电脑运行 agy-family open --link 生成一次性链接。'
+                : 'On mobile? Run "agy-family open --link" on desktop for a 5-minute single-use link.') +
+            '</div>' +
+            '<details class="adv-details" style="text-align:left"><summary>' + esc(lang === 'zh' ? '管理员应急密钥解锁' : 'Manager emergency key unlock') + '</summary>' +
+              '<div class="adv-details-body">' +
+                '<div class="field"><input id="gateAdminKey" type="password" class="mono" placeholder="adm_..." /></div>' +
+                '<button type="button" class="btn btn-sm btn-primary" id="gateAdminUnlockBtn">' + esc(lang === 'zh' ? '验证并进入' : 'Unlock') + '</button>' +
+                '<div id="gateAdminErr" class="msg-line" style="color:var(--danger)"></div>' +
+              '</div>' +
+            '</details>' +
+          '</div>';
+        document.getElementById('copyOpenCmdBtn')?.addEventListener('click', async () => {
+          try {
+            await copyText('agy-family open');
+            showToast(lang === 'zh' ? '已复制 agy-family open' : 'Copied agy-family open');
+          } catch {}
+        });
+        document.getElementById('gateAdminUnlockBtn')?.addEventListener('click', async () => {
+          const btn = document.getElementById('gateAdminUnlockBtn');
+          const keyVal = (document.getElementById('gateAdminKey')?.value || '').trim();
+          const errEl = document.getElementById('gateAdminErr');
+          if (errEl) errEl.textContent = '';
+          if (!keyVal) return;
+          await withBtnLoading(btn, async () => {
+            const r = await fetch('/api/auth/admin-session', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', 'X-Admin-Key': keyVal, 'X-Requested-With': 'agy-family' },
+              body: '{}',
+            });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) {
+              if (errEl) errEl.textContent = j.error || 'Invalid admin key';
+              return;
+            }
+            location.reload();
+          });
+        });
+        document.getElementById('gateAdminKey')?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') document.getElementById('gateAdminUnlockBtn')?.click();
+        });
+        return;
+      }
+
       document.getElementById('app').innerHTML =
         '<div class="gate"><h2 style="font-size:16px;font-weight:600">' + esc(lang === 'zh' ? '需要家庭组查看密码' : 'Family group view key required') +
         '</h2><p style="color:var(--body);font-size:12.5px;margin:8px 0 14px">' +
@@ -2626,6 +2698,12 @@ async function fetchBoard(opts) {
     }
     const data = await res.json();
     if (seq !== boardReqSeq) return;
+    if (data.viewer) {
+      isAdminSession = Boolean(data.viewer.isAdmin);
+      if (data.viewer.memberId && !myMemberId) {
+        myMemberId = data.viewer.memberId;
+      }
+    }
     const isTabOrManual = !silent && hasLoadedBoard;
     hasLoadedBoard = true;
     lastBoardData = data;
@@ -2819,7 +2897,7 @@ async function loadMemberDetail(memberId) {
     '</div>';
   const qs = buildBoardQueryParams(false);
   try {
-    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders() });
+    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
     if (seq !== detailReqSeq) return;
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
@@ -3431,9 +3509,12 @@ function renderModelBreakdown(d) {
 
 // Admin API helpers
 async function adminReq(path, opts = {}) {
+  const hdrs = { 'Content-Type': 'application/json', 'X-Requested-With': 'agy-family', ...(opts.headers || {}) };
+  if (adminKey) hdrs['X-Admin-Key'] = adminKey;
   const res = await fetch(path, {
+    credentials: 'same-origin',
     ...opts,
-    headers: { 'Content-Type': 'application/json', 'X-Admin-Key': adminKey, ...(opts.headers || {}) },
+    headers: hdrs,
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || 'HTTP ' + res.status);
@@ -3516,6 +3597,8 @@ async function loadAdmin() {
   updateAdminHeaderTitle();
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
+  const amSel = document.getElementById('setAccessMode');
+  if (amSel) amSel.value = data.settings.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
   document.getElementById('setResetDay').value = data.settings.cycleResetDay ?? 1;
   document.getElementById('setWarnPct').value = data.settings.warnPct ?? 80;
   document.getElementById('setOfflineHrs').value = data.settings.offlineAlertHours ?? 48;
@@ -3809,14 +3892,14 @@ function activateAdminTab(tab) {
 document.getElementById('adminTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-tab]');
   if (!btn) return;
-  if (!adminKey) return;
+  if (!hasAdminAuth()) return;
   activateAdminTab(btn.getAttribute('data-tab'));
 });
 
 document.getElementById('masterQuotaBtn')?.addEventListener('click', () => {
   pendingAdminTab = 'master';
   document.getElementById('adminBtn').click();
-  if (adminKey) activateAdminTab('master');
+  if (hasAdminAuth()) activateAdminTab('master');
 });
 
 function toggleMemberExpand(id) {
@@ -4413,7 +4496,7 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   await withBtnLoading(btn, async () => {
     const qs = buildBoardQueryParams(true);
     try {
-      const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders() });
+      const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
       if (!res.ok) return;
       const blob = await res.blob();
       const objUrl = URL.createObjectURL(blob);
@@ -4455,7 +4538,12 @@ document.getElementById('themeBtn').addEventListener('click', () => {
 document.getElementById('adminBtn').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.add('open');
   updateAdminHeaderTitle();
-  if (adminKey) loadAdmin().catch(() => { adminKey = ''; });
+  if (hasAdminAuth()) {
+    loadAdmin().catch(() => {
+      adminKey = '';
+      isAdminSession = false;
+    });
+  }
 });
 document.getElementById('closeAdmin').addEventListener('click', () => {
   document.getElementById('adminOverlay').classList.remove('open');
@@ -4463,9 +4551,18 @@ document.getElementById('closeAdmin').addEventListener('click', () => {
 document.getElementById('adminOverlay').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) document.getElementById('adminOverlay').classList.remove('open');
 });
-document.getElementById('adminLockBtn').addEventListener('click', () => {
+document.getElementById('adminLockBtn').addEventListener('click', async () => {
   adminKey = '';
+  const wasCookieAdmin = isAdminSession;
+  isAdminSession = false;
   sessionStorage.removeItem('agf_admin_key');
+  if (wasCookieAdmin) {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+  }
+  if (lastBoardData?.viewer?.authMode === 'cli-only') {
+    location.reload();
+    return;
+  }
   document.getElementById('adminContent').style.display = 'none';
   document.getElementById('adminAuthBox').style.display = 'block';
   document.getElementById('adminLockBtn').style.display = 'none';
@@ -4581,6 +4678,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
         method: 'PATCH',
         body: JSON.stringify({
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
+          boardAccessMode: document.getElementById('setAccessMode')?.value === 'cli-only' ? 'cli-only' : 'public',
           defaultDailyCapUsd: 0,
           defaultWeeklyCapUsd: 0,
           defaultCycleCapUsd: 0,

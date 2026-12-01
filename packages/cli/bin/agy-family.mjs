@@ -9,6 +9,7 @@ process.emitWarning = function (warning, ...args) {
   return _origEmitWarning.call(this, warning, ...args);
 };
 
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -32,6 +33,7 @@ import {
   readMasterConfig,
   refreshAgyBarAliasQuota,
   removeMasterConfig,
+  requestWebLoginTicket,
   shouldAutoRefreshMasterQuota,
   syncLocalPricingCache,
   writeActiveAccountCache,
@@ -59,7 +61,7 @@ import {
   writeHostConfig,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.4.1';
+const CLI_VERSION = '0.5.0';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -140,6 +142,8 @@ One CLI for both joining a family group ("上车") and hosting your own board ("
 Join a Family Group (Member):
   agy-family join <agyfam://join?...> [--no-hook] [--daemon]
                                                 Join a Google Family Group board & enable /family in IDE + CLI
+  agy-family open [--link] [--readonly] [--ttl 60]
+                                                Open the family board in your browser passwordlessly via a one-time CLI ticket
   agy-family sync [--dry-run] [--watch] [--full] [--quiet]
                                                 Sync local Desktop IDE + CLI numeric usage (delta by default)
   agy-family status [--period today|7d|cycle|30d]
@@ -165,6 +169,22 @@ Host Your Own Board (Family Manager):
 Privacy guarantee:
   Only read-only numeric SQLite metadata (hour bucket, model, token counts, est. USD) is scanned.
   Prompts, replies, code, file paths, and Google credentials are NEVER read or uploaded.`);
+}
+
+function openUrlInSystemBrowser(targetUrl, platform = process.platform) {
+  if (platform === 'darwin') {
+    const child = spawn('open', [targetUrl], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return true;
+  }
+  if (platform === 'win32') {
+    const child = spawn('cmd', ['/c', 'start', '', targetUrl], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    return true;
+  }
+  const child = spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' });
+  child.unref();
+  return true;
 }
 
 function formatMasterQuotaLine(mq) {
@@ -554,9 +574,55 @@ async function main() {
     return;
   }
 
+  if (cmd === 'open') {
+    const printLinkOnly = args.includes('--link') || args.includes('--print-link') || args.includes('--url-only');
+    const readonly = args.includes('--readonly') || args.includes('--member');
+    const ttlFlag = readFlag(args, '--ttl');
+    const ttlSec = ttlFlag ? Number(ttlFlag) || 60 : printLinkOnly ? 300 : 60;
+    const urlOverride = readFlag(args, '--url');
+    const adminKeyOverride = readFlag(args, '--admin-key');
+
+    const host = readHostConfig();
+    const cfg = getOrCreateClientConfig();
+    const targetUrl = (urlOverride || host?.url || cfg?.url || '').replace(/\/+$/, '');
+    if (!targetUrl) {
+      console.error('Not joined or linked to any family board yet. Run "agy-family join <invite>" or "agy-family deploy".');
+      process.exit(1);
+    }
+
+    const hostMatches = Boolean(host?.url && host.url.replace(/\/+$/, '') === targetUrl && host.adminKey);
+    const clientMatches = Boolean(cfg?.url && cfg.url.replace(/\/+$/, '') === targetUrl && cfg.token);
+    const useAdminKey = readonly ? '' : (adminKeyOverride || (hostMatches ? host.adminKey : ''));
+    const useToken = clientMatches ? cfg.token : (!useAdminKey && cfg?.token ? cfg.token : '');
+
+    const res = await requestWebLoginTicket({
+      url: targetUrl,
+      token: useToken,
+      adminKey: useAdminKey,
+      readonly,
+      ttlSec,
+    });
+
+    const roleLabel = res.scope === 'admin'
+      ? `admin${res.memberName ? ` + ${res.memberName}` : ''}`
+      : (res.memberName || 'member');
+    if (printLinkOnly) {
+      console.log(`One-time login link (${roleLabel}, valid ${res.expiresInSec}s, single use):`);
+      console.log(res.enterUrl);
+      return;
+    }
+
+    openUrlInSystemBrowser(res.enterUrl);
+    console.log(`✓ Opened family board in browser (${roleLabel}, one-time ticket valid ${res.expiresInSec}s)`);
+    console.log(`  Board URL : ${targetUrl}`);
+    return;
+  }
+
   if (cmd === 'status') {
     const cfg = getOrCreateClientConfig();
-    if (!cfg.url) {
+    const host = readHostConfig();
+    const targetUrl = cfg.url || host?.url || '';
+    if (!targetUrl) {
       console.error('Not joined to any family group yet. Run: agy-family join <agyfam://join?...>');
       process.exit(1);
     }
@@ -564,7 +630,14 @@ async function main() {
     const period = pIdx >= 0 ? args[pIdx + 1] || 'today' : 'today';
     const kIdx = args.indexOf('--view-key');
     const viewKey = kIdx >= 0 ? args[kIdx + 1] || '' : cfg.viewKey || '';
-    const board = await fetchBoardSummary({ url: cfg.url, viewKey, period });
+    const hostMatches = Boolean(host?.url && host.url.replace(/\/+$/, '') === targetUrl.replace(/\/+$/, '') && host.adminKey);
+    const board = await fetchBoardSummary({
+      url: targetUrl,
+      viewKey,
+      token: cfg.token || '',
+      adminKey: hostMatches ? host.adminKey : '',
+      period,
+    });
     const s = board.summary || {};
     const headerExtra =
       s.quotaMode === 'pool'

@@ -83,7 +83,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.4.1',
+  clientVersion = '0.5.0',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -164,7 +164,7 @@ export async function buildSyncPayload({
     deviceId: String(deviceId || deriveAnonymousDeviceId()).slice(0, 32),
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.4.1').slice(0, 24),
+      version: String(clientVersion || '0.5.0').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -228,19 +228,72 @@ export async function pushSyncPayload({ url, token, payload, fetchFn = globalThi
   }
 }
 
-export async function fetchBoardSummary({ url, viewKey = '', period = 'today', fetchFn = globalThis.fetch, timeoutMs = 10_000 } = {}) {
+export async function fetchBoardSummary({
+  url,
+  viewKey = '',
+  token = '',
+  adminKey = '',
+  period = 'today',
+  fetchFn = globalThis.fetch,
+  timeoutMs = 10_000,
+} = {}) {
   const base = normalizeBaseUrl(url);
   const qs = new URLSearchParams({ period });
   if (viewKey) qs.set('key', viewKey);
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${String(token).trim()}`;
+  if (adminKey) headers['X-Admin-Key'] = String(adminKey).trim();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchFn(`${base}/api/board?${qs.toString()}`, {
       method: 'GET',
+      headers,
       signal: controller.signal,
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json?.error || `Board fetch failed (HTTP ${res.status})`);
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function requestWebLoginTicket({
+  url,
+  token = '',
+  adminKey = '',
+  readonly = false,
+  ttlSec = 60,
+  fetchFn = globalThis.fetch,
+  timeoutMs = 10_000,
+} = {}) {
+  const base = normalizeBaseUrl(url);
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${String(token).trim()}`;
+  if (adminKey) headers['X-Admin-Key'] = String(adminKey).trim();
+  if (!headers.Authorization && !headers['X-Admin-Key']) {
+    throw new Error('Not joined or linked to any family board. Run "agy-family join <invite>" or "agy-family host link".');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(`${base}/api/auth/ticket`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ readonly: Boolean(readonly), ttlSec }),
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    if (!res.ok) {
+      throw new Error(json?.error || `Ticket request failed (HTTP ${res.status}): ${text.slice(0, 160)}`);
+    }
     return json;
   } finally {
     clearTimeout(timer);
