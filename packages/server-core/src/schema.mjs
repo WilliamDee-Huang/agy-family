@@ -18,6 +18,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     token_hash TEXT NOT NULL UNIQUE,
     expected_email_hash TEXT,
     email_hint TEXT,
+    email_address TEXT,
     quota_pct REAL,
     daily_cap_usd REAL,
     weekly_cap_usd REAL,
@@ -157,6 +158,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   webhookType: 'auto',
   boardAccessMode: 'public',
   boardViewKey: '',
+  maskPublicEmail: false,
+  maskPublicIp: false,
 });
 
 export async function ensureSchema(db) {
@@ -177,6 +180,7 @@ export async function ensureSchema(db) {
   for (const colSql of [
     'ALTER TABLE members ADD COLUMN expected_email_hash TEXT',
     'ALTER TABLE members ADD COLUMN email_hint TEXT',
+    'ALTER TABLE members ADD COLUMN email_address TEXT',
     'ALTER TABLE members ADD COLUMN last_email_hash TEXT',
     'ALTER TABLE members ADD COLUMN last_account_status TEXT',
   ]) {

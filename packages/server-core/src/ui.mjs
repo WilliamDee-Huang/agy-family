@@ -1924,7 +1924,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.2 · MIT</span>
+    <span class="mono">agy-family v0.6.3 · MIT</span>
   </footer>
 </main>
 
@@ -2019,7 +2019,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             </div>
           </div>
           <div class="field">
-            <label data-i18n="emailLbl">家庭组 Google 邮箱（选填 · 仅存 SHA-256 指纹，切其他号自动免计）</label>
+            <label data-i18n="emailLbl">家庭组 Google 邮箱（选填 · 默认在看板展示，可在规则中开启脱敏遮挡；切其他号自动免计）</label>
             <input id="newMemberEmail" class="mono" type="email" autocomplete="off" placeholder="如：alice@gmail.com（留空则不校验账号，服务端绝不存明文）" />
           </div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -2063,7 +2063,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
               </select>
             </div>
             <div class="field">
-              <label data-i18n="masterLabelLbl">主号脱敏备注（选填）</label>
+              <label data-i18n="masterLabelLbl">主号邮箱 / 备注（选填）</label>
               <input id="mqLabelInput" class="mono" placeholder="如：主号 · cl***@gmail.com" />
             </div>
           </div>
@@ -2094,8 +2094,24 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             <label data-i18n="accessModeLbl">看板访问权限</label>
             <select id="setAccessMode">
               <option value="cli-only">仅限 CLI / 成员登录（推荐 · 零密码 · agy-family open）</option>
-              <option value="public">公开只读（知道网址即可看脱敏看板）</option>
+              <option value="public">公开只读（知道网址即可查看看板）</option>
             </select>
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label data-i18n="maskEmailLbl">页面邮箱显示</label>
+              <select id="setMaskEmail">
+                <option value="false">默认公开完整邮箱（成员可见）</option>
+                <option value="true">开启脱敏遮挡（如 xy***@gmail.com）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label data-i18n="maskIpLbl">页面 IP 显示</label>
+              <select id="setMaskIp">
+                <option value="false">默认公开完整 IP（成员可见）</option>
+                <option value="true">开启脱敏遮挡（如 104.233.*.*）</option>
+              </select>
+            </div>
           </div>
           <div class="row-2">
             <div class="field"><label data-i18n="planCostLbl">月订阅总费（可选，按占比算分摊）</label><input id="setPlanCost" class="mono" type="number" min="0" step="0.01" placeholder="如：249.99 或 1800" /></div>
@@ -2223,15 +2239,16 @@ const I18N = {
     addMember: '添加家庭成员', name: '成员姓名 / 昵称', roleLbl: '家庭组角色', roleMember: '家庭成员', roleManager: '主号（家庭组管理员）',
     roleManagerShort: '主号', color: '标识色',
     quotaPctLbl: '配额比例 (%) · 留空自动均分',
-    emailLbl: '家庭组 Google 邮箱（选填 · 仅存 SHA-256 指纹，切其他号自动免计）',
+    emailLbl: '家庭组 Google 邮箱（选填 · 默认在看板展示，可在规则中开启脱敏遮挡；切其他号自动免计）',
     acctVerified: '✓ 家庭组号', acctMismatch: '非家庭组号 · 免计', acctPending: '待核验',
     genInvite: '创建成员并生成邀请码', memberList: '已添加成员',
     masterQuotaHead: '主号实时订阅额度', clearMasterQuota: '清除记录',
     masterAutoSyncHead: '命令行自动同步主号订阅额度（推荐）',
     masterManualHead: '手动更新主号订阅余量（兜底校准）',
-    masterTierLbl: '订阅套餐等级', masterLabelLbl: '主号脱敏备注（选填）', saveMasterQuota: '更新主号订阅额度',
+    masterTierLbl: '订阅套餐等级', masterLabelLbl: '主号邮箱 / 备注（选填）', saveMasterQuota: '更新主号订阅额度',
     rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。按「组内使用占比 (%) vs 分配份额 (%)」核算成员比例，主号实时同步套餐 5h / 周剩余额度。',
     boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
+    maskEmailLbl: '页面邮箱显示', maskIpLbl: '页面 IP 显示',
     resetDay: '月度重置日', warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     tzLbl: '统计时区',
     viewKeyLbl: '家庭组查看密码（留空则公开，新邀请码自动携带）',
@@ -2263,15 +2280,16 @@ const I18N = {
     addMember: 'Add family member', name: 'Name', roleLbl: 'Role', roleMember: 'Family member', roleManager: 'Master (Family Manager)',
     roleManagerShort: 'Master', color: 'Color',
     quotaPctLbl: 'Quota share (%) · blank = auto-equal',
-    emailLbl: 'Family Google email (optional · SHA-256 only, skips non-family accounts)',
+    emailLbl: 'Family Google email (optional · shown on board unless masking is enabled; skips non-family accounts)',
     acctVerified: '✓ Family acct', acctMismatch: 'Other acct · paused', acctPending: 'Acct pending',
     genInvite: 'Add member & generate invite', memberList: 'Current members',
     masterQuotaHead: 'Live Master Subscription Quota', clearMasterQuota: 'Clear',
     masterAutoSyncHead: 'Auto-sync Master Quota via CLI (Recommended)',
     masterManualHead: 'Manual Master Quota Calibration',
-    masterTierLbl: 'Subscription tier', masterLabelLbl: 'Masked account label (optional)', saveMasterQuota: 'Update master quota',
+    masterTierLbl: 'Subscription tier', masterLabelLbl: 'Master email / label (optional)', saveMasterQuota: 'Update master quota',
     rulesNote: 'Follows Google Family Group rules (up to 6 people: 1 master + 5 members). Shares are evaluated in percentages (%), while the master account syncs live 5h / weekly subscription quota.',
     boardNameLbl: 'Board title', accessModeLbl: 'Board access mode',
+    maskEmailLbl: 'Board email visibility', maskIpLbl: 'Board IP visibility',
     resetDay: 'Billing reset day', warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     tzLbl: 'Timezone',
     viewKeyLbl: 'Family group view key (optional; auto-carried in new invites)',
@@ -2955,9 +2973,10 @@ async function loadMemberDetail(memberId) {
       ? '<div class="dev-list">' + d.devices.slice(0, 4).map((dev) => {
           const shortId = '#' + String(dev.deviceId || '').slice(-4);
           const plat = dev.platform ? ' · ' + dev.platform : '';
+          const geoTxt = dev.country ? (dev.city ? dev.country + ' · ' + dev.city : dev.country) : '';
           const net = dev.maskedIp
-            ? ' · ' + dev.maskedIp + (dev.country ? ' (' + dev.country + ')' : '')
-            : (dev.country ? ' · ' + dev.country : '');
+            ? ' · ' + dev.maskedIp + (geoTxt ? ' (' + geoTxt + ')' : '')
+            : (geoTxt ? ' · ' + geoTxt : '');
           const usage = (dev.tokens || 0) > 0 ? ' · ' + fmtPct(dev.sharePct || 0, dev.totalUsd) + ' (' + fmtTok(dev.tokens || 0) + ')' : '';
           return '<div class="dev-row mono">' +
             '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(shortId + plat + net + usage) + '</span>' +
@@ -3599,6 +3618,10 @@ async function loadAdmin() {
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
   const amSel = document.getElementById('setAccessMode');
   if (amSel) amSel.value = data.settings.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
+  const meSel = document.getElementById('setMaskEmail');
+  if (meSel) meSel.value = data.settings.maskPublicEmail ? 'true' : 'false';
+  const miSel = document.getElementById('setMaskIp');
+  if (miSel) miSel.value = data.settings.maskPublicIp ? 'true' : 'false';
   document.getElementById('setResetDay').value = data.settings.cycleResetDay ?? 1;
   document.getElementById('setWarnPct').value = data.settings.warnPct ?? 80;
   document.getElementById('setOfflineHrs').value = data.settings.offlineAlertHours ?? 48;
@@ -3692,7 +3715,8 @@ async function loadAdmin() {
             ? '份额 ' + effPct + '%' + (m.is_auto_quota ? ' (均分)' : ' (指定)')
             : 'Quota ' + effPct + '%' + (m.is_auto_quota ? ' (eq)' : ' (pin)'))
         : '';
-      const emailInfo = m.email_hint ? ' · ' + m.email_hint : '';
+      const adminEmail = m.email_address || m.email_hint || '';
+      const emailInfo = adminEmail ? ' · ' + adminEmail : '';
       const cliVer = m.last_client_version ? String(m.last_client_version) : '';
       const isOutdatedCli = Boolean(cliVer && adminServerVersion && cliVer !== adminServerVersion);
       const verTag = cliVer
@@ -3705,11 +3729,11 @@ async function loadAdmin() {
           : m.account_status === 'unknown'
             ? ' <span class="ntag ntag-gray">' + esc(t('acctPending')) + '</span>'
             : '';
-      const editEmailPh = m.email_hint
+      const editEmailPh = adminEmail
         ? (lang === 'zh'
-            ? '已绑 ' + m.email_hint + '（填新邮箱更换，填 - 解绑，留空不变）'
-            : 'Bound ' + m.email_hint + ' (new email to replace, "-" to unbind)')
-        : (lang === 'zh' ? '如：alice@gmail.com（仅存 SHA-256 指纹）' : 'e.g. alice@gmail.com (SHA-256 only)');
+            ? '已绑 ' + adminEmail + '（填新邮箱更换，填 - 解绑，留空不变）'
+            : 'Bound ' + adminEmail + ' (new email to replace, "-" to unbind)')
+        : (lang === 'zh' ? '如：alice@gmail.com（默认看板展示，可设遮挡）' : 'e.g. alice@gmail.com');
       const devs = Array.isArray(m.devices) ? m.devices : [];
       const distinctIps = new Set(devs.map((dv) => dv.lastIp).filter((ip) => ip && ip !== 'local'));
       const multiDevTag = devs.length >= 2
@@ -4679,6 +4703,8 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
         body: JSON.stringify({
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
           boardAccessMode: document.getElementById('setAccessMode')?.value === 'cli-only' ? 'cli-only' : 'public',
+          maskPublicEmail: document.getElementById('setMaskEmail')?.value === 'true',
+          maskPublicIp: document.getElementById('setMaskIp')?.value === 'true',
           defaultDailyCapUsd: 0,
           defaultWeeklyCapUsd: 0,
           defaultCycleCapUsd: 0,

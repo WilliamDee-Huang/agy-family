@@ -774,7 +774,7 @@ test('Percentage-first quota allocation: auto-equal split, mixed pinned + auto s
   db.close();
 });
 
-test('Google Family email SHA-256 binding: skips non-family sync buckets, verifies matching hash, and never leaks emails on public board', async () => {
+test('Google Family email SHA-256 binding: skips non-family sync buckets, shows full email by default, and masks cleanly when admin enables maskPublicEmail', async () => {
   const { hashEmailSha256, decodeInviteInput } = await import('../packages/core/src/index.mjs');
   const db = createSqliteAdapter(':memory:');
   const now = Date.UTC(2026, 10, 29, 11, 0, 0);
@@ -847,16 +847,32 @@ test('Google Family email SHA-256 binding: skips non-family sync buckets, verifi
   assert.equal(mismatchSync.member.expectedEmailHash, expectedHash);
   assert.equal(mismatchSync.member.dailyUsedUsd, 0);
 
-  // 4. Public board shows masked emailHint + accountStatus='mismatch', and NEVER leaks raw email or expected_email_hash
+  // 4. Default (maskPublicEmail=false): board shows full email + accountStatus='mismatch', NEVER leaks expected_email_hash
   const boardMismatch = await (await req('/api/board?period=today')).json();
   const aliceMismatch = boardMismatch.members[0];
   assert.equal(aliceMismatch.accountBound, true);
-  assert.equal(aliceMismatch.emailHint, 'al***@gmail.com');
+  assert.equal(aliceMismatch.email, 'alice.member@gmail.com');
+  assert.equal(aliceMismatch.emailHint, 'alice.member@gmail.com');
   assert.equal(aliceMismatch.accountStatus, 'mismatch');
   assert.equal(aliceMismatch.usedUsd, 0);
+  assert.equal(boardMismatch.rules.maskPublicEmail, false);
   const rawBoardStr = JSON.stringify(boardMismatch);
-  assert.equal(rawBoardStr.includes('alice.member@gmail.com'), false);
   assert.equal(rawBoardStr.includes(expectedHash), false);
+
+  // 4b. When admin enables maskPublicEmail=true: board masks email as al***@gmail.com and NEVER leaks raw email
+  const maskOnRes = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { maskPublicEmail: true },
+  });
+  assert.equal(maskOnRes.status, 200);
+  const boardMasked = await (await req('/api/board?period=today')).json();
+  assert.equal(boardMasked.rules.maskPublicEmail, true);
+  assert.equal(boardMasked.members[0].emailHint, 'al***@gmail.com');
+  assert.equal(JSON.stringify(boardMasked).includes('alice.member@gmail.com'), false);
+
+  // Reset back to default (unmasked)
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { maskPublicEmail: false } });
 
   // 5. Switch to bound family email (`expectedHash`) -> server accepts buckets and flips status to 'verified'
   const verifiedSync = await (
@@ -1127,7 +1143,7 @@ test('Custom date range & yesterday window: filters both lower and upper bounds 
   db.close();
 });
 
-test('device & IP telemetry: admin sees full IP/platform/geo while public board strictly masks IPs', async () => {
+test('device & IP telemetry: shows full IP by default on board and strictly masks public IPs when admin enables maskPublicIp', async () => {
   const db = createSqliteAdapter(':memory:');
   const now = Date.UTC(2026, 10, 30, 8, 0, 0);
   const app = createApp({
@@ -1210,8 +1226,29 @@ test('device & IP telemetry: admin sees full IP/platform/geo while public board 
   assert.equal(winDev.lastCountry, 'JP');
   assert.equal(winDev.platform, 'Windows');
 
-  // 2. Public /api/board shows masked IP + OS + deviceCount, NEVER raw IPs or raw device IDs
+  // 2. Default (maskPublicIp=false): /api/board & /api/board/member/:id show full IP + OS + deviceCount
+  const boardOpen = await (await req('/api/board?period=today')).json();
+  assert.equal(boardOpen.rules.maskPublicIp, false);
+  assert.equal(JSON.stringify(boardOpen).includes('dev_macbook_abcd'), false);
+  const pubRowOpen = boardOpen.members.find((m) => m.id === created.member.id);
+  assert.equal(pubRowOpen.deviceCount, 2);
+  assert.ok(['macOS', 'Windows'].includes(pubRowOpen.lastPlatform));
+  assert.ok(['203.0.113.42', '2001:db8:85a3::8a2e:370:7334'].includes(pubRowOpen.lastMaskedIp));
+
+  const detailOpen = await (await req(`/api/board/member/${created.member.id}?period=today`)).json();
+  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_macbook_abcd').maskedIp, '203.0.113.42');
+  assert.equal(detailOpen.devices.find((d) => d.deviceId === 'dev_winpc_9876').maskedIp, '2001:db8:85a3::8a2e:370:7334');
+
+  // 3. When admin enables maskPublicIp=true: public board & member detail strictly mask IPs, while admin overview still has full IPs
+  const maskIpOn = await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { maskPublicIp: true },
+  });
+  assert.equal(maskIpOn.status, 200);
+
   const board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.rules.maskPublicIp, true);
   const boardStr = JSON.stringify(board);
   assert.equal(boardStr.includes('203.0.113.42'), false);
   assert.equal(boardStr.includes('8a2e:370:7334'), false);
@@ -1221,7 +1258,6 @@ test('device & IP telemetry: admin sees full IP/platform/geo while public board 
   assert.ok(['macOS', 'Windows'].includes(pubRow.lastPlatform));
   assert.ok(['203.0.*.*', '2001:db8:*:*'].includes(pubRow.lastMaskedIp));
 
-  // 3. Public /api/board/member/:id shows masked IPs and OS for both devices, NEVER raw full IPs
   const detail = await (await req(`/api/board/member/${created.member.id}?period=today`)).json();
   const detailStr = JSON.stringify(detail);
   assert.equal(detailStr.includes('203.0.113.42'), false);

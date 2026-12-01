@@ -26,7 +26,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.2';
+export const SERVER_VERSION = '0.6.3';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -50,6 +50,8 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'webhookType',
   'boardAccessMode',
   'boardViewKey',
+  'maskPublicEmail',
+  'maskPublicIp',
 ]);
 
 const SESSION_COOKIE_NAME = 'agf_session';
@@ -121,19 +123,19 @@ function maskEmailHintServer(cleanEmail) {
 
 async function parseMemberEmailInput(rawVal) {
   if (rawVal === undefined) return { action: 'keep' };
-  if (rawVal === null) return { action: 'clear', hash: null, hint: null };
+  if (rawVal === null) return { action: 'clear', hash: null, email: null, hint: null };
   const s = String(rawVal).trim().toLowerCase();
   if (!s || s === '-' || s === 'clear' || s === 'unbind' || s === 'none') {
-    return { action: 'clear', hash: null, hint: null };
+    return { action: 'clear', hash: null, email: null, hint: null };
   }
   if (/^[a-f0-9]{64}$/.test(s)) {
-    return { action: 'set', hash: s, hint: 'sha256:***' };
+    return { action: 'set', hash: s, email: null, hint: 'sha256:***' };
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) {
     throw new HttpError(400, 'Invalid Google Family email format (e.g. alice@gmail.com, or "-" to unbind).');
   }
   const hash = await sha256Hex(s);
-  return { action: 'set', hash, hint: maskEmailHintServer(s) };
+  return { action: 'set', hash, email: s, hint: maskEmailHintServer(s) };
 }
 
 class HttpError extends Error {
@@ -1198,7 +1200,7 @@ export function createApp({
         if (normSubQuota) {
           const isMismatch = accountStatus === 'mismatch';
           const isExplicitMaster = Boolean(body.subscriptionQuota?.isMasterExplicit);
-          const safeLabel = normSubQuota.accountLabel || member.email_hint || member.name || '';
+          const safeLabel = normSubQuota.accountLabel || member.email_address || member.email_hint || member.name || '';
           const normWithLabel = { ...normSubQuota, accountLabel: safeLabel };
           if (!isMismatch) {
             writeStmts.push({
@@ -1373,7 +1375,7 @@ export function createApp({
         if (request.method === 'GET' && path === '/api/admin/overview') {
           const settings = await loadSettings(db, envDefaults);
           const membersRows = await db.all(
-            "SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
+            "SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
           );
           const resolvedQuotas = resolveFamilyQuotas((membersRows || []).filter((m) => m.active));
           let deviceRows = [];
@@ -1465,6 +1467,7 @@ export function createApp({
           const emailParsed = await parseMemberEmailInput(body.email);
           const expectedEmailHash = emailParsed.action === 'set' ? emailParsed.hash : null;
           const emailHint = emailParsed.action === 'set' ? emailParsed.hint : null;
+          const emailAddress = emailParsed.action === 'set' ? emailParsed.email : null;
           const initAccountStatus = expectedEmailHash ? 'unknown' : 'unbound';
           const dailyCap = body.dailyCapUsd === null || body.dailyCapUsd === undefined ? null : Math.max(0, Number(body.dailyCapUsd));
           const weeklyCap = body.weeklyCapUsd === null || body.weeklyCapUsd === undefined ? null : Math.max(0, Number(body.weeklyCapUsd));
@@ -1483,8 +1486,8 @@ export function createApp({
             });
           }
           stmts.push({
-            sql: `INSERT INTO members (id, name, role, color, token_hash, expected_email_hash, email_hint, last_account_status, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            sql: `INSERT INTO members (id, name, role, color, token_hash, expected_email_hash, email_hint, email_address, last_account_status, quota_pct, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
             params: [
               id,
               name,
@@ -1493,6 +1496,7 @@ export function createApp({
               tokenHash,
               expectedEmailHash,
               emailHint,
+              emailAddress,
               initAccountStatus,
               quotaPct,
               dailyCap,
@@ -1525,6 +1529,7 @@ export function createApp({
                 quotaPct,
                 accountBound: Boolean(expectedEmailHash),
                 emailHint,
+                emailAddress,
                 dailyCapUsd: dailyCap,
                 weeklyCapUsd: weeklyCap,
                 cycleCapUsd: cycleCap,
@@ -1598,14 +1603,17 @@ export function createApp({
             const emailParsed = await parseMemberEmailInput(body.email);
             let nextExpectedHash = existing.expected_email_hash || null;
             let nextEmailHint = existing.email_hint || null;
+            let nextEmailAddress = existing.email_address || null;
             let nextAccountStatus = existing.last_account_status || (nextExpectedHash ? 'unknown' : 'unbound');
             if (emailParsed.action === 'clear') {
               nextExpectedHash = null;
               nextEmailHint = null;
+              nextEmailAddress = null;
               nextAccountStatus = 'unbound';
             } else if (emailParsed.action === 'set') {
               nextExpectedHash = emailParsed.hash;
               nextEmailHint = emailParsed.hint;
+              nextEmailAddress = emailParsed.email;
               const lastHash = existing.last_email_hash ? String(existing.last_email_hash).trim().toLowerCase() : '';
               nextAccountStatus = lastHash ? (lastHash === nextExpectedHash ? 'verified' : 'mismatch') : 'unknown';
             }
@@ -1618,13 +1626,14 @@ export function createApp({
               });
             }
             stmts.push({
-              sql: 'UPDATE members SET name = ?, role = ?, color = ?, expected_email_hash = ?, email_hint = ?, last_account_status = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
+              sql: 'UPDATE members SET name = ?, role = ?, color = ?, expected_email_hash = ?, email_hint = ?, email_address = ?, last_account_status = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
               params: [
                 nextName,
                 nextRole,
                 nextColor,
                 nextExpectedHash,
                 nextEmailHint,
+                nextEmailAddress,
                 nextAccountStatus,
                 nextQuotaPct,
                 nextDaily,
@@ -1647,6 +1656,7 @@ export function createApp({
               quotaPct: nextQuotaPct,
               accountBound: Boolean(nextExpectedHash),
               emailHint: nextEmailHint,
+              emailAddress: nextEmailAddress,
               accountStatus: nextAccountStatus,
               active: Boolean(nextActive),
             });
@@ -1685,6 +1695,12 @@ export function createApp({
           if (body && body.boardAccessMode !== undefined) {
             body.boardAccessMode = body.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
           }
+          if (body && body.maskPublicEmail !== undefined) {
+            body.maskPublicEmail = Boolean(body.maskPublicEmail);
+          }
+          if (body && body.maskPublicIp !== undefined) {
+            body.maskPublicIp = Boolean(body.maskPublicIp);
+          }
           if (body && body.monthlyPlanCurrency !== undefined) {
             const cur = String(body.monthlyPlanCurrency || 'USD').toUpperCase();
             body.monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(cur) ? cur : 'USD';
@@ -1712,10 +1728,10 @@ export function createApp({
               400,
             );
           }
-          const mgr = await db.get("SELECT id, email_hint, name FROM members WHERE role = 'manager' AND active = 1 LIMIT 1");
+          const mgr = await db.get("SELECT id, email_address, email_hint, name FROM members WHERE role = 'manager' AND active = 1 LIMIT 1");
           const normWithLabel = {
             ...norm,
-            accountLabel: norm.accountLabel || mgr?.email_hint || mgr?.name || '',
+            accountLabel: norm.accountLabel || mgr?.email_address || mgr?.email_hint || mgr?.name || '',
           };
           await db.run(
             UPSERT_SUBSCRIPTION_QUOTA_SQL,

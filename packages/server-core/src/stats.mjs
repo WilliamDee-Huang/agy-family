@@ -162,6 +162,36 @@ export function maskIpAddress(rawIp) {
   return '***';
 }
 
+export function maskEmailDisplay(rawEmail) {
+  const s = String(rawEmail || '').trim();
+  if (!s) return '';
+  const at = s.indexOf('@');
+  if (at <= 0) return s;
+  const local = s.slice(0, at);
+  const domain = s.slice(at + 1);
+  if (local.includes('***')) return s;
+  if (local.length <= 1) return `***@${domain}`;
+  if (local.length === 2) return `${local[0]}***@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+export function formatBoardEmail(emailAddress, emailHint, maskEmail = false) {
+  const full = String(emailAddress || '').trim();
+  const hint = String(emailHint || '').trim();
+  if (maskEmail) {
+    return hint || maskEmailDisplay(full) || '';
+  }
+  return full || hint || '';
+}
+
+export function formatBoardIp(rawIp, maskIp = false) {
+  const s = String(rawIp || '').trim();
+  if (!s) return '';
+  if (maskIp) return maskIpAddress(s);
+  if (s === '127.0.0.1' || s === '::1' || s === 'local') return 'local';
+  return s;
+}
+
 export function roundUsd(n) {
   return Math.round((Number(n) || 0) * 10_000) / 10_000;
 }
@@ -993,7 +1023,7 @@ export async function buildBoardPayload(
   }
 
   const membersRaw = await db.all(
-    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
@@ -1251,6 +1281,8 @@ export async function buildBoardPayload(
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
   const quotaMode = poolTotalCredits > 0 ? 'pool' : 'relative';
   const activeMemberCount = (membersRaw || []).length;
+  const maskPublicEmail = Boolean(settings.maskPublicEmail);
+  const maskPublicIp = Boolean(settings.maskPublicIp);
 
   const members = (membersRaw || []).map((raw) => {
     const agg = byMember.get(raw.id);
@@ -1324,7 +1356,8 @@ export async function buildBoardPayload(
       sharePct,
       deviceCount: mergedDeviceIds.size,
       lastPlatform: latestDev?.platform || '',
-      lastMaskedIp: maskIpAddress(latestDev?.last_ip || ''),
+      lastIp: formatBoardIp(latestDev?.last_ip || '', maskPublicIp),
+      lastMaskedIp: formatBoardIp(latestDev?.last_ip || '', maskPublicIp),
       lastCountry: latestDev?.last_country || '',
       sources: {
         desktopUsd: roundUsd(agg.sources.desktop),
@@ -1338,7 +1371,8 @@ export async function buildBoardPayload(
       lastClientVersion: agg.lastClientVersion,
       online: !isOffline,
       accountBound: Boolean(raw.expected_email_hash),
-      emailHint: raw.email_hint || '',
+      email: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
+      emailHint: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
       accountStatus: raw.expected_email_hash ? raw.last_account_status || 'unknown' : 'unbound',
       integrityFlags7d: integrityByMember.get(raw.id) || 0,
     };
@@ -1412,6 +1446,21 @@ export async function buildBoardPayload(
     d.poolPct = poolTotalCredits > 0 ? roundPct((((Number(d.usd) || 0) * creditsPerUsd) / poolTotalCredits) * 100) : null;
   }
 
+  const mgrRow = (membersRaw || []).find((m) => m.role === 'manager') || null;
+  let publicMasterQuota = masterSubscriptionQuota;
+  if (masterSubscriptionQuota && masterSubscriptionQuota.configured) {
+    const rawLbl = String(masterSubscriptionQuota.accountLabel || '').trim();
+    const unmaskedLbl =
+      !maskPublicEmail && mgrRow?.email_address && (!rawLbl || rawLbl === mgrRow.email_hint)
+        ? mgrRow.email_address
+        : rawLbl;
+    const finalLbl = maskPublicEmail ? maskEmailDisplay(unmaskedLbl) : unmaskedLbl;
+    publicMasterQuota = {
+      ...masterSubscriptionQuota,
+      accountLabel: finalLbl,
+    };
+  }
+
   return {
     boardTitle: settings.boardTitle,
     period: win.period,
@@ -1443,6 +1492,8 @@ export async function buildBoardPayload(
       pricingSource: settings.pricingCache?.source || 'builtin',
       pricingCount: Object.keys(settings.pricingCache?.rates || {}).length,
       pricingUpdatedAt: settings.pricingCache?.fetchedAt || null,
+      maskPublicEmail,
+      maskPublicIp,
     },
     cycleInfo: {
       ...cycleInfo,
@@ -1502,7 +1553,7 @@ export async function buildBoardPayload(
     dailyTrend: dailyTrendList,
     modelBreakdown,
     creditsReconciliation,
-    masterSubscriptionQuota,
+    masterSubscriptionQuota: publicMasterQuota,
   };
 }
 
@@ -1572,12 +1623,14 @@ export async function buildMemberDetailPayload(
   { period = 'today', from = '', to = '', envDefaults = {}, now = Date.now() } = {},
 ) {
   const member = await db.get(
-    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
     [memberId],
   );
   if (!member) return null;
 
   const settings = await loadSettings(db, envDefaults);
+  const maskPublicEmail = Boolean(settings.maskPublicEmail);
+  const maskPublicIp = Boolean(settings.maskPublicIp);
   const activeMembers = await db.all(
     'SELECT id, name, role, quota_pct, active FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
@@ -1778,7 +1831,7 @@ export async function buildMemberDetailPayload(
   let knownDevices = [];
   try {
     knownDevices = await db.all(
-      'SELECT device_id, platform, client_kind, client_version, last_ip, last_country, last_seen_at FROM member_devices WHERE member_id = ? ORDER BY last_seen_at DESC',
+      'SELECT device_id, platform, client_kind, client_version, last_ip, last_country, last_city, last_seen_at FROM member_devices WHERE member_id = ? ORDER BY last_seen_at DESC',
       [member.id],
     );
   } catch {
@@ -1807,8 +1860,10 @@ export async function buildMemberDetailPayload(
         ...d,
         platform: meta?.platform || '',
         clientVersion: meta?.client_version || '',
-        maskedIp: maskIpAddress(meta?.last_ip || ''),
+        ip: formatBoardIp(meta?.last_ip || '', maskPublicIp),
+        maskedIp: formatBoardIp(meta?.last_ip || '', maskPublicIp),
         country: meta?.last_country || '',
+        city: maskPublicIp ? '' : (meta?.last_city || ''),
         lastUpdatedAt: Math.max(Number(d.lastUpdatedAt) || 0, Number(meta?.last_seen_at) || 0),
         sharePct: periodUsd > 0 ? roundPct((d.totalUsd / periodUsd) * 100) : 0,
       };
@@ -1866,7 +1921,8 @@ export async function buildMemberDetailPayload(
     period: win.period,
     online,
     accountBound: Boolean(member.expected_email_hash),
-    emailHint: member.email_hint || '',
+    email: formatBoardEmail(member.email_address, member.email_hint, maskPublicEmail),
+    emailHint: formatBoardEmail(member.email_address, member.email_hint, maskPublicEmail),
     accountStatus: member.expected_email_hash ? member.last_account_status || 'unknown' : 'unbound',
     lastSeenAt: member.last_seen_at || null,
     lastClientKind: member.last_client_kind || null,

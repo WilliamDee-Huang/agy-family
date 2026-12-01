@@ -71,7 +71,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.2';
+const CLI_VERSION = '0.6.3';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -684,7 +684,9 @@ async function main() {
               id: m.id,
               name: m.name,
               role: m.role || 'member',
-              emailHint: m.email_hint || m.emailHint || '',
+              emailHint: overview?.settings?.maskPublicEmail
+                ? (m.email_hint || m.emailHint || '')
+                : (m.email_address || m.email_hint || m.emailHint || ''),
               online: isOnline,
               lastSeenAt: lastSeenAt || null,
               quotaPct: m.effective_quota_pct ?? m.quotaPct ?? null,
