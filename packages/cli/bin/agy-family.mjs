@@ -71,7 +71,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.5';
+const CLI_VERSION = '0.6.6';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 

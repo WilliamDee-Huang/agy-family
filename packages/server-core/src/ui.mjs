@@ -180,6 +180,37 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     border-radius: 50%;
     background: var(--good);
     flex-shrink: 0;
+    transition: background 0.15s ease;
+  }
+  .sync-dot.paused {
+    background: var(--muted);
+    opacity: 0.6;
+  }
+  .sync-sep {
+    opacity: 0.45;
+    user-select: none;
+  }
+  .refresh-select {
+    appearance: none;
+    -webkit-appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--body);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.2;
+    padding: 1px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+    outline: none;
+  }
+  .refresh-select:hover, .refresh-select:focus-visible {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .refresh-select option {
+    background: var(--surface-card);
+    color: var(--ink);
   }
   .icon-refresh {
     display: inline-grid;
@@ -1740,8 +1771,17 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
     <span class="sync-pill">
-      <span class="sync-dot"></span>
+      <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
+      <span class="sync-sep" aria-hidden="true">·</span>
+      <select class="refresh-select" id="autoRefreshSelect" aria-label="自动刷新间隔" title="自动刷新间隔">
+        <option value="10">10s</option>
+        <option value="15">15s</option>
+        <option value="30" selected>30s</option>
+        <option value="60">1m</option>
+        <option value="300">5m</option>
+        <option value="0">关闭</option>
+      </select>
       <button class="icon-refresh" id="refreshBtn" title="Refresh" aria-label="Refresh">
         <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5V5.2H10.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -1924,7 +1964,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.5 · MIT</span>
+    <span class="mono">agy-family v0.6.6 · MIT</span>
   </footer>
 </main>
 
@@ -2481,6 +2521,15 @@ function applyI18n() {
   if (tpBtn) tpBtn.textContent = lang === 'zh' ? '查看 / 自定义单价' : 'View / Edit rates';
   const advSum = document.getElementById('advancedRulesSummary');
   if (advSum) advSum.textContent = lang === 'zh' ? '高级设置与群通知（时区 / 预警 / 查看密码 / Webhook）' : 'Advanced & Notifications (Timezone / Warn / View Key / Webhook)';
+  const arSel = document.getElementById('autoRefreshSelect');
+  if (arSel) {
+    arSel.title = lang === 'zh' ? '页面自动刷新间隔' : 'Auto-refresh interval';
+    arSel.setAttribute('aria-label', arSel.title);
+    const offOpt = arSel.querySelector('option[value="0"]');
+    if (offOpt) offOpt.textContent = lang === 'zh' ? '关闭' : 'Off';
+  }
+  const rfBtn = document.getElementById('refreshBtn');
+  if (rfBtn) rfBtn.title = lang === 'zh' ? '立即刷新' : 'Refresh now';
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
   renderGuideBody();
@@ -2724,6 +2773,7 @@ async function fetchBoard(opts) {
     }
     const isTabOrManual = !silent && hasLoadedBoard;
     hasLoadedBoard = true;
+    lastBoardFetchedAt = Date.now();
     lastBoardData = data;
     renderBoard(data);
     if (isTabOrManual) {
@@ -4255,7 +4305,61 @@ document.getElementById('checkOfflineBtn').addEventListener('click', async () =>
   });
 });
 
-document.getElementById('refreshBtn')?.addEventListener('click', () => fetchBoard());
+const ALLOWED_REFRESH_SECS = [0, 10, 15, 30, 60, 300];
+let autoRefreshSec = (() => {
+  const raw = localStorage.getItem('agf_refresh_sec');
+  if (raw === null || raw === '') return 30;
+  const n = Number(raw);
+  return ALLOWED_REFRESH_SECS.includes(n) ? n : 30;
+})();
+let autoRefreshTimer = null;
+let lastBoardFetchedAt = 0;
+
+function formatRefreshLabel(sec) {
+  if (!sec) return lang === 'zh' ? '关闭' : 'Off';
+  if (sec < 60) return sec + 's';
+  return Math.round(sec / 60) + 'm';
+}
+
+function scheduleAutoRefresh() {
+  if (autoRefreshTimer) {
+    clearInterval(autoRefreshTimer);
+    autoRefreshTimer = null;
+  }
+  const sel = document.getElementById('autoRefreshSelect');
+  if (sel && String(sel.value) !== String(autoRefreshSec)) sel.value = String(autoRefreshSec);
+  const dot = document.getElementById('syncDot');
+  if (dot) dot.classList.toggle('paused', autoRefreshSec <= 0);
+  if (autoRefreshSec > 0) {
+    autoRefreshTimer = setInterval(() => {
+      if (document.hidden) return;
+      fetchBoard({ silent: true });
+    }, autoRefreshSec * 1000);
+  }
+}
+
+document.getElementById('autoRefreshSelect')?.addEventListener('change', (ev) => {
+  const n = Number(ev.target.value);
+  autoRefreshSec = ALLOWED_REFRESH_SECS.includes(n) ? n : 30;
+  localStorage.setItem('agf_refresh_sec', String(autoRefreshSec));
+  scheduleAutoRefresh();
+  showToast(
+    autoRefreshSec > 0
+      ? (lang === 'zh' ? '已设为每 ' + formatRefreshLabel(autoRefreshSec) + ' 自动刷新' : 'Auto-refresh set to every ' + formatRefreshLabel(autoRefreshSec))
+      : (lang === 'zh' ? '已关闭自动刷新' : 'Auto-refresh turned off'),
+  );
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && autoRefreshSec > 0 && Date.now() - lastBoardFetchedAt >= autoRefreshSec * 1000) {
+    fetchBoard({ silent: true });
+  }
+});
+
+document.getElementById('refreshBtn')?.addEventListener('click', () => {
+  fetchBoard();
+  scheduleAutoRefresh();
+});
 
 function fmtShortDate(isoKey) {
   const parts = String(isoKey || '').split('-');
@@ -4807,8 +4911,8 @@ document.getElementById('testWebhookBtn').addEventListener('click', async () => 
 });
 
 applyI18n();
+scheduleAutoRefresh();
 fetchBoard();
-setInterval(() => fetchBoard({ silent: true }), 60000);
 </script>
 </body>
 </html>`;
