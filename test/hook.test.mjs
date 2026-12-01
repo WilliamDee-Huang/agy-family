@@ -80,6 +80,9 @@ test('parseFamilySlashCommand distinguishes bare zero-token commands from natura
   assert.deepEqual(parseFamilySlashCommand('/family sync'), { kind: 'sync', fullSync: false });
   assert.deepEqual(parseFamilySlashCommand('/family sync --full'), { kind: 'sync', fullSync: true });
   assert.deepEqual(parseFamilySlashCommand('/family audit'), { kind: 'audit' });
+  assert.deepEqual(parseFamilySlashCommand('/family ls'), { kind: 'ls' });
+  assert.deepEqual(parseFamilySlashCommand('/family open car2'), { kind: 'open', linkOnly: false, car: 'car2', joined: false });
+  assert.deepEqual(parseFamilySlashCommand('/family open --joined'), { kind: 'open', linkOnly: false, car: '', joined: true });
   assert.deepEqual(parseFamilySlashCommand('/family join "agyfam://join?d=abc"'), {
     kind: 'join',
     invite: 'agyfam://join?d=abc',
@@ -161,6 +164,30 @@ test('handlePreInvocation renders /family inline with 0 tokens and injects throt
       { home, fetchFn: mockFetch, now: 1_000_000 + 120_000 },
     );
     assert.deepEqual(rem2, {});
+
+    // 3. Bare /family ls -> 0-token summary of hosted cars + joined car
+    writeFileSync(
+      join(cfgDir, 'hosts.json'),
+      JSON.stringify({
+        version: 1,
+        active: 'car-a',
+        hosts: [
+          { id: 'car-a', boardTitle: '一号家庭车', url: 'https://car-a.workers.dev', adminKey: 'adm_a' },
+          { id: 'car-b', boardTitle: '二号家庭车', url: 'https://car-b.workers.dev', adminKey: 'adm_b' },
+        ],
+      }),
+      'utf8',
+    );
+    const lsRes = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: '/family ls' },
+      { home, fetchFn: mockFetch, now: 1_000_000 },
+    );
+    assert.equal(lsRes.terminationBehavior, 'terminate');
+    const lsMd = lsRes.injectSteps[0].systemMessage.metadata.user_markdown;
+    assert.ok(lsMd.includes('一号家庭车'));
+    assert.ok(lsMd.includes('https://car-a.workers.dev'));
+    assert.ok(lsMd.includes('二号家庭车'));
+    assert.ok(lsMd.includes('https://fam.example.com'));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

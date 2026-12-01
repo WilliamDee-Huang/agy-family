@@ -17,10 +17,14 @@ import {
   fetchBoardSummary,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
+  inspectStatusLineTap,
   pushSyncPayload,
+  readLocalActiveEmailHint,
+  readMasterConfig,
   requestWebLoginTicket,
   writeActiveAccountCache,
 } from '../../core/src/index.mjs';
+import { readHostsRegistry, resolveHostEntry } from './host.mjs';
 
 export const FAMILY_HOOK_NAME = 'agy-family';
 export const LAUNCHD_LABEL = 'io.agy-family.sync';
@@ -38,6 +42,8 @@ description: View Google Family Group Antigravity usage board, agreed cap progre
 
 When the \`agy-family\` \`PreInvocation\` hook is active in \`~/.gemini/config/hooks.json\`, bare commands such as:
 - \`/family\` or \`/family today|7d|cycle|30d\`
+- \`/family ls\` (list hosted cars, joined car, URLs, and bound accounts)
+- \`/family open [car]\` (passwordless one-time browser login link)
 - \`/family sync\` or \`/family sync --full\`
 - \`/family audit\`
 - \`/family join agyfam://join?d=...\`
@@ -405,10 +411,19 @@ export function parseFamilySlashCommand(rawInput) {
     if (flag && flag !== '--full' && flag !== 'full') return null;
     return { kind: 'sync', fullSync: Boolean(flag) };
   }
+  if ((sub === 'ls' || sub === 'list' || sub === 'info' || sub === 'cars') && rest.length === 1) {
+    return { kind: 'ls' };
+  }
   if (sub === 'open' && rest.length <= 2) {
-    const flag = rest[1]?.toLowerCase();
-    if (flag && flag !== '--link' && flag !== 'link') return null;
-    return { kind: 'open', linkOnly: Boolean(flag) };
+    const arg = rest[1] || '';
+    const low = arg.toLowerCase();
+    if (!arg || low === '--link' || low === 'link') {
+      return { kind: 'open', linkOnly: Boolean(arg), car: '', joined: false };
+    }
+    if (low === '--joined' || low === 'joined') {
+      return { kind: 'open', linkOnly: false, car: '', joined: true };
+    }
+    return { kind: 'open', linkOnly: false, car: arg, joined: false };
   }
   if (sub === 'audit' && rest.length === 1) {
     return { kind: 'audit' };
@@ -542,7 +557,7 @@ function formatStatusMarkdown(board, cfg) {
   if (link) {
     lines.push('', `🔗 看板地址：${link}`);
   }
-  lines.push('', '`命令：/family [today|7d|cycle|30d] · /family sync · /family audit`');
+  lines.push('', '`命令：/family [today|7d|cycle|30d] · /family ls · /family open · /family sync · /family audit`');
   return lines.join('\n');
 }
 
@@ -627,13 +642,72 @@ export async function handlePreInvocation(
         '### `/family` 指令速查 *(0 tokens)*',
         '',
         '- `/family` 或 `/family 7d` / `/family cycle` / `/family 30d` — 查看家庭组用量排行与主号订阅余量',
-        '- `/family open` — 生成一次性免密登录链接打开网页看板（无需任何密码）',
+        '- `/family ls` — 一览本机开过的所有车（网址、主号）、当前上的车与登录账号',
+        '- `/family open [车名或序号]` — 生成一次性免密登录链接打开网页看板（无需密码）',
         '- `/family sync` 或 `/family sync --full` — 立即增量/全量同步本机 IDE + CLI 用量',
         '- `/family audit` — 查看最近一次上报的脱敏 JSON（隐私审计）',
         '- `/family join agyfam://join?d=...` — 粘贴邀请码加入或切换家庭组',
         '- `/family leave` — 退出家庭组并删除本地凭证',
       ].join('\n'),
     );
+  }
+
+  if (cmd.kind === 'ls') {
+    const reg = readHostsRegistry({ home });
+    const cfgLocal = readJsonSafe(cfgPath);
+    const localAcct = readLocalActiveEmailHint({ home });
+    const mCfg = readMasterConfig({ home });
+    const tapSt = inspectStatusLineTap({ home });
+
+    const lines = ['### `agy-family` 车辆与账号总览 *(0 tokens)*', ''];
+    lines.push(
+      `**本机当前 Antigravity 账号**：${localAcct ? `\`${localAcct.maskedEmail}\` (${localAcct.source})` : '未检测到本地登录'}`,
+    );
+    lines.push('');
+
+    lines.push(`#### 🚗 我开的车（${reg.hosts.length}）`);
+    if (reg.hosts.length === 0) {
+      lines.push('- 暂无（终端运行 `agy-family deploy --self --daemon` 可一键免费开车）');
+    } else {
+      reg.hosts.forEach((h, idx) => {
+        const activeBadge = h.id === reg.active ? ' `当前默认`' : '';
+        lines.push(
+          `- **[${idx + 1}] ${h.id}**（${h.boardTitle || 'Antigravity 家庭组'}）${activeBadge} — ${h.url || '(未知)'}`,
+        );
+      });
+    }
+    lines.push('');
+
+    lines.push('#### 🎫 我上的车');
+    if (!cfgLocal?.url) {
+      lines.push('- 尚未上车（执行 `/family join agyfam://join?d=...` 加入家庭组）');
+    } else {
+      const joinedUrl = String(cfgLocal.url).replace(/\/+$/, '');
+      const sameIdx = reg.hosts.findIndex((h) => h.url === joinedUrl);
+      const sameNote = sameIdx >= 0 ? ` *(同我开的车 [${sameIdx + 1}] ${reg.hosts[sameIdx].id})*` : '';
+      let acctNote = '';
+      if (cfgLocal.expectedEmailHash) {
+        if (localAcct?.emailHash) {
+          acctNote =
+            localAcct.emailHash === cfgLocal.expectedEmailHash
+              ? ' · `✓ 账号匹配`'
+              : ' · `⚠ 账号不匹配（暂停上报）`';
+        } else {
+          acctNote = ' · 已绑定 SHA-256 邮箱';
+        }
+      }
+      lines.push(
+        `- **${cfgLocal.boardTitle || joinedUrl}**${sameNote} — ${joinedUrl}`,
+      );
+      lines.push(`  - 车位：**${cfgLocal.memberName || '(已绑定)'}**${acctNote}`);
+    }
+    lines.push('');
+
+    lines.push(
+      `**主号余量采集**：${mCfg ? `\`${mCfg.maskedEmail || '已绑定'}\`（${tapSt.installed ? (tapSt.chained ? '已激活 · 链式共存' : '已激活 · 独立') : '未安装 statusLine'}）` : '未绑定'}`,
+    );
+    lines.push('', '`终端完整实时详情：agy-family ls · 切换主车：agy-family host use <车名或序号>`');
+    return buildZeroTokenMarkdownResponse(lines.join('\n'));
   }
 
   if (cmd.kind === 'join') {
@@ -691,36 +765,58 @@ export async function handlePreInvocation(
   }
 
   const cfg = readJsonSafe(cfgPath);
-  const hostCfg = readJsonSafe(join(clientConfigDir(home), 'host.json'));
-  const effectiveUrl = cfg?.url || hostCfg?.url || '';
-  const effectiveToken = cfg?.token || '';
-  const effectiveAdminKey =
-    hostCfg?.url && effectiveUrl && hostCfg.url.replace(/\/+$/, '') === effectiveUrl.replace(/\/+$/, '')
-      ? hostCfg.adminKey || ''
-      : '';
+  const hostCfg = resolveHostEntry('', { home });
 
   if (cmd.kind === 'open') {
-    if (!effectiveUrl || (!effectiveToken && !effectiveAdminKey)) {
+    let targetHost = null;
+    if (cmd.car) {
+      targetHost = resolveHostEntry(cmd.car, { home });
+      if (!targetHost) {
+        return buildZeroTokenMarkdownResponse(
+          `❌ 未找到名为 \`${cmd.car}\` 的自建车。输入 \`/family ls\` 查看所有已记录的车辆。`,
+        );
+      }
+    } else if (!cmd.joined) {
+      targetHost = hostCfg;
+    }
+
+    const openUrl = (cmd.joined ? cfg?.url : targetHost?.url || cfg?.url || '').replace(/\/+$/, '');
+    const matchedHost =
+      targetHost && targetHost.url === openUrl
+        ? targetHost
+        : readHostsRegistry({ home }).hosts.find((h) => h.url === openUrl) || null;
+    const openAdminKey = cmd.joined ? '' : matchedHost?.adminKey || '';
+    const openToken = cfg?.url && cfg.url.replace(/\/+$/, '') === openUrl ? cfg.token || '' : '';
+
+    if (!openUrl || (!openToken && !openAdminKey)) {
       return buildZeroTokenMarkdownResponse(
         '尚未加入家庭组。请粘贴家庭组管理员发来的邀请码执行：\n\n`/family join agyfam://join?d=...`',
       );
     }
     try {
       const ticketRes = await requestWebLoginTicket({
-        url: effectiveUrl,
-        token: effectiveToken,
-        adminKey: effectiveAdminKey,
+        url: openUrl,
+        token: openToken,
+        adminKey: openAdminKey,
+        readonly: Boolean(cmd.joined),
         ttlSec: 120,
         fetchFn,
       });
       const roleNote = ticketRes.scope === 'admin' ? '管理员免密会话' : '成员免密会话';
       return buildZeroTokenMarkdownResponse(
-        `### 一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 \`agy-family open\` 自动拉起浏览器。`,
+        `### 一次性免密登录链接（${roleNote} · ${ticketRes.expiresInSec}s 单次有效 · 0 tokens）\n\n${ticketRes.enterUrl}\n\n也可在终端直接运行 \`agy-family open${cmd.car ? ` ${cmd.car}` : ''}\` 自动拉起浏览器。`,
       );
     } catch (err) {
       return buildZeroTokenMarkdownResponse(`❌ 无法签发一次性登录票据：${err?.message || err}`);
     }
   }
+
+  const effectiveUrl = cfg?.url || hostCfg?.url || '';
+  const effectiveToken = cfg?.token || '';
+  const effectiveAdminKey =
+    hostCfg?.url && effectiveUrl && hostCfg.url.replace(/\/+$/, '') === effectiveUrl.replace(/\/+$/, '')
+      ? hostCfg.adminKey || ''
+      : '';
 
   if (!cfg?.url || !cfg?.token) {
     if (effectiveUrl && effectiveAdminKey && cmd.kind === 'status') {
@@ -794,7 +890,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.0',
+    clientVersion: '0.6.1',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

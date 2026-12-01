@@ -58,13 +58,16 @@ npm i -g agy-family
   ```
 - **Open the web board passwordlessly** (60s one-time ticket -> 7-day `HttpOnly` cookie; manager machines auto-unlock Admin Console):
   ```sh
-  agy-family open                      # Open directly in your default browser
+  agy-family open                      # Open active hosted or joined board
+  agy-family open <car-name|index>     # Open a specific hosted board when managing multiple cars
+  agy-family open --joined             # Open your joined board explicitly
   agy-family open --link               # Print a 5-minute single-use link for mobile
   ```
-- **Invite members, inspect host, or upgrade anytime**:
+- **Overview all cars, accounts & switch hosts**:
   ```sh
-  agy-family invite "Alice" --email "alice@gmail.com" --quota 20     # Prints ready-to-paste join command
-  agy-family host                                                    # Show board URL, Admin Key & member list
+  agy-family ls                                                      # List all hosted cars, URLs, members, joined board & active account (also `/family ls`)
+  agy-family host use <car-name|index>                               # Switch active hosted board
+  agy-family invite "Alice" --email "alice@gmail.com" --quota 20     # Prints ready-to-paste join command (optional `--car <name>`)
   npm i -g agy-family@latest && agy-family deploy                    # Idempotent zero-downtime upgrade
   ```
 - **Join someone's family board & view dashboard** (works for both Antigravity Desktop IDE & `agy` CLI):

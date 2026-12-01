@@ -58,13 +58,16 @@ npm i -g agy-family
   ```
 - **🔐 零密码打开网页看板**（一次性 60s 票据换取 7 天 `HttpOnly` 会话，主号电脑自动免密解锁「家庭组管理」后台）：
   ```sh
-  agy-family open                     # 自动打开浏览器
+  agy-family open                     # 自动打开当前默认看板
+  agy-family open <车名或序号>         # 多车场景下指定打开某一辆自建车
+  agy-family open --joined            # 打开当前「我上的车」
   agy-family open --link              # 生成 5 分钟单次有效链接（方便手机临时看）
   ```
-- **🎟️ 车主发车票 / 查状态 / 后续升级**：
+- **📋 一览全部开车 / 上车 / 账号信息 & 多车切换**：
   ```sh
-  agy-family invite "成员名" --email "member@gmail.com" --quota 20   # 生成一行上车命令
-  agy-family host                                                    # 查看看板地址与 Admin Key
+  agy-family ls                       # 一条命令列出所有开过的车、网址、主号、成员与当前上的车（对话内也可发 /family ls）
+  agy-family host use <车名或序号>     # 切换当前默认操作的自建车
+  agy-family invite "成员名" --email "member@gmail.com" --quota 20   # 生成一行上车命令（可加 --car <车名>）
   npm i -g agy-family@latest && agy-family deploy                    # 一键平滑升级云端看板（保留数据与密钥）
   ```
 - **🚌 成员上车 & 查看面板**（桌面 IDE 和 `agy` CLI 通用）：

@@ -23,6 +23,56 @@ export function hostConfigPath(home = homedir()) {
   return join(home, '.config', 'agy-family', 'host.json');
 }
 
+export function hostsRegistryPath(home = homedir()) {
+  return join(home, '.config', 'agy-family', 'hosts.json');
+}
+
+function normalizeHostUrl(rawUrl) {
+  return String(rawUrl || '').trim().replace(/\/+$/, '');
+}
+
+export function deriveHostEntryId(entry = {}) {
+  const explicit = String(entry.id || entry.name || entry.workerName || '').trim();
+  if (explicit) return sanitizeWorkerName(explicit);
+  const url = normalizeHostUrl(entry.url || '');
+  if (url) {
+    try {
+      const host = new URL(url).hostname;
+      const firstLabel = host.split('.')[0] || host;
+      return sanitizeWorkerName(firstLabel);
+    } catch {
+      // Fallback below.
+    }
+  }
+  return 'agy-family';
+}
+
+function normalizeHostEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const url = normalizeHostUrl(raw.url || '');
+  const workerName = raw.workerName ? sanitizeWorkerName(raw.workerName) : '';
+  const id = deriveHostEntryId({ ...raw, url, workerName });
+  return {
+    ...raw,
+    id,
+    name: String(raw.name || workerName || id).trim() || id,
+    provider: raw.provider || (url.includes('.workers.dev') || raw.databaseId ? 'cloudflare' : 'self-hosted'),
+    ...(workerName ? { workerName } : {}),
+    url,
+  };
+}
+
+function writeJsonPrivate(filePath, data) {
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  try {
+    chmodSync(filePath, 0o600);
+  } catch {
+    // Ignore on platforms without POSIX chmod semantics.
+  }
+  return filePath;
+}
+
 export function readHostConfig({ home = homedir() } = {}) {
   const p = hostConfigPath(home);
   try {
@@ -35,15 +85,7 @@ export function readHostConfig({ home = homedir() } = {}) {
 }
 
 export function writeHostConfig(data, { home = homedir() } = {}) {
-  const p = hostConfigPath(home);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  try {
-    chmodSync(p, 0o600);
-  } catch {
-    // Ignore on platforms without POSIX chmod semantics.
-  }
-  return p;
+  return writeJsonPrivate(hostConfigPath(home), data);
 }
 
 export function removeHostConfig({ home = homedir() } = {}) {
@@ -51,6 +93,162 @@ export function removeHostConfig({ home = homedir() } = {}) {
   const existed = existsSync(p);
   rmSync(p, { force: true });
   return existed;
+}
+
+export function readHostsRegistry({ home = homedir() } = {}) {
+  const regPath = hostsRegistryPath(home);
+  let active = '';
+  let list = [];
+  try {
+    if (existsSync(regPath)) {
+      const parsed = JSON.parse(readFileSync(regPath, 'utf8').replace(/^\uFEFF/, ''));
+      if (parsed && typeof parsed === 'object') {
+        active = String(parsed.active || '').trim();
+        if (Array.isArray(parsed.hosts)) {
+          list = parsed.hosts.map(normalizeHostEntry).filter(Boolean);
+        }
+      }
+    }
+  } catch {
+    list = [];
+  }
+
+  // Seamlessly migrate/include legacy single-car `host.json` if not yet present in `hosts.json`.
+  const legacy = readHostConfig({ home });
+  if (legacy && (legacy.url || legacy.workerName)) {
+    const normLegacy = normalizeHostEntry(legacy);
+    if (normLegacy) {
+      const idx = list.findIndex(
+        (h) => (normLegacy.url && h.url === normLegacy.url) || h.id === normLegacy.id,
+      );
+      if (idx < 0) {
+        list.unshift(normLegacy);
+        if (!active) active = normLegacy.id;
+      } else if (!active) {
+        active = list[idx].id;
+      }
+    }
+  }
+
+  if (list.length > 0 && !list.some((h) => h.id === active)) {
+    active = list[0].id;
+  }
+
+  return { version: 1, active, hosts: list };
+}
+
+function writeHostsRegistry(registry, { home = homedir() } = {}) {
+  return writeJsonPrivate(hostsRegistryPath(home), {
+    version: 1,
+    active: registry.active || '',
+    hosts: registry.hosts || [],
+  });
+}
+
+export function upsertHostEntry(entry, { home = homedir(), setActive = true } = {}) {
+  const norm = normalizeHostEntry(entry);
+  if (!norm) throw new Error('Invalid host entry.');
+  const reg = readHostsRegistry({ home });
+  const now = Date.now();
+  const idx = reg.hosts.findIndex(
+    (h) =>
+      (norm.url && h.url && h.url === norm.url) ||
+      (norm.id && h.id === norm.id) ||
+      (norm.workerName && h.workerName && h.workerName === norm.workerName),
+  );
+
+  let merged;
+  if (idx >= 0) {
+    const prev = reg.hosts[idx];
+    merged = normalizeHostEntry({
+      ...prev,
+      ...norm,
+      id: norm.id || prev.id,
+      deployedAt: norm.deployedAt || prev.deployedAt,
+      linkedAt: norm.linkedAt || prev.linkedAt,
+      updatedAt: now,
+    });
+    reg.hosts[idx] = merged;
+  } else {
+    merged = { ...norm, updatedAt: now };
+    reg.hosts.push(merged);
+  }
+
+  if (setActive || !reg.active) {
+    reg.active = merged.id;
+  }
+  const registryPath = writeHostsRegistry(reg, { home });
+  let activeHostPath = hostConfigPath(home);
+  if (reg.active === merged.id) {
+    activeHostPath = writeHostConfig(merged, { home });
+  }
+  return { entry: merged, registry: reg, hostConfigPath: activeHostPath, hostsRegistryPath: registryPath };
+}
+
+export function resolveHostEntry(selector = '', { home = homedir() } = {}) {
+  const reg = readHostsRegistry({ home });
+  if (reg.hosts.length === 0) return null;
+  const q = String(selector || '').trim();
+  if (!q) {
+    return reg.hosts.find((h) => h.id === reg.active) || reg.hosts[0] || null;
+  }
+  // 1-based numeric index matching `agy-family ls` order
+  if (/^\d+$/.test(q)) {
+    const idx = Number(q) - 1;
+    if (idx >= 0 && idx < reg.hosts.length) return reg.hosts[idx];
+  }
+  const low = q.toLowerCase().replace(/\/+$/, '');
+  const exact = reg.hosts.find(
+    (h) =>
+      h.id.toLowerCase() === low ||
+      String(h.name || '').toLowerCase() === low ||
+      String(h.workerName || '').toLowerCase() === low ||
+      String(h.url || '').toLowerCase() === low,
+  );
+  if (exact) return exact;
+
+  const partial = reg.hosts.filter(
+    (h) =>
+      h.id.toLowerCase().includes(low) ||
+      String(h.name || '').toLowerCase().includes(low) ||
+      String(h.boardTitle || '').toLowerCase().includes(low) ||
+      String(h.url || '').toLowerCase().includes(low),
+  );
+  if (partial.length === 1) return partial[0];
+  return null;
+}
+
+export function setActiveHost(selector, { home = homedir() } = {}) {
+  const target = resolveHostEntry(selector, { home });
+  if (!target) return null;
+  const reg = readHostsRegistry({ home });
+  reg.active = target.id;
+  writeHostsRegistry(reg, { home });
+  writeHostConfig(target, { home });
+  return { entry: target, registry: reg };
+}
+
+export function removeHostEntry(selector = '', { home = homedir() } = {}) {
+  const reg = readHostsRegistry({ home });
+  if (reg.hosts.length === 0) {
+    const hadLegacy = removeHostConfig({ home });
+    return { removed: hadLegacy ? { id: 'default' } : null, nextActive: null, remaining: 0 };
+  }
+  const target = resolveHostEntry(selector, { home });
+  if (!target) return { removed: null, nextActive: resolveHostEntry('', { home }), remaining: reg.hosts.length };
+
+  reg.hosts = reg.hosts.filter((h) => h.id !== target.id);
+  const nextActive = reg.hosts.length > 0 ? (reg.hosts.find((h) => h.id === reg.active) || reg.hosts[0]) : null;
+  reg.active = nextActive ? nextActive.id : '';
+
+  if (reg.hosts.length > 0) {
+    writeHostsRegistry(reg, { home });
+    writeHostConfig(nextActive, { home });
+  } else {
+    rmSync(hostsRegistryPath(home), { force: true });
+    removeHostConfig({ home });
+  }
+  return { removed: target, nextActive, remaining: reg.hosts.length };
 }
 
 export function generateAdminKey() {
@@ -286,8 +484,18 @@ export async function deployToCloudflare({
   fetchFn = globalThis.fetch,
   log = console.log,
 } = {}) {
-  const existing = readHostConfig({ home }) || {};
-  const finalWorkerName = sanitizeWorkerName(workerName || existing.workerName || 'agy-family');
+  const reg = readHostsRegistry({ home });
+  const requestedWorker = workerName ? sanitizeWorkerName(workerName) : '';
+  const activeHost = resolveHostEntry('', { home });
+  const matchedHost = requestedWorker
+    ? reg.hosts.find(
+        (h) =>
+          (h.workerName && sanitizeWorkerName(h.workerName) === requestedWorker) ||
+          h.id === requestedWorker,
+      ) || null
+    : activeHost;
+  const existing = matchedHost || {};
+  const finalWorkerName = requestedWorker || sanitizeWorkerName(existing.workerName || 'agy-family');
   const finalDbName = String(
     databaseName || (existing.workerName === finalWorkerName ? existing.databaseName : '') || `${finalWorkerName}-db`,
   ).trim();
@@ -433,6 +641,8 @@ export async function deployToCloudflare({
     }
 
     const hostRecord = {
+      id: finalWorkerName,
+      name: finalWorkerName,
       provider: 'cloudflare',
       workerName: finalWorkerName,
       databaseName: finalDbName,
@@ -443,14 +653,15 @@ export async function deployToCloudflare({
       version,
       deployedAt: Date.now(),
     };
-    const savedPath = writeHostConfig(hostRecord, { home });
+    const upserted = upsertHostEntry(hostRecord, { home, setActive: true });
 
     return {
       ok: true,
-      ...hostRecord,
+      ...upserted.entry,
       secretUpdated: needSecretPut,
       pricingSync,
-      hostConfigPath: savedPath,
+      hostConfigPath: upserted.hostConfigPath,
+      hostsRegistryPath: upserted.hostsRegistryPath,
     };
   } finally {
     rmSync(stageDir, { recursive: true, force: true });

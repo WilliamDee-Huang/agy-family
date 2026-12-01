@@ -10,11 +10,18 @@ import {
   deployToCloudflare,
   extractJsonFromCliOutput,
   hostConfigPath,
+  hostsRegistryPath,
   parseDeployedWorkerUrl,
   parseUuidFromText,
   readHostConfig,
+  readHostsRegistry,
+  removeHostEntry,
+  resolveHostEntry,
   sanitizeWorkerName,
+  setActiveHost,
   stageWorkerWorkspace,
+  upsertHostEntry,
+  writeHostConfig,
 } from '../packages/cli/src/host.mjs';
 import { decodeInviteInput } from '../packages/core/src/index.mjs';
 import { createApp } from '../packages/server-core/src/index.mjs';
@@ -192,5 +199,100 @@ test('createMemberInvite hits /api/admin/members and generates ready-to-paste jo
     assert.ok(decoded.expectedEmailHash);
   } finally {
     db.close();
+  }
+});
+
+test('multi-car hosts registry: migrates legacy host.json, switches active car, resolves by name/index/url, and deploys 2nd car without clobbering 1st', async () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'agf-multicar-'));
+  try {
+    // 1. Legacy single host.json is auto-included by readHostsRegistry
+    writeHostConfig(
+      {
+        provider: 'cloudflare',
+        workerName: 'car-one',
+        databaseName: 'car-one-db',
+        databaseId: '11111111-1111-1111-1111-111111111111',
+        url: 'https://car-one.alice.workers.dev',
+        adminKey: 'adm_11111111111111111111111111111111',
+        boardTitle: '一号车',
+      },
+      { home: fakeHome },
+    );
+
+    const reg0 = readHostsRegistry({ home: fakeHome });
+    assert.equal(reg0.hosts.length, 1);
+    assert.equal(reg0.active, 'car-one');
+
+    // 2. Deploying a second car via `--name car-two` gets its own DB, Admin Key, cli-only mode, and keeps car-one in hosts.json
+    let carTwoCliOnly = 0;
+    const mockExec = (args) => {
+      const key = args.slice(0, 2).join(' ');
+      if (args[0] === 'whoami') return { status: 0, stdout: 'ok', stderr: '' };
+      if (key === 'd1 list') return { status: 0, stdout: '[]', stderr: '' };
+      if (key === 'd1 create') {
+        assert.equal(args[2], 'car-two-db');
+        return { status: 0, stdout: 'database_id = "22222222-2222-2222-2222-222222222222"', stderr: '' };
+      }
+      if (key === 'd1 migrations') return { status: 0, stdout: 'ok', stderr: '' };
+      if (args[0] === 'deploy') return { status: 0, stdout: 'https://car-two.alice.workers.dev', stderr: '' };
+      if (key === 'secret put') return { status: 0, stdout: 'ok', stderr: '' };
+      throw new Error(`Unexpected: ${args.join(' ')}`);
+    };
+    const mockFetch = async (url, init) => {
+      if (url === 'https://car-two.alice.workers.dev/api/admin/settings') {
+        assert.equal(JSON.parse(init.body).boardAccessMode, 'cli-only');
+        carTwoCliOnly += 1;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, count: 30, source: 'models.dev' }), { status: 200 });
+    };
+
+    const deployed2 = await deployToCloudflare({
+      packageRoot: REPO_ROOT,
+      home: fakeHome,
+      workerName: 'car-two',
+      boardTitle: '二号车',
+      version: '0.6.1',
+      execFn: mockExec,
+      fetchFn: mockFetch,
+      log: () => {},
+    });
+    assert.equal(deployed2.id, 'car-two');
+    assert.equal(deployed2.databaseId, '22222222-2222-2222-2222-222222222222');
+    assert.notEqual(deployed2.adminKey, 'adm_11111111111111111111111111111111');
+    assert.equal(carTwoCliOnly, 1);
+    assert.equal(existsSync(hostsRegistryPath(fakeHome)), true);
+
+    const reg1 = readHostsRegistry({ home: fakeHome });
+    assert.equal(reg1.hosts.length, 2);
+    assert.equal(reg1.active, 'car-two');
+    assert.equal(readHostConfig({ home: fakeHome }).url, 'https://car-two.alice.workers.dev');
+
+    // 3. Resolve by 1-based index, id, or URL
+    assert.equal(resolveHostEntry('1', { home: fakeHome }).id, 'car-one');
+    assert.equal(resolveHostEntry('2', { home: fakeHome }).id, 'car-two');
+    assert.equal(resolveHostEntry('car-one', { home: fakeHome }).boardTitle, '一号车');
+    assert.equal(resolveHostEntry('https://car-one.alice.workers.dev/', { home: fakeHome }).id, 'car-one');
+
+    // 4. Switch active car back to car-one -> syncs host.json
+    const sw = setActiveHost('1', { home: fakeHome });
+    assert.equal(sw.entry.id, 'car-one');
+    assert.equal(readHostConfig({ home: fakeHome }).id, 'car-one');
+
+    // 5. Link a 3rd self-hosted car and unlink car-one cleanly
+    upsertHostEntry(
+      { id: 'vps-car', url: 'https://board.myvps.io', adminKey: 'adm_vps', boardTitle: 'VPS 车' },
+      { home: fakeHome, setActive: false },
+    );
+    assert.equal(readHostsRegistry({ home: fakeHome }).hosts.length, 3);
+    assert.equal(readHostConfig({ home: fakeHome }).id, 'car-one');
+
+    const rem = removeHostEntry('car-one', { home: fakeHome });
+    assert.equal(rem.removed.id, 'car-one');
+    assert.equal(rem.remaining, 2);
+    assert.equal(rem.nextActive.id, 'car-two');
+    assert.equal(readHostConfig({ home: fakeHome }).id, 'car-two');
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
