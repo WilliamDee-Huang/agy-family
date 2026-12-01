@@ -26,7 +26,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.4';
+export const SERVER_VERSION = '0.6.5';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -1202,19 +1202,22 @@ export function createApp({
           const isExplicitMaster = Boolean(body.subscriptionQuota?.isMasterExplicit);
           const incomingQuotaHash = String(body.subscriptionQuota?.emailHash || '').trim().toLowerCase();
           const validIncomingHash = /^[a-f0-9]{64}$/.test(incomingQuotaHash) ? incomingQuotaHash : '';
-          const mgrBoundHash = String(member.expected_email_hash || '').trim().toLowerCase();
-          const quotaHashMatchesManager = mgrBoundHash
-            ? (validIncomingHash ? validIncomingHash === mgrBoundHash : !isMismatch)
+          const boundHash = String(member.expected_email_hash || '').trim().toLowerCase();
+          const quotaHashMatchesMember = boundHash
+            ? (validIncomingHash ? validIncomingHash === boundHash : !isMismatch)
             : (!isMismatch || isExplicitMaster);
           const safeLabel = normSubQuota.accountLabel || member.email_address || member.email_hint || member.name || '';
           const normWithLabel = { ...normSubQuota, accountLabel: safeLabel };
-          if (!isMismatch) {
+          if (!isMismatch && quotaHashMatchesMember) {
             writeStmts.push({
               sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
               params: buildSubscriptionQuotaParams(`member:${member.id}`, member.id, normWithLabel, now),
             });
+            if (member.role === 'member' && boundHash && accountStatus === 'verified') {
+              masterQuotaUpdated = true;
+            }
           }
-          if (member.role === 'manager' && quotaHashMatchesManager) {
+          if (member.role === 'manager' && quotaHashMatchesMember) {
             writeStmts.push({
               sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
               params: buildSubscriptionQuotaParams('master', member.id, normWithLabel, now),
@@ -1765,7 +1768,7 @@ export function createApp({
         }
 
         if (request.method === 'DELETE' && path === '/api/admin/master-quota') {
-          await db.run('DELETE FROM subscription_quotas WHERE scope = ?', ['master']);
+          await db.run('DELETE FROM subscription_quotas');
           const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
           return adminJsonRes({ ok: true, masterSubscriptionQuota });
         }

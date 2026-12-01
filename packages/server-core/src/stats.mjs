@@ -378,12 +378,284 @@ export function evaluateSubscriptionQuotaRow(row, now = Date.now()) {
   };
 }
 
-export async function loadMasterSubscriptionQuota(db, now = Date.now()) {
+const TIER_RANK = Object.freeze({
+  'Google AI Ultra': 3,
+  'Google AI Pro': 2,
+  Free: 1,
+});
+
+function pickConsensusPlanTier(masterRow, memberEntries) {
+  if (masterRow?.plan_tier) return normalizePlanTierLabel(masterRow.plan_tier);
+  const votes = new Map();
+  for (const e of memberEntries) {
+    const tier = normalizePlanTierLabel(e.row?.plan_tier || '');
+    if (!tier) continue;
+    const prev = votes.get(tier) || { count: 0, latestObserved: 0 };
+    prev.count += 1;
+    prev.latestObserved = Math.max(prev.latestObserved, e.observedAt);
+    votes.set(tier, prev);
+  }
+  let best = '';
+  let bestScore = null;
+  for (const [tier, info] of votes.entries()) {
+    const rank = TIER_RANK[tier] || 0;
+    if (
+      !bestScore ||
+      info.count > bestScore.count ||
+      (info.count === bestScore.count && rank > bestScore.rank) ||
+      (info.count === bestScore.count && rank === bestScore.rank && info.latestObserved > bestScore.latestObserved)
+    ) {
+      best = tier;
+      bestScore = { count: info.count, rank, latestObserved: info.latestObserved };
+    }
+  }
+  return best;
+}
+
+function reconcileQuotaBucket(candidates, { now, maxAgeMs }) {
+  const valid = candidates.filter((c) => c.pct !== null && c.pct !== undefined && Number.isFinite(Number(c.pct)));
+  if (valid.length === 0) return { pct: null, resetAt: null, winner: null };
+
+  const fresh = valid.filter((c) => c.observedAt > 0 && now - c.observedAt <= maxAgeMs);
+  const pool = fresh.length > 0 ? fresh : valid;
+
+  const annotated = pool.map((c) => {
+    const rawReset = c.resetAt && Number(c.resetAt) > QUOTA_EPOCH_SENTINEL_MS ? Number(c.resetAt) : null;
+    const isActiveFuture = Boolean(rawReset && rawReset > now);
+    const isExpired = Boolean(rawReset && rawReset <= now);
+    return {
+      ...c,
+      rawReset,
+      isActiveFuture,
+      isExpired,
+      effPct: isExpired ? 100 : Math.max(0, Math.min(100, Number(c.pct))),
+    };
+  });
+
+  const activeFuture = annotated.filter((c) => c.isActiveFuture);
+  if (activeFuture.length > 0) {
+    // Pick the active window observed most recently (breaking ties by master priority then later reset),
+    // then reconcile monotonically (minimum remaining %) across all observations in that same reset window (±10 min).
+    const newest = [...activeFuture].sort((a, b) => {
+      if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
+      if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
+      return b.rawReset - a.rawReset;
+    })[0];
+    const sameWindow = activeFuture.filter((c) => Math.abs(c.rawReset - newest.rawReset) <= 10 * 60_000);
+    sameWindow.sort((a, b) => {
+      if (Math.abs(a.effPct - b.effPct) > 0.5) return a.effPct - b.effPct;
+      if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
+      return b.observedAt - a.observedAt;
+    });
+    const winner = sameWindow[0];
+    return { pct: winner.effPct, resetAt: winner.rawReset, winner };
+  }
+
+  annotated.sort((a, b) => {
+    const dt = Math.abs(b.observedAt - a.observedAt);
+    if (dt <= 15 * 60_000 && Math.abs(a.effPct - b.effPct) > 0.5) return a.effPct - b.effPct;
+    if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
+    if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
+    return a.effPct - b.effPct;
+  });
+  const winner = annotated[0];
+  return { pct: winner.effPct, resetAt: winner.rawReset, winner };
+}
+
+export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], now = Date.now()) {
+  const rows = Array.isArray(allRows) ? allRows : [];
+  const activeMembers = (membersRaw || []).filter((m) => m && (m.active === undefined || Boolean(m.active)));
+  const memberById = new Map(activeMembers.map((m) => [m.id, m]));
+  const mgrRow = activeMembers.find((m) => m.role === 'manager') || null;
+
+  const masterRow = rows.find((r) => r && r.scope === 'master') || null;
+  const memberQuotasById = new Map();
+  const eligibleMembers = [];
+
+  for (const r of rows) {
+    if (!r || typeof r.scope !== 'string' || !r.scope.startsWith('member:')) continue;
+    const mid = r.scope.slice(7);
+    const m = memberById.get(mid);
+    if (!m || m.last_account_status === 'mismatch') continue;
+    const ev = evaluateSubscriptionQuotaRow(r, now);
+    if (!ev.configured) continue;
+    memberQuotasById.set(mid, ev);
+
+    const isEligible =
+      m.role === 'manager' ||
+      (Boolean(m.expected_email_hash) && m.last_account_status === 'verified');
+    if (isEligible) {
+      eligibleMembers.push({
+        row: r,
+        member: m,
+        observedAt: Number(r.observed_at || r.updated_at) || 0,
+        updatedAt: Number(r.updated_at || r.observed_at) || 0,
+        isMaster: m.role === 'manager',
+      });
+    }
+  }
+
+  const isManualMaster = Boolean(masterRow && masterRow.source === 'manual');
+  const manualCutoffMs = isManualMaster ? Number(masterRow.updated_at || masterRow.observed_at || 0) : 0;
+  const postManualMembers = isManualMaster
+    ? eligibleMembers.filter((e) => e.observedAt > manualCutoffMs)
+    : eligibleMembers;
+
+  const authPlanTier = pickConsensusPlanTier(masterRow, postManualMembers);
+  const tierAlignedMembers = authPlanTier
+    ? postManualMembers.filter((e) => {
+        if (e.isMaster) return true;
+        const mt = normalizePlanTierLabel(e.row?.plan_tier || '');
+        return !mt || mt === authPlanTier;
+      })
+    : postManualMembers;
+
+  const allSources = [];
+  if (masterRow) {
+    allSources.push({
+      row: masterRow,
+      isMaster: true,
+      memberId: masterRow.member_id || mgrRow?.id || null,
+      memberName: mgrRow?.name || 'Master',
+      role: 'manager',
+      observedAt: Number(masterRow.observed_at || masterRow.updated_at) || 0,
+      updatedAt: Number(masterRow.updated_at || masterRow.observed_at) || 0,
+      source: masterRow.source || 'sync',
+    });
+  }
+  for (const e of tierAlignedMembers) {
+    // Avoid double-counting the manager's own older `member:<mgr>` row when `scope='master'` is already newer.
+    if (masterRow && (e.isMaster || e.member.id === masterRow.member_id) && e.observedAt <= Number(masterRow.observed_at || masterRow.updated_at || 0)) {
+      continue;
+    }
+    allSources.push({
+      row: e.row,
+      isMaster: e.isMaster,
+      memberId: e.member.id,
+      memberName: e.member.name,
+      role: e.member.role === 'manager' ? 'manager' : 'member',
+      observedAt: e.observedAt,
+      updatedAt: e.updatedAt,
+      source: e.row.source || 'sync',
+    });
+  }
+
+  if (allSources.length === 0) {
+    return {
+      masterSubscriptionQuota: evaluateSubscriptionQuotaRow(null, now),
+      memberQuotasById,
+    };
+  }
+
+  const buildCands = (pctField, resetField) =>
+    allSources.map((s) => ({
+      pct: s.row[pctField],
+      resetAt: s.row[resetField],
+      observedAt: s.observedAt,
+      updatedAt: s.updatedAt,
+      isMaster: s.isMaster,
+      memberId: s.memberId,
+      memberName: s.memberName,
+      role: s.role,
+      source: s.source,
+    }));
+
+  const g5 = reconcileQuotaBucket(buildCands('gemini_5h_pct', 'gemini_5h_reset_at'), { now, maxAgeMs: 12 * HOUR_MS });
+  const gw = reconcileQuotaBucket(buildCands('gemini_weekly_pct', 'gemini_weekly_reset_at'), { now, maxAgeMs: 7 * DAY_MS });
+  const c5 = reconcileQuotaBucket(buildCands('third_party_5h_pct', 'third_party_5h_reset_at'), { now, maxAgeMs: 12 * HOUR_MS });
+  const cw = reconcileQuotaBucket(buildCands('third_party_weekly_pct', 'third_party_weekly_reset_at'), { now, maxAgeMs: 7 * DAY_MS });
+
+  const winners = [g5.winner, gw.winner, c5.winner, cw.winner].filter(Boolean);
+  const latestObservedAt = winners.length > 0
+    ? Math.max(...winners.map((w) => w.observedAt || 0))
+    : Math.max(...allSources.map((s) => s.observedAt || 0));
+  const latestUpdatedAt = winners.length > 0
+    ? Math.max(...winners.map((w) => w.updatedAt || 0))
+    : Math.max(...allSources.map((s) => s.updatedAt || 0));
+
+  const freshContributorsMap = new Map();
+  for (const s of allSources) {
+    const isFresh = s.observedAt > 0 && now - s.observedAt <= 12 * HOUR_MS;
+    if (!isFresh && !winners.some((w) => w.memberId === s.memberId && w.isMaster === s.isMaster)) continue;
+    const key = s.memberId || (s.isMaster ? '__master__' : s.memberName);
+    const prev = freshContributorsMap.get(key);
+    if (!prev || s.observedAt > prev.observedAt) {
+      freshContributorsMap.set(key, {
+        id: s.memberId || null,
+        name: s.memberName,
+        role: s.role,
+        isMaster: s.isMaster,
+        observedAt: s.observedAt,
+      });
+    }
+  }
+  const contributors = Array.from(freshContributorsMap.values()).sort((a, b) => b.observedAt - a.observedAt);
+  const hasMasterContrib = Boolean(masterRow) || contributors.some((c) => c.isMaster);
+  const hasMemberContrib = contributors.some((c) => !c.isMaster);
+  const syncMode = hasMemberContrib ? (hasMasterContrib ? 'reconciled' : 'collaborative') : 'master';
+  const primaryWinner = g5.winner || gw.winner || c5.winner || cw.winner || allSources[0];
+
+  const mergedRow = {
+    scope: 'master',
+    member_id: masterRow?.member_id || mgrRow?.id || primaryWinner?.memberId || null,
+    account_label: masterRow?.account_label || mgrRow?.email_address || mgrRow?.email_hint || mgrRow?.name || '',
+    plan_tier: authPlanTier || masterRow?.plan_tier || '',
+    gemini_5h_pct: g5.pct,
+    gemini_5h_reset_at: g5.resetAt,
+    gemini_weekly_pct: gw.pct,
+    gemini_weekly_reset_at: gw.resetAt,
+    third_party_5h_pct: c5.pct,
+    third_party_5h_reset_at: c5.resetAt,
+    third_party_weekly_pct: cw.pct,
+    third_party_weekly_reset_at: cw.resetAt,
+    source: syncMode === 'master' ? (masterRow?.source || primaryWinner?.source || 'sync') : `family-${syncMode}`,
+    observed_at: latestObservedAt || now,
+    updated_at: latestUpdatedAt || now,
+  };
+
+  const evaluated = evaluateSubscriptionQuotaRow(mergedRow, now);
+  return {
+    masterSubscriptionQuota: {
+      ...evaluated,
+      syncMode,
+      contributorCount: contributors.length,
+      contributors: contributors.map((c) => ({ name: c.name, role: c.role, observedAt: c.observedAt })),
+      latestContributorName: contributors[0]?.name || '',
+    },
+    memberQuotasById,
+  };
+}
+
+export async function loadMasterSubscriptionQuota(db, now = Date.now(), membersRaw = null) {
   try {
-    const row = await db.get('SELECT * FROM subscription_quotas WHERE scope = ?', ['master']);
-    return evaluateSubscriptionQuotaRow(row || null, now);
+    const rows = await db.all('SELECT * FROM subscription_quotas');
+    const members =
+      Array.isArray(membersRaw)
+        ? membersRaw
+        : await db.all(
+            'SELECT id, name, role, expected_email_hash, email_address, email_hint, last_account_status, active FROM members WHERE active = 1',
+          );
+    return reconcileFamilySubscriptionQuota(rows || [], members || [], now).masterSubscriptionQuota;
   } catch {
     return evaluateSubscriptionQuotaRow(null, now);
+  }
+}
+
+export async function loadAllSubscriptionQuotas(db, now = Date.now(), membersRaw = null) {
+  try {
+    const rows = await db.all('SELECT * FROM subscription_quotas');
+    const members =
+      Array.isArray(membersRaw)
+        ? membersRaw
+        : await db.all(
+            'SELECT id, name, role, expected_email_hash, email_address, email_hint, last_account_status, active FROM members WHERE active = 1',
+          );
+    return reconcileFamilySubscriptionQuota(rows || [], members || [], now);
+  } catch {
+    return {
+      masterSubscriptionQuota: evaluateSubscriptionQuotaRow(null, now),
+      memberQuotasById: new Map(),
+    };
   }
 }
 
@@ -1283,6 +1555,7 @@ export async function buildBoardPayload(
   const activeMemberCount = (membersRaw || []).length;
   const maskPublicEmail = Boolean(settings.maskPublicEmail);
   const maskPublicIp = Boolean(settings.maskPublicIp);
+  const { masterSubscriptionQuota, memberQuotasById } = await loadAllSubscriptionQuotas(db, now, membersRaw);
 
   const members = (membersRaw || []).map((raw) => {
     const agg = byMember.get(raw.id);
@@ -1375,6 +1648,18 @@ export async function buildBoardPayload(
       emailHint: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
       accountStatus: raw.expected_email_hash ? raw.last_account_status || 'unknown' : 'unbound',
       integrityFlags7d: integrityByMember.get(raw.id) || 0,
+      subscriptionQuota: (() => {
+        const mq = memberQuotasById.get(raw.id);
+        if (!mq || !mq.configured) return null;
+        return {
+          planTier: mq.planTier || '',
+          status: mq.status,
+          observedAt: mq.observedAt,
+          stale: mq.stale,
+          gemini: mq.gemini,
+          thirdParty: mq.thirdParty,
+        };
+      })(),
     };
   });
 
@@ -1415,7 +1700,6 @@ export async function buildBoardPayload(
     poolTotalCredits > 0 ? roundPct(((projectedCycleUsd * creditsPerUsd) / poolTotalCredits) * 100) : null;
 
   const creditsReconciliation = await computeCreditsReconciliation(db, membersRaw, settings, cycleInfo);
-  const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
 
   const estUsedCredits = Math.round(totalUsd * creditsPerUsd);
   const poolUsedPct = poolTotalCredits > 0 ? roundPct((estUsedCredits / poolTotalCredits) * 100) : null;

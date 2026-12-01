@@ -1474,6 +1474,181 @@ test('master subscription quota: only manager or admin API updates master quota,
   db.close();
 });
 
+test('collaborative family quota reconciliation: verified members sync shared pool while master is idle, monotonic anti-rollback and tier outlier guard work cleanly', async () => {
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 1, 10, 0, 0);
+  const app = createApp({
+    db,
+    adminKey: 'collab-quota-key',
+    publicBaseUrl: 'https://collab.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'collab-quota-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://collab.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const mgr = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'xy', role: 'manager', email: 'xyy4718@gmail.com' },
+    })
+  ).json();
+  const memA = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'lkj', role: 'member', email: 'lkj@gmail.com' },
+    })
+  ).json();
+  const memB = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'bob', role: 'member', email: 'bob@gmail.com' },
+    })
+  ).json();
+
+  const lkjHash = hashEmailSha256('lkj@gmail.com');
+  const bobHash = hashEmailSha256('bob@gmail.com');
+  const wrongHash = hashEmailSha256('xy060734@gmail.com');
+  const reset5hIso = new Date(now + 4 * 3_600_000).toISOString();
+  const resetWkIso = new Date(now + 6 * 86_400_000).toISOString();
+
+  // 1. Manager is logged into another personal account (mismatch) -> MUST NOT pollute shared pool
+  const mgrWrong = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mgr.token}` },
+      body: {
+        deviceId: 'dev_xy',
+        account: { emailHash: wrongHash, source: 'cli-token' },
+        buckets: [],
+        subscriptionQuota: {
+          emailHash: wrongHash,
+          planTier: 'Google AI Ultra',
+          buckets: { 'gemini-5h': { remainingFraction: 0.9, resetTime: reset5hIso } },
+        },
+      },
+    })
+  ).json();
+  assert.equal(mgrWrong.masterSubscriptionQuota.configured, false);
+
+  // 2. Verified family member `lkj` syncs -> shared family pool immediately updates collaboratively even though master is idle!
+  const lkjSync = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${memA.token}` },
+      body: {
+        deviceId: 'dev_lkj',
+        account: { emailHash: lkjHash, source: 'cli-token' },
+        buckets: [],
+        subscriptionQuota: {
+          emailHash: lkjHash,
+          planTier: 'Google AI Pro',
+          observedAt: now,
+          buckets: {
+            'gemini-5h': { remainingFraction: 0.74, resetTime: reset5hIso },
+            'gemini-weekly': { remainingFraction: 0.81, resetTime: resetWkIso },
+            '3p-5h': { remainingFraction: 1 },
+            '3p-weekly': { remainingFraction: 1 },
+          },
+        },
+      },
+    })
+  ).json();
+  assert.equal(lkjSync.masterQuotaUpdated, true);
+  assert.equal(lkjSync.masterSubscriptionQuota.configured, true);
+  assert.equal(lkjSync.masterSubscriptionQuota.syncMode, 'collaborative');
+  assert.equal(lkjSync.masterSubscriptionQuota.planTier, 'Google AI Pro');
+  assert.equal(lkjSync.masterSubscriptionQuota.gemini.fiveHourPct, 74);
+  assert.equal(lkjSync.masterSubscriptionQuota.gemini.weeklyPct, 81);
+  assert.equal(lkjSync.masterSubscriptionQuota.latestContributorName, 'lkj');
+
+  // 3. Verified member `bob` sends a STALE higher 82% in the SAME 5h reset window -> monotonic guard keeps 74% (no rollback!)
+  now += 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${memB.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: bobHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.82, resetTime: reset5hIso },
+          'gemini-weekly': { remainingFraction: 0.85, resetTime: resetWkIso },
+        },
+      },
+    },
+  });
+  const board1 = await (await req('/api/board?period=today')).json();
+  assert.equal(board1.masterSubscriptionQuota.gemini.fiveHourPct, 74);
+  assert.equal(board1.masterSubscriptionQuota.gemini.weeklyPct, 81);
+  assert.equal(board1.masterSubscriptionQuota.contributorCount, 2);
+  assert.equal(board1.masterSubscriptionQuota.accountLabel, 'xyy4718@gmail.com');
+  const lkjRow = board1.members.find((m) => m.name === 'lkj');
+  const bobRow = board1.members.find((m) => m.name === 'bob');
+  assert.equal(lkjRow.subscriptionQuota.gemini.fiveHourPct, 74);
+  assert.equal(bobRow.subscriptionQuota.gemini.fiveHourPct, 82);
+
+  // 4. `bob` consumes more and reports 65% in same window -> reconciler drops cleanly to 65%
+  now += 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${memB.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash, source: 'cli-token' },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: bobHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.65, resetTime: reset5hIso },
+          'gemini-weekly': { remainingFraction: 0.79, resetTime: resetWkIso },
+        },
+      },
+    },
+  });
+  const board2 = await (await req('/api/board?period=today')).json();
+  assert.equal(board2.masterSubscriptionQuota.gemini.fiveHourPct, 65);
+  assert.equal(board2.masterSubscriptionQuota.gemini.weeklyPct, 79);
+
+  // 5. Manager later syncs `60%` -> syncMode upgrades to 'reconciled' with all 3 contributors
+  now += 60_000;
+  await req('/api/admin/master-quota', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: {
+      emailHash: hashEmailSha256('xyy4718@gmail.com'),
+      planTier: 'Google AI Pro',
+      observedAt: now,
+      buckets: {
+        'gemini-5h': { remainingFraction: 0.6, resetTime: reset5hIso },
+        'gemini-weekly': { remainingFraction: 0.78, resetTime: resetWkIso },
+      },
+    },
+  });
+  const board3 = await (await req('/api/board?period=today')).json();
+  assert.equal(board3.masterSubscriptionQuota.syncMode, 'reconciled');
+  assert.equal(board3.masterSubscriptionQuota.gemini.fiveHourPct, 60);
+  assert.equal(board3.masterSubscriptionQuota.contributorCount, 3);
+
+  db.close();
+});
+
 test('cli-only passwordless auth: one-time CLI tickets, HttpOnly sessions, instant revocation, and CSRF-guarded admin cookie', async () => {
   const db = createSqliteAdapter(':memory:');
   const now = Date.UTC(2026, 10, 30, 18, 0, 0);

@@ -71,7 +71,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.4';
+const CLI_VERSION = '0.6.5';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -382,6 +382,32 @@ async function runHookCommand(eventArg) {
             child.unref();
           }
         } catch {}
+      } else if (capturedRes.captured) {
+        // Collaborative family quota sync: verified members passively help keep the shared family pool up to date!
+        try {
+          const clientCfg = readJsonSafe(clientConfigPath(home));
+          const expectedHash = String(clientCfg?.expectedEmailHash || '').trim().toLowerCase();
+          const capturedHash = String(capturedRes.emailHash || '').trim().toLowerCase();
+          const memberMatches = Boolean(
+            clientCfg?.url &&
+              clientCfg?.token &&
+              (!expectedHash || (capturedHash && capturedHash === expectedHash)),
+          );
+          if (memberMatches) {
+            const throttlePath = join(configBaseDir(home), 'last-member-quota-push.json');
+            const prev = readJsonSafe(throttlePath);
+            const now = Date.now();
+            if (!prev?.ts || now - Number(prev.ts) >= 60_000) {
+              writePrivateJson(throttlePath, { ts: now });
+              const child = spawn(process.execPath, [THIS_CLI_PATH, 'sync', '--quiet'], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+              });
+              child.unref();
+            }
+          }
+        } catch {}
       }
 
       const chain = readJsonSafe(statusLineChainPath(home));
@@ -451,6 +477,13 @@ async function performJoin({ rawInvite, noHook = false, withDaemon = false }) {
       cliPath: THIS_CLI_PATH,
     });
     console.log(`✓ Installed /family zero-token command & auto-sync hook (${info.hooksFile})`);
+    const tap = installStatusLineTap({
+      executable: process.execPath,
+      cliPath: THIS_CLI_PATH,
+    });
+    console.log(
+      `✓ Enabled zero-secret statusLine quota capture (${tap.chained ? 'chained seamlessly with your existing statusLine' : 'standalone'})`,
+    );
   }
   if (withDaemon) {
     const d = installBackgroundDaemon({
@@ -553,18 +586,31 @@ async function main() {
         executable: process.execPath,
         cliPath: THIS_CLI_PATH,
       });
-      console.log(`✓ Enabled /family slash command & Stop auto-sync hook:\n  Skill: ${info.skillFile}\n  Hooks: ${info.hooksFile}`);
+      const tap = installStatusLineTap({
+        executable: process.execPath,
+        cliPath: THIS_CLI_PATH,
+      });
+      console.log(
+        `✓ Enabled /family slash command, Stop auto-sync & zero-secret statusLine quota capture:\n  Skill      : ${info.skillFile}\n  Hooks      : ${info.hooksFile}\n  statusLine : active (${tap.chained ? 'chained with existing statusLine' : 'standalone'})`,
+      );
       return;
     }
     if (action === 'off' || action === 'uninstall' || action === 'remove') {
       const info = uninstallAntigravityIntegration();
-      console.log(`✓ Removed agy-family hook (${info.removedHook ? 'deleted' : 'not present'}) and /family skill (${info.removedSkill ? 'deleted' : 'not present'}).`);
+      const sl = !readMasterConfig() ? uninstallStatusLineTap() : { restored: false };
+      console.log(
+        `✓ Removed agy-family hook (${info.removedHook ? 'deleted' : 'not present'}) and /family skill (${info.removedSkill ? 'deleted' : 'not present'})${sl.restored ? '; restored previous statusLine' : ''}.`,
+      );
       return;
     }
     const status = inspectAntigravityIntegration();
+    const tapStatus = inspectStatusLineTap();
     console.log(`Antigravity /family Integration:`);
-    console.log(`  Hook  : ${status.hookInstalled ? (status.hookEnabled ? 'enabled' : 'disabled') : 'not installed'} (${status.hooksFile})`);
-    console.log(`  Skill : ${status.skillInstalled ? 'installed' : 'not installed'} (${status.skillFile})`);
+    console.log(`  Hook       : ${status.hookInstalled ? (status.hookEnabled ? 'enabled' : 'disabled') : 'not installed'} (${status.hooksFile})`);
+    console.log(`  Skill      : ${status.skillInstalled ? 'installed' : 'not installed'} (${status.skillFile})`);
+    console.log(
+      `  statusLine : ${tapStatus.installed ? `active (${tapStatus.chained ? 'chained' : 'standalone'})` : 'not installed'}`,
+    );
     return;
   }
 

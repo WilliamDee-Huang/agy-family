@@ -1924,7 +1924,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.4 · MIT</span>
+    <span class="mono">agy-family v0.6.5 · MIT</span>
   </footer>
 </main>
 
@@ -3182,6 +3182,30 @@ function renderMemberRows(d) {
     const emailHintHtml = m.emailHint
       ? '<span class="mono" style="color:var(--body)">· ' + esc(m.emailHint) + '</span>'
       : '';
+    const mqMem = m.subscriptionQuota || null;
+    let memQuotaTag = '';
+    if (mqMem && mqMem.gemini) {
+      const g5 = mqMem.gemini.fiveHourPct;
+      const gw = mqMem.gemini.weeklyPct;
+      const qBits = [];
+      if (g5 !== null && g5 !== undefined) qBits.push('5h ' + Math.round(Number(g5)) + '%');
+      if (gw !== null && gw !== undefined) qBits.push((lang === 'zh' ? '周 ' : 'wk ') + Math.round(Number(gw)) + '%');
+      if (qBits.length) {
+        const qCls = mqMem.status === 'limited' ? 'ntag-over' : (mqMem.status === 'low' ? 'ntag-warn' : 'ntag-gray');
+        const tipParts = [];
+        if (mqMem.planTier) tipParts.push(mqMem.planTier);
+        if (g5 !== null && g5 !== undefined) tipParts.push('Gemini 5h: ' + g5 + '%');
+        if (gw !== null && gw !== undefined) tipParts.push('Gemini wk: ' + gw + '%');
+        if (mqMem.thirdParty?.fiveHourPct !== null && mqMem.thirdParty?.fiveHourPct !== undefined) {
+          tipParts.push('3P 5h: ' + mqMem.thirdParty.fiveHourPct + '%');
+        }
+        if (mqMem.thirdParty?.weeklyPct !== null && mqMem.thirdParty?.weeklyPct !== undefined) {
+          tipParts.push('3P wk: ' + mqMem.thirdParty.weeklyPct + '%');
+        }
+        if (mqMem.observedAt) tipParts.push(fmtAgo(mqMem.observedAt));
+        memQuotaTag = '<span class="ntag ' + qCls + ' mono" title="' + esc(tipParts.join(' · ')) + '">' + esc(qBits.join(' · ')) + '</span>';
+      }
+    }
     const devMetaBits = [];
     if (m.lastPlatform) devMetaBits.push(m.lastPlatform);
     if (m.lastMaskedIp && m.lastMaskedIp !== 'local') {
@@ -3201,7 +3225,7 @@ function renderMemberRows(d) {
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
         '<div>' +
-          '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + statusTag + integrityTag + '</div>' +
+          '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + memQuotaTag + statusTag + integrityTag + '</div>' +
           '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + emailHintHtml + devMetaHtml + '</div>' +
         '</div>' +
       '</div></td>' +
@@ -3380,9 +3404,22 @@ function renderBoard(d) {
     if (k4Sub) {
       const subBits = [];
       if (mq.accountLabel) subBits.push(mq.accountLabel);
+      if (mq.syncMode === 'collaborative' && mq.latestContributorName) {
+        subBits.push(
+          lang === 'zh'
+            ? (mq.contributorCount > 1
+                ? '成员 ' + mq.latestContributorName + ' 等 ' + mq.contributorCount + ' 人协同'
+                : '成员 ' + mq.latestContributorName + ' 协同同步')
+            : (mq.contributorCount > 1
+                ? 'Synced by ' + mq.contributorCount + ' members'
+                : 'Synced via ' + mq.latestContributorName),
+        );
+      } else if (mq.syncMode === 'reconciled' && mq.contributorCount > 1) {
+        subBits.push(lang === 'zh' ? mq.contributorCount + ' 人协同校准' : mq.contributorCount + '-way reconciled');
+      }
       if (mq.stale) subBits.push(lang === 'zh' ? '缓存偏旧 · 点击刷新指引' : 'Stale cache');
       else if (g.weeklyResetInMs) subBits.push((lang === 'zh' ? '周重置 ' : 'Wk reset ') + fmtResetCountdown(g.weeklyResetInMs));
-      else subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
+      else if (!mq.syncMode || mq.syncMode === 'master') subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
       k4Sub.style.color = mq.status === 'limited' ? 'var(--danger)' : (mq.status === 'low' || mq.stale ? 'var(--warn)' : 'var(--muted)');
       k4Sub.textContent = subBits.join(' · ');
     }
@@ -3392,11 +3429,11 @@ function renderBoard(d) {
       k4Meta.textContent = t('bindMasterLink');
     }
     if (k4Body) {
-      k4Body.innerHTML = '<div class="kpi-val-row"><div class="kpi-val" style="font-size:18px;color:var(--muted)">' + (lang === 'zh' ? '待绑定主号' : 'Not bound') + '</div></div>';
+      k4Body.innerHTML = '<div class="kpi-val-row"><div class="kpi-val" style="font-size:18px;color:var(--muted)">' + (lang === 'zh' ? '待任意成员同步' : 'Awaiting sync') + '</div></div>';
     }
     if (k4Sub) {
       k4Sub.style.color = 'var(--muted)';
-      k4Sub.textContent = lang === 'zh' ? '运行 agy-family master bind 同步余量' : 'Run agy-family master bind to sync';
+      k4Sub.textContent = lang === 'zh' ? '主号或任一已核验成员使用 agy 后自动捕获' : 'Auto-captured when master or any verified member uses agy';
     }
   }
 
@@ -3829,11 +3866,19 @@ async function loadAdmin() {
           '<div class="mq-track" style="height:5px"><div class="mq-fill ' + cls + '" style="width:' + (hasVal ? Math.max(0, Math.min(100, Number(pct))) : 0) + '%"></div></div>' +
         '</div>';
       };
+      const contribNames = Array.isArray(mq.contributors) ? mq.contributors.map((c) => c.name).filter(Boolean) : [];
+      const contribTag =
+        mq.syncMode === 'collaborative' && contribNames.length
+          ? '<span class="ntag ntag-good">' + esc((lang === 'zh' ? '成员协同：' : 'Via members: ') + contribNames.join(' / ')) + '</span>'
+          : mq.syncMode === 'reconciled' && contribNames.length > 1
+            ? '<span class="ntag ntag-good">' + esc((lang === 'zh' ? '多源综合校准：' : 'Reconciled: ') + contribNames.join(' + ')) + '</span>'
+            : '';
       mqView.innerHTML =
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;flex-wrap:wrap">' +
-          '<div style="display:flex;align-items:center;gap:6px">' +
+          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
             (mq.planTier ? '<span class="mq-tier-pill">' + esc(mq.planTier) + '</span>' : '') +
             (mq.accountLabel ? '<span class="mono" style="color:var(--ink);font-weight:500">' + esc(mq.accountLabel) + '</span>' : '') +
+            contribTag +
           '</div>' +
           '<span class="mono" style="font-size:11px;color:' + (mq.stale ? 'var(--warn)' : 'var(--muted)') + '">' +
             esc((mq.source || 'sync') + ' · ' + fmtAgo(mq.observedAt || mq.updatedAt)) +
