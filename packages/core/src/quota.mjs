@@ -120,7 +120,7 @@ export function readLocalActiveEmailHint({ home = homedir(), platform = process.
         }
       }
       if (email) {
-        return { emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'cli-token' };
+        return { email, emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'cli-token' };
       }
     } catch {}
   }
@@ -143,7 +143,7 @@ export function readLocalActiveEmailHint({ home = homedir(), platform = process.
       parsed?.['agy.onboarding.lastLoginUsername'] || parsed?.['agy.auth.email'] || parsed?.email || '',
     );
     if (email) {
-      return { emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'desktop-app-storage' };
+      return { email, emailHash: hashEmailSha256(email), maskedEmail: maskEmailHint(email), source: 'desktop-app-storage' };
     }
   }
   return null;
@@ -262,8 +262,9 @@ export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = 
   const matchedMaster = Boolean(mCfg && (!mHash || (emailHash && emailHash === mHash)));
 
   const quotaOut = {
+    emailHash: nextSlot.emailHash || '',
     planTier: nextSlot.planTier,
-    accountLabel: nextSlot.accountLabel || mCfg?.maskedEmail || '',
+    accountLabel: (matchedMaster && mCfg?.emailAddress) || nextSlot.accountLabel || mCfg?.maskedEmail || '',
     source: nextSlot.source,
     isMasterExplicit: matchedMaster,
     observedAt: now,
@@ -320,8 +321,9 @@ export function extractLocalSubscriptionQuota({
   if (!buckets) return null;
 
   return {
+    emailHash: normalizeSha256Hex(slot.emailHash || mHash || cleanExpected || ''),
     planTier: normalizePlanTier(slot.planTier || slot.tier || mCfg?.planTier || ''),
-    accountLabel: String(slot.accountLabel || mCfg?.maskedEmail || ''),
+    accountLabel: String((isMasterExplicit && mCfg?.emailAddress) || slot.accountLabel || mCfg?.maskedEmail || ''),
     source: String(slot.source || 'agy-family-statusline'),
     isMasterExplicit,
     observedAt: obs,

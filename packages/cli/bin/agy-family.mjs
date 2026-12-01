@@ -71,7 +71,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.3';
+const CLI_VERSION = '0.6.4';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -784,7 +784,7 @@ async function main() {
 
     console.log('👤 本机当前 Antigravity 账号:');
     if (localAcct) {
-      console.log(`   ${localAcct.maskedEmail}  (来源: ${localAcct.source})`);
+      console.log(`   ${localAcct.email || localAcct.maskedEmail}  (来源: ${localAcct.source})`);
     } else {
       console.log('   (未检测到本地已登录的 Antigravity 账号)');
     }
@@ -848,7 +848,7 @@ async function main() {
           joinedInfo.accountMatch === 'matched'
             ? '✓ 与本机当前账号匹配'
             : joinedInfo.accountMatch === 'mismatch'
-              ? `⚠ 与本机当前账号(${localAcct?.maskedEmail || '未知'})不匹配，已暂停上报`
+              ? `⚠ 与本机当前账号(${localAcct?.email || localAcct?.maskedEmail || '未知'})不匹配，已暂停上报`
               : '已绑定 SHA-256 邮箱';
         console.log(`   绑定号 : ${joinedInfo.emailHint ? `${joinedInfo.emailHint} · ` : ''}${matchLabel}`);
       }
@@ -859,8 +859,13 @@ async function main() {
     console.log('\n⚙ 本地自动化:');
     console.log(`   /family 钩子 : ${hookSt.hookInstalled && hookSt.hookEnabled ? '已启用' : '未启用'}`);
     console.log(`   定时守护进程 : ${daemonSt.installed ? `已安装 (${daemonSt.kind})` : '未安装'}`);
+    const masterDisplay = mCfg?.emailAddress || mCfg?.maskedEmail || '已绑定';
+    const masterMatchNote =
+      mCfg?.emailHash && localAcct?.emailHash && mCfg.emailHash !== localAcct.emailHash
+        ? ` · 当前本机为 ${localAcct.email || localAcct.maskedEmail}（已隔离保护，不覆盖主号）`
+        : '';
     console.log(
-      `   主号余量采集 : ${mCfg ? `${mCfg.maskedEmail || '已绑定'} · ${tapSt.installed ? (tapSt.chained ? '已激活 (与原状态栏链式共存)' : '已激活 (独立)') : '未安装 statusLine 钩子'}` : '未绑定'}`,
+      `   主号余量采集 : ${mCfg ? `${masterDisplay} · ${tapSt.installed ? (tapSt.chained ? '已激活 (与原状态栏链式共存)' : '已激活 (独立)') : '未安装 statusLine 钩子'}${masterMatchNote}` : '未绑定'}`,
     );
 
     console.log('\n快捷命令:');
@@ -1261,20 +1266,43 @@ async function main() {
     if (action === 'bind') {
       const explicitEmail = readFlag(args, '--email').trim().toLowerCase();
       let emailHash = '';
+      let emailAddress = '';
       let maskedEmail = '';
+      let boundSource = '';
+      let boardMgr = null;
+
+      if (targetUrl && targetKey) {
+        try {
+          const ov = await adminApiRequest({ url: targetUrl, adminKey: targetKey, path: '/api/admin/overview', timeoutMs: 8_000 });
+          boardMgr = (ov.members || []).find((m) => m.role === 'manager' && m.active) || null;
+        } catch {
+          boardMgr = null;
+        }
+      }
+
       if (explicitEmail) {
         emailHash = hashEmailSha256(explicitEmail);
+        emailAddress = explicitEmail;
         maskedEmail = maskEmailHint(explicitEmail);
+        boundSource = 'explicit';
+      } else if (boardMgr && (boardMgr.expected_email_hash || boardMgr.email_address)) {
+        emailAddress = String(boardMgr.email_address || '').trim().toLowerCase();
+        emailHash = String(boardMgr.expected_email_hash || (emailAddress ? hashEmailSha256(emailAddress) : '')).trim().toLowerCase();
+        maskedEmail = String(boardMgr.email_hint || (emailAddress ? maskEmailHint(emailAddress) : '')).trim();
+        boundSource = 'board-manager';
       } else {
         const detected = readLocalActiveEmailHint();
         if (detected) {
           emailHash = detected.emailHash;
+          emailAddress = detected.email || '';
           maskedEmail = detected.maskedEmail;
+          boundSource = detected.source || 'local';
         }
       }
 
       const saved = {
         emailHash,
+        ...(emailAddress ? { emailAddress } : {}),
         maskedEmail,
         boundAt: Date.now(),
       };
@@ -1284,11 +1312,29 @@ async function main() {
         cliPath: THIS_CLI_PATH,
       });
 
-      console.log(`✓ Bound Master Subscription Account${maskedEmail ? `: ${maskedEmail}` : ' (will lock onto active agy account)'}`);
-      console.log(`  Master Config : ${cfgFile} (SHA-256 fingerprint only; zero Google tokens stored)`);
+      const displayAcct = emailAddress || maskedEmail || '(will lock onto active agy account)';
+      const srcNote = boundSource === 'board-manager' ? ` (aligned with board manager "${boardMgr?.name || 'Master'}")` : '';
+      console.log(`✓ Bound Master Subscription Account: ${displayAcct}${srcNote}`);
+      console.log(`  Master Config : ${cfgFile} (zero Google tokens stored)`);
       console.log(
         `  Quota Capture : installed built-in statusLine tap (${tap.chained ? 'chained seamlessly with your existing statusLine' : 'standalone'})`,
       );
+
+      if (boardMgr?.expected_email_hash && emailHash && boardMgr.expected_email_hash !== emailHash) {
+        console.warn(
+          `⚠ Warning: Board manager "${boardMgr.name}" is bound to ${boardMgr.email_address || boardMgr.email_hint}, which differs from ${displayAcct}. Server will reject mismatched quota updates until they match.`,
+        );
+      }
+
+      const localNow = readLocalActiveEmailHint();
+      if (localNow?.emailHash && emailHash && localNow.emailHash !== emailHash) {
+        console.log(
+          `ℹ Note: Local Antigravity CLI is currently signed into ${localNow.email || localNow.maskedEmail} (not Master ${displayAcct}).`,
+        );
+        console.log(
+          `  ${localNow.email || localNow.maskedEmail} will NEVER overwrite Master quota; quota auto-syncs whenever ${displayAcct} is active in agy CLI.`,
+        );
+      }
 
       if (args.includes('--daemon')) {
         const d = installBackgroundDaemon({ executable: process.execPath, cliPath: THIS_CLI_PATH });
@@ -1301,7 +1347,7 @@ async function main() {
       if (existingQ && targetUrl && targetKey) {
         await runMasterQuotaSync({ quiet: false, urlOverride: targetUrl, adminKeyOverride: targetKey });
       } else if (targetUrl && targetKey) {
-        console.log('ℹ Quota auto-captures on your next `agy` turn (0 secrets, 100% standalone), or calibrate immediately with `agy-family master set`.');
+        console.log('ℹ Quota auto-captures on your next `agy` turn signed into the Master account, or calibrate immediately with `agy-family master set`.');
       } else {
         console.log('ℹ No hosted board linked yet — run "agy-family deploy" or "agy-family host link".');
       }
@@ -1311,9 +1357,20 @@ async function main() {
     // Default: `agy-family master status`
     const mCfg = readMasterConfig();
     const tapStatus = inspectStatusLineTap();
+    const localNow = readLocalActiveEmailHint();
     console.log('Master Subscription Quota Status (100% Standalone · Zero Secrets):');
     if (mCfg) {
-      console.log(`  Bound Account : ${mCfg.maskedEmail || '(any active agy account)'}`);
+      const mDisp = mCfg.emailAddress || mCfg.maskedEmail || '(any active agy account)';
+      console.log(`  Bound Account : ${mDisp}`);
+      if (localNow) {
+        const matchStr =
+          !mCfg.emailHash
+            ? ''
+            : localNow.emailHash === mCfg.emailHash
+              ? ' (✓ matches Master)'
+              : ' (≠ Master — protected from overwrite)';
+        console.log(`  Local CLI Now : ${localNow.email || localNow.maskedEmail}${matchStr}`);
+      }
       console.log(
         `  Quota Capture : ${tapStatus.installed ? `active (${tapStatus.chained ? 'chained with existing statusLine' : 'standalone'})` : 'not installed (run "agy-family master bind --daemon")'}`,
       );

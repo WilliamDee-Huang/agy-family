@@ -1402,6 +1402,67 @@ test('master subscription quota: only manager or admin API updates master quota,
   assert.equal(webhooks.length, 1);
   assert.ok(webhooks[0].body.content.text.includes('12%'));
 
+  // 4b. When manager has a bound email, mismatched emailHash on /api/admin/master-quota (409) or /api/sync MUST NOT overwrite master quota
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
+  const patchMgr = await req(`/api/admin/members/${mgr.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { email: 'xyy4718@gmail.com' },
+  });
+  assert.equal(patchMgr.status, 200);
+  const wrongAcctHash = hashEmailSha256('xy060734@gmail.com');
+  const rightAcctHash = hashEmailSha256('xyy4718@gmail.com');
+
+  const wrongAdminPush = await req('/api/admin/master-quota', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: {
+      emailHash: wrongAcctHash,
+      planTier: 'Free',
+      accountLabel: 'xy***@gmail.com',
+      gemini5hPct: 99,
+      geminiWeeklyPct: 99,
+    },
+  });
+  assert.equal(wrongAdminPush.status, 409);
+
+  const wrongSyncPush = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mgr.token}` },
+      body: {
+        deviceId: 'mgr_dev',
+        account: { emailHash: wrongAcctHash, source: 'cli-token' },
+        buckets: [],
+        subscriptionQuota: {
+          emailHash: wrongAcctHash,
+          isMasterExplicit: true,
+          planTier: 'Free',
+          gemini5hPct: 99,
+          geminiWeeklyPct: 99,
+        },
+      },
+    })
+  ).json();
+  assert.equal(wrongSyncPush.masterQuotaUpdated, false);
+  assert.equal(wrongSyncPush.masterSubscriptionQuota.planTier, 'Google AI Ultra');
+  assert.equal(wrongSyncPush.masterSubscriptionQuota.gemini.weeklyPct, 12);
+
+  const rightAdminPush = await req('/api/admin/master-quota', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: {
+      emailHash: rightAcctHash,
+      planTier: 'Google AI Pro',
+      gemini5hPct: 66,
+      geminiWeeklyPct: 77,
+    },
+  });
+  assert.equal(rightAdminPush.status, 200);
+  const rightJson = await rightAdminPush.json();
+  assert.equal(rightJson.masterSubscriptionQuota.planTier, 'Google AI Pro');
+  assert.equal(rightJson.masterSubscriptionQuota.gemini.fiveHourPct, 66);
+
   // 5. HTML exposes Master Subscription Quota UI and DELETE clears it cleanly
   const html = await (await req('/')).text();
   assert.ok(html.includes('masterQuotaBtn'));

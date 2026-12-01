@@ -26,7 +26,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.3';
+export const SERVER_VERSION = '0.6.4';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -1200,6 +1200,12 @@ export function createApp({
         if (normSubQuota) {
           const isMismatch = accountStatus === 'mismatch';
           const isExplicitMaster = Boolean(body.subscriptionQuota?.isMasterExplicit);
+          const incomingQuotaHash = String(body.subscriptionQuota?.emailHash || '').trim().toLowerCase();
+          const validIncomingHash = /^[a-f0-9]{64}$/.test(incomingQuotaHash) ? incomingQuotaHash : '';
+          const mgrBoundHash = String(member.expected_email_hash || '').trim().toLowerCase();
+          const quotaHashMatchesManager = mgrBoundHash
+            ? (validIncomingHash ? validIncomingHash === mgrBoundHash : !isMismatch)
+            : (!isMismatch || isExplicitMaster);
           const safeLabel = normSubQuota.accountLabel || member.email_address || member.email_hint || member.name || '';
           const normWithLabel = { ...normSubQuota, accountLabel: safeLabel };
           if (!isMismatch) {
@@ -1208,7 +1214,7 @@ export function createApp({
               params: buildSubscriptionQuotaParams(`member:${member.id}`, member.id, normWithLabel, now),
             });
           }
-          if (member.role === 'manager' && (!isMismatch || isExplicitMaster)) {
+          if (member.role === 'manager' && quotaHashMatchesManager) {
             writeStmts.push({
               sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
               params: buildSubscriptionQuotaParams('master', member.id, normWithLabel, now),
@@ -1405,11 +1411,11 @@ export function createApp({
 
           const members = (membersRows || []).map((m) => {
             const q = resolvedQuotas.get(m.id);
-            const { expected_email_hash, ...rest } = m;
             return {
-              ...rest,
-              account_bound: Boolean(expected_email_hash),
-              account_status: expected_email_hash ? m.last_account_status || 'unknown' : 'unbound',
+              ...m,
+              expected_email_hash: m.expected_email_hash || null,
+              account_bound: Boolean(m.expected_email_hash),
+              account_status: m.expected_email_hash ? m.last_account_status || 'unknown' : 'unbound',
               effective_quota_pct: q ? q.quotaPct : 0,
               is_auto_quota: q ? q.isAutoQuota : m.quota_pct === null || m.quota_pct === undefined,
               devices: devicesByMember.get(m.id) || [],
@@ -1728,7 +1734,22 @@ export function createApp({
               400,
             );
           }
-          const mgr = await db.get("SELECT id, email_address, email_hint, name FROM members WHERE role = 'manager' AND active = 1 LIMIT 1");
+          const mgr = await db.get(
+            "SELECT id, expected_email_hash, email_address, email_hint, name FROM members WHERE role = 'manager' AND active = 1 LIMIT 1",
+          );
+          const incomingHashRaw = String(body?.emailHash || '').trim().toLowerCase();
+          const incomingHash = /^[a-f0-9]{64}$/.test(incomingHashRaw) ? incomingHashRaw : '';
+          const mgrHash = String(mgr?.expected_email_hash || '').trim().toLowerCase();
+          if (mgrHash && incomingHash && incomingHash !== mgrHash) {
+            return adminJsonRes(
+              {
+                error:
+                  'Master subscription quota rejected: active account emailHash does not match the board manager bound email.',
+                code: 'MASTER_ACCOUNT_MISMATCH',
+              },
+              409,
+            );
+          }
           const normWithLabel = {
             ...norm,
             accountLabel: norm.accountLabel || mgr?.email_address || mgr?.email_hint || mgr?.name || '',
