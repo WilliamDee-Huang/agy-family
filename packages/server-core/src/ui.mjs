@@ -1968,6 +1968,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       <span id="updatedLine">--:--</span>
       <span class="sync-sep" aria-hidden="true">·</span>
       <select class="refresh-select" id="autoRefreshSelect" data-compact="true" aria-label="自动刷新间隔" title="自动刷新间隔">
+        <option value="5">5s</option>
         <option value="10">10s</option>
         <option value="15">15s</option>
         <option value="30" selected>30s</option>
@@ -2157,7 +2158,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.7 · MIT</span>
+    <span class="mono">agy-family v0.6.8 · MIT</span>
   </footer>
 </main>
 
@@ -4746,7 +4747,7 @@ document.getElementById('agfSelectMenu')?.addEventListener('click', (e) => {
 window.addEventListener('resize', () => closeCustomSelect(false));
 document.getElementById('adminContent')?.addEventListener('scroll', () => closeCustomSelect(false), { passive: true });
 
-const ALLOWED_REFRESH_SECS = [0, 10, 15, 30, 60, 300];
+const ALLOWED_REFRESH_SECS = [0, 5, 10, 15, 30, 60, 300];
 let autoRefreshSec = (() => {
   const raw = localStorage.getItem('agf_refresh_sec');
   if (raw === null || raw === '') return 30;
