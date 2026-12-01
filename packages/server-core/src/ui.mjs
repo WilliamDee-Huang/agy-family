@@ -190,28 +190,221 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     opacity: 0.45;
     user-select: none;
   }
-  .refresh-select {
-    appearance: none;
-    -webkit-appearance: none;
+
+  /* Unified Custom Select & Popover Menu (matches .range-popover aesthetic) */
+  .cselect-native {
+    position: absolute !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  .cselect-trigger {
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  }
+  .cselect-trigger:hover {
+    border-color: var(--muted);
+    background: var(--canvas-soft);
+  }
+  .cselect-trigger:focus-visible,
+  .cselect-trigger.open {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+  .cselect-trigger.is-compact {
+    width: auto;
+    min-height: 20px;
+    padding: 1px 5px;
+    gap: 3px;
     border: none;
+    border-radius: 5px;
     background: transparent;
     color: var(--body);
     font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.2;
-    padding: 1px 4px;
-    border-radius: 4px;
-    cursor: pointer;
-    outline: none;
+    box-shadow: none;
   }
-  .refresh-select:hover, .refresh-select:focus-visible {
+  .cselect-trigger.is-compact:hover,
+  .cselect-trigger.is-compact.open,
+  .cselect-trigger.is-compact:focus-visible {
+    background: var(--hover);
+    color: var(--ink);
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .cselect-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .cselect-chev {
+    flex-shrink: 0;
+    color: var(--muted);
+    transition: transform 0.16s ease, color 0.15s ease;
+  }
+  .cselect-trigger.open .cselect-chev {
+    transform: rotate(180deg);
+    color: var(--ink);
+  }
+  .cselect-menu {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 2600;
+    padding: 4px;
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--r-lg);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.11), 0 2px 6px rgba(0, 0, 0, 0.05);
+    max-height: 268px;
+    max-width: calc(100vw - 16px);
+    overflow-y: auto;
+  }
+  [data-theme="dark"] .cselect-menu {
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48);
+  }
+  .cselect-menu.open {
+    display: block;
+    animation: agf-pane-in 0.13s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .cselect-opt {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 9px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--body);
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.1s ease, color 0.1s ease;
+  }
+  .cselect-menu.is-compact .cselect-opt {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 5px 8px;
+  }
+  .cselect-opt:hover,
+  .cselect-opt.is-focused {
     background: var(--hover);
     color: var(--ink);
   }
-  .refresh-select option {
-    background: var(--surface-card);
+  .cselect-opt.is-selected {
+    background: var(--primary-soft);
     color: var(--ink);
+    font-weight: 500;
   }
+  .cselect-opt-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cselect-check {
+    flex-shrink: 0;
+    color: var(--primary);
+    opacity: 0;
+  }
+  .cselect-opt.is-selected .cselect-check {
+    opacity: 1;
+  }
+
+  /* Unified Custom Confirm Dialog */
+  .confirm-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 2550;
+    background: rgba(38, 37, 30, 0.32);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  [data-theme="dark"] .confirm-overlay {
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .confirm-overlay.open {
+    display: flex;
+    animation: agf-fade-in 0.14s ease;
+  }
+  .confirm-card {
+    width: 100%;
+    max-width: 392px;
+    background: var(--surface-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--r-lg);
+    padding: 18px 20px 16px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
+    animation: agf-pane-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  [data-theme="dark"] .confirm-card {
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.56);
+  }
+  .confirm-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .confirm-ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .confirm-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.35;
+  }
+  .confirm-msg {
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--body);
+    line-height: 1.55;
+  }
+  .confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  @keyframes agf-fade-in { from { opacity: 0; } to { opacity: 1; } }
   .icon-refresh {
     display: inline-grid;
     place-items: center;
@@ -1774,7 +1967,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
       <span class="sync-sep" aria-hidden="true">·</span>
-      <select class="refresh-select" id="autoRefreshSelect" aria-label="自动刷新间隔" title="自动刷新间隔">
+      <select class="refresh-select" id="autoRefreshSelect" data-compact="true" aria-label="自动刷新间隔" title="自动刷新间隔">
         <option value="10">10s</option>
         <option value="15">15s</option>
         <option value="30" selected>30s</option>
@@ -1964,7 +2157,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.6 · MIT</span>
+    <span class="mono">agy-family v0.6.7 · MIT</span>
   </footer>
 </main>
 
@@ -2255,6 +2448,29 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   </div>
 </div>
 
+<div class="cselect-menu" id="agfSelectMenu" role="listbox" aria-hidden="true"></div>
+
+<div class="confirm-overlay" id="confirmOverlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="confirm-card">
+    <div class="confirm-head">
+      <div class="confirm-ico" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          <path d="M8 6.4V9.5M8 11.4V11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="confirm-title" id="confirmTitle">确认操作</div>
+        <div class="confirm-msg" id="confirmMsg"></div>
+      </div>
+    </div>
+    <div class="confirm-actions">
+      <button type="button" class="btn btn-sm" id="confirmCancelBtn">取消</button>
+      <button type="button" class="btn btn-sm btn-danger" id="confirmOkBtn">确认</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-dot"></span><span id="toastText"></span></div>
 
 <script>
@@ -2530,6 +2746,7 @@ function applyI18n() {
   }
   const rfBtn = document.getElementById('refreshBtn');
   if (rfBtn) rfBtn.title = lang === 'zh' ? '立即刷新' : 'Refresh now';
+  syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
   renderGuideBody();
@@ -3951,6 +4168,7 @@ async function loadAdmin() {
       setN('mqTpwInput', tp.weeklyPct);
     }
   }
+  syncCustomSelects(document.getElementById('adminOverlay') || document);
 
   // Integrity events
   const intEvents = data.integrityEvents || [];
@@ -4236,7 +4454,12 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
     return;
   }
   if (act === 'delete') {
-    if (!confirm(lang === 'zh' ? '确认移除该成员并清空其统计数据？' : 'Remove this member and their usage records?')) return;
+    const ok = await showConfirmDialog({
+      title: lang === 'zh' ? '移除家庭成员' : 'Remove family member',
+      message: lang === 'zh' ? '确认移除该成员并清空其统计数据？移除后其登录会话将立即失效。' : 'Remove this member and clear their usage records? Their web session will be revoked immediately.',
+      confirmText: lang === 'zh' ? '确认移除' : 'Remove',
+    });
+    if (!ok) return;
     await withBtnLoading(btn, async () => {
       await adminReq('/api/admin/members/' + encodeURIComponent(id), { method: 'DELETE' });
       if (expandedMemberId === id) expandedMemberId = null;
@@ -4256,7 +4479,12 @@ document.getElementById('copyMasterCmdBtn')?.addEventListener('click', async () 
 
 document.getElementById('clearMasterQuotaBtn')?.addEventListener('click', async () => {
   const btn = document.getElementById('clearMasterQuotaBtn');
-  if (!confirm(lang === 'zh' ? '清除已同步的主号订阅额度记录？' : 'Clear master subscription quota record?')) return;
+  const ok = await showConfirmDialog({
+    title: lang === 'zh' ? '清除订阅额度记录' : 'Clear subscription quota',
+    message: lang === 'zh' ? '确认清除已同步的家庭组主号及协同订阅额度快照？清除后将在下一次对话重新捕获。' : 'Clear synced subscription quota snapshots? They will be re-captured on the next turn.',
+    confirmText: lang === 'zh' ? '确认清除' : 'Clear',
+  });
+  if (!ok) return;
   await withBtnLoading(btn, async () => {
     await adminReq('/api/admin/master-quota', { method: 'DELETE' });
     showToast(lang === 'zh' ? '已清除主号订阅额度记录' : 'Cleared');
@@ -4278,7 +4506,12 @@ document.getElementById('adminIntegrityList').addEventListener('click', async (e
 
 document.getElementById('clearIntegrityBtn').addEventListener('click', async () => {
   const btn = document.getElementById('clearIntegrityBtn');
-  if (!confirm(lang === 'zh' ? '清空全部防篡改审计记录？' : 'Clear all integrity audit events?')) return;
+  const ok = await showConfirmDialog({
+    title: lang === 'zh' ? '清空防篡改审计记录' : 'Clear integrity audit log',
+    message: lang === 'zh' ? '确认清空全部防篡改审计与离线巡检历史记录？此操作不可撤销。' : 'Clear all integrity audit events? This cannot be undone.',
+    confirmText: lang === 'zh' ? '确认清空' : 'Clear all',
+  });
+  if (!ok) return;
   await withBtnLoading(btn, async () => {
     await adminReq('/api/admin/integrity/clear', { method: 'POST' });
     await loadAdmin();
@@ -4305,6 +4538,214 @@ document.getElementById('checkOfflineBtn').addEventListener('click', async () =>
   });
 });
 
+// --- Unified Custom Select Popover & Confirm Dialog Engine ---
+let activeCustomSelect = null;
+let activeCustomBtn = null;
+let activeCustomFocusIdx = -1;
+let confirmResolver = null;
+
+function resolveConfirmDialog(val) {
+  const ov = document.getElementById('confirmOverlay');
+  if (ov) ov.classList.remove('open');
+  if (confirmResolver) {
+    const fn = confirmResolver;
+    confirmResolver = null;
+    fn(Boolean(val));
+  }
+}
+
+function showConfirmDialog(opts) {
+  const ov = document.getElementById('confirmOverlay');
+  if (!ov) return Promise.resolve(false);
+  closeCustomSelect();
+  const titleEl = document.getElementById('confirmTitle');
+  const msgEl = document.getElementById('confirmMsg');
+  const okBtn = document.getElementById('confirmOkBtn');
+  const cancelBtn = document.getElementById('confirmCancelBtn');
+  if (titleEl) titleEl.textContent = (opts && opts.title) || (lang === 'zh' ? '确认操作' : 'Confirm action');
+  if (msgEl) msgEl.textContent = (opts && opts.message) || '';
+  if (okBtn) okBtn.textContent = (opts && opts.confirmText) || (lang === 'zh' ? '确认' : 'Confirm');
+  if (cancelBtn) cancelBtn.textContent = (opts && opts.cancelText) || (lang === 'zh' ? '取消' : 'Cancel');
+  ov.classList.add('open');
+  setTimeout(() => okBtn?.focus(), 20);
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+
+document.getElementById('confirmCancelBtn')?.addEventListener('click', () => resolveConfirmDialog(false));
+document.getElementById('confirmOkBtn')?.addEventListener('click', () => resolveConfirmDialog(true));
+document.getElementById('confirmOverlay')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) resolveConfirmDialog(false);
+});
+
+function closeCustomSelect(returnFocus) {
+  const menu = document.getElementById('agfSelectMenu');
+  if (menu) {
+    menu.classList.remove('open', 'is-compact');
+    menu.setAttribute('aria-hidden', 'true');
+    menu.innerHTML = '';
+  }
+  if (activeCustomBtn) {
+    activeCustomBtn.classList.remove('open');
+    activeCustomBtn.setAttribute('aria-expanded', 'false');
+    if (returnFocus) activeCustomBtn.focus();
+  }
+  activeCustomSelect = null;
+  activeCustomBtn = null;
+  activeCustomFocusIdx = -1;
+}
+
+function updateCustomSelectTrigger(sel) {
+  if (!sel || !sel._cselectBtn) return;
+  const btn = sel._cselectBtn;
+  const lbl = btn.querySelector('.cselect-label');
+  const opt = sel.options[sel.selectedIndex] || sel.options[0];
+  if (lbl) lbl.textContent = opt ? opt.textContent : '';
+  if (sel.title) btn.title = sel.title;
+  const ariaLbl = sel.getAttribute('aria-label');
+  if (ariaLbl) btn.setAttribute('aria-label', ariaLbl);
+}
+
+function setMenuFocusIndex(idx) {
+  const menu = document.getElementById('agfSelectMenu');
+  if (!menu) return;
+  const items = Array.from(menu.querySelectorAll('.cselect-opt'));
+  if (!items.length) return;
+  const clamped = ((idx % items.length) + items.length) % items.length;
+  activeCustomFocusIdx = clamped;
+  items.forEach((el, i) => el.classList.toggle('is-focused', i === clamped));
+  items[clamped]?.scrollIntoView({ block: 'nearest' });
+}
+
+function openCustomSelect(sel, btn) {
+  const menu = document.getElementById('agfSelectMenu');
+  if (!menu || !sel || !btn) return;
+  if (activeCustomSelect === sel && menu.classList.contains('open')) {
+    closeCustomSelect(false);
+    return;
+  }
+  if (typeof closeRangePopover === 'function') closeRangePopover();
+  closeCustomSelect(false);
+
+  const isCompact = sel.getAttribute('data-compact') === 'true';
+  const checkSvg = '<svg class="cselect-check" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  menu.classList.toggle('is-compact', isCompact);
+  const opts = Array.from(sel.options);
+  menu.innerHTML = opts.map((o, idx) => {
+    const selected = idx === sel.selectedIndex;
+    return '<button type="button" class="cselect-opt' + (selected ? ' is-selected' : '') + '" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" data-idx="' + idx + '">' +
+      '<span class="cselect-opt-text">' + esc(o.textContent || '') + '</span>' + checkSvg +
+    '</button>';
+  }).join('');
+
+  activeCustomSelect = sel;
+  activeCustomBtn = btn;
+  activeCustomFocusIdx = Math.max(0, sel.selectedIndex);
+  btn.classList.add('open');
+  btn.setAttribute('aria-expanded', 'true');
+  menu.setAttribute('aria-hidden', 'false');
+
+  // Position menu cleanly within viewport, flipping upward if near bottom
+  menu.style.visibility = 'hidden';
+  menu.classList.add('open');
+  const rect = btn.getBoundingClientRect();
+  const minW = Math.max(Math.round(rect.width), isCompact ? 112 : 168);
+  menu.style.minWidth = minW + 'px';
+  menu.style.maxWidth = Math.max(minW, Math.min(360, window.innerWidth - 16)) + 'px';
+  const mRect = menu.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom - 10;
+  const spaceAbove = rect.top - 10;
+  let top = rect.bottom + 5;
+  if (spaceBelow < mRect.height && spaceAbove > spaceBelow) {
+    top = Math.max(8, rect.top - mRect.height - 5);
+  }
+  let left = rect.left;
+  if (left + mRect.width > window.innerWidth - 8) {
+    left = Math.max(8, window.innerWidth - mRect.width - 8);
+  }
+  menu.style.top = Math.round(top) + 'px';
+  menu.style.left = Math.round(left) + 'px';
+  menu.style.visibility = '';
+  setMenuFocusIndex(activeCustomFocusIdx);
+}
+
+function enhanceCustomSelect(sel) {
+  if (!sel || sel.tagName !== 'SELECT') return;
+  if (sel._cselectBtn && sel._cselectBtn.isConnected) {
+    updateCustomSelectTrigger(sel);
+    return;
+  }
+  const isCompact = sel.getAttribute('data-compact') === 'true';
+  sel.classList.add('cselect-native');
+  sel.setAttribute('tabindex', '-1');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'cselect-trigger' + (isCompact ? ' is-compact' : '');
+  btn.setAttribute('aria-haspopup', 'listbox');
+  btn.setAttribute('aria-expanded', 'false');
+  const chevSize = isCompact ? 10 : 12;
+  btn.innerHTML =
+    '<span class="cselect-label"></span>' +
+    '<svg class="cselect-chev" width="' + chevSize + '" height="' + chevSize + '" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+      '<path d="M4.2 6.2L8 10L11.8 6.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '</svg>';
+  sel.insertAdjacentElement('afterend', btn);
+  sel._cselectBtn = btn;
+  updateCustomSelectTrigger(sel);
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCustomSelect(sel, btn);
+  });
+  btn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeCustomSelect !== sel) {
+        openCustomSelect(sel, btn);
+      } else if (e.key === 'ArrowDown') {
+        setMenuFocusIndex(activeCustomFocusIdx + 1);
+      } else if (e.key === 'ArrowUp') {
+        setMenuFocusIndex(activeCustomFocusIdx - 1);
+      } else if (activeCustomFocusIdx >= 0) {
+        const picked = sel.options[activeCustomFocusIdx];
+        if (picked) {
+          sel.value = picked.value;
+          updateCustomSelectTrigger(sel);
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        closeCustomSelect(true);
+      }
+    }
+  });
+  sel.addEventListener('change', () => updateCustomSelectTrigger(sel));
+}
+
+function syncCustomSelects(root) {
+  const scope = root || document;
+  scope.querySelectorAll('select').forEach((s) => enhanceCustomSelect(s));
+}
+
+document.getElementById('agfSelectMenu')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const optBtn = e.target.closest('.cselect-opt');
+  if (!optBtn || !activeCustomSelect) return;
+  const idx = Number(optBtn.getAttribute('data-idx'));
+  const opt = activeCustomSelect.options[idx];
+  if (opt) {
+    const changed = activeCustomSelect.value !== opt.value;
+    activeCustomSelect.value = opt.value;
+    updateCustomSelectTrigger(activeCustomSelect);
+    if (changed) activeCustomSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  closeCustomSelect(true);
+});
+
+window.addEventListener('resize', () => closeCustomSelect(false));
+document.getElementById('adminContent')?.addEventListener('scroll', () => closeCustomSelect(false), { passive: true });
+
 const ALLOWED_REFRESH_SECS = [0, 10, 15, 30, 60, 300];
 let autoRefreshSec = (() => {
   const raw = localStorage.getItem('agf_refresh_sec');
@@ -4328,6 +4769,7 @@ function scheduleAutoRefresh() {
   }
   const sel = document.getElementById('autoRefreshSelect');
   if (sel && String(sel.value) !== String(autoRefreshSec)) sel.value = String(autoRefreshSec);
+  if (sel) updateCustomSelectTrigger(sel);
   const dot = document.getElementById('syncDot');
   if (dot) dot.classList.toggle('paused', autoRefreshSec <= 0);
   if (autoRefreshSec > 0) {
@@ -4511,6 +4953,7 @@ function renderRangeCalendar() {
 }
 
 function openRangePopover() {
+  closeCustomSelect(false);
   const picker = document.getElementById('rangePicker');
   const trigger = document.getElementById('rangeTrigger');
   if (!picker || !trigger) return;
@@ -4549,8 +4992,55 @@ document.getElementById('rangePopover')?.addEventListener('click', (e) => {
 
 document.addEventListener('click', () => {
   closeRangePopover();
+  closeCustomSelect(false);
 });
 document.addEventListener('keydown', (e) => {
+  if (confirmResolver) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      resolveConfirmDialog(false);
+    }
+    return;
+  }
+  if (activeCustomSelect) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeCustomSelect(true);
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setMenuFocusIndex(activeCustomFocusIdx + 1);
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setMenuFocusIndex(activeCustomFocusIdx - 1);
+      return;
+    }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      setMenuFocusIndex(0);
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      setMenuFocusIndex(activeCustomSelect.options.length - 1);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const opt = activeCustomSelect.options[activeCustomFocusIdx];
+      if (opt) {
+        const changed = activeCustomSelect.value !== opt.value;
+        activeCustomSelect.value = opt.value;
+        updateCustomSelectTrigger(activeCustomSelect);
+        if (changed) activeCustomSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      closeCustomSelect(true);
+      return;
+    }
+  }
   if (e.key === 'Escape') closeRangePopover();
 });
 
