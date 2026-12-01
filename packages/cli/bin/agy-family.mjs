@@ -71,7 +71,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.1';
+const CLI_VERSION = '0.6.2';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -147,19 +147,19 @@ function readFlag(args, name) {
 
 function printHelp() {
   console.log(`agy-family v${CLI_VERSION} — Google Family Group Transparent Usage Board & /family Hook CLI
-One CLI for both joining a family group ("上车") and hosting your own board ("自己开车").
+One CLI for both joining a Google Family Group and hosting your own family group board.
 
 Overview & Quick Access:
-  agy-family ls [--offline] [--json]            List all hosted cars, joined car, active Google account, members & daemon status
-  agy-family open [car] [--joined] [--link] [--readonly] [--ttl 60]
-                                                Open a board in your browser passwordlessly via a one-time CLI ticket
+  agy-family ls [--offline] [--json]            List all hosted & joined family groups, active Google account, members & daemon status
+  agy-family open [group] [--joined] [--link] [--readonly] [--ttl 60]
+                                                Open a family group board in your browser passwordlessly via a one-time CLI ticket
 
 Join a Family Group (Member):
   agy-family join <agyfam://join?...> [--no-hook] [--daemon]
                                                 Join a Google Family Group board & enable /family in IDE + CLI
   agy-family sync [--dry-run] [--watch] [--full] [--quiet]
                                                 Sync local Desktop IDE + CLI numeric usage (delta by default)
-  agy-family status [--period today|7d|cycle|30d] [--car <name|index>]
+  agy-family status [--period today|7d|cycle|30d] [--group <name|index>]
                                                 View your quota progress and family leaderboard
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
@@ -168,14 +168,14 @@ Join a Family Group (Member):
   agy-family leave                              Disconnect this device and delete local invite token
   agy-family uninstall                          Remove hook, /family skill, OS daemon, and local credentials
 
-Host Your Own Board (Family Manager — supports multiple cars):
+Host Your Own Board (Family Manager — supports multiple family groups):
   agy-family deploy [--name agy-family] [--title "..."] [--admin-key <key>] [--self] [--member <name>] [--email <gmail>] [--daemon]
                                                 One-command deploy/upgrade on Cloudflare Workers + D1 (free tier, no git clone)
-  agy-family host [show|ls|use <car>|link|unlink [car]]
-                                                List, switch, link, or unlink hosted boards on this machine
-  agy-family master [bind|sync|set|status|unlink] [--car <car>] [--email <gmail>] [--daemon]
+  agy-family host [show|ls|use <group>|link|unlink [group]]
+                                                List, switch, link, or unlink hosted family group boards on this machine
+  agy-family master [bind|sync|set|status|unlink] [--group <group>] [--email <gmail>] [--daemon]
                                                 Bind master account & auto-capture live 5h / weekly subscription quota (100% standalone, zero secrets)
-  agy-family invite <name> [--car <car>] [--email <gmail>] [--quota <pct>] [--role member|manager]
+  agy-family invite <name> [--group <group>] [--email <gmail>] [--quota <pct>] [--role member|manager]
                                                 Create a member and print their ready-to-paste one-line join command
   agy-family serve [--port 8787] [--db path] [--admin-key <key>] [--title "..."]
                                                 Start a self-hosted Node.js + SQLite board server locally or on a VPS
@@ -630,7 +630,7 @@ async function main() {
     return;
   }
 
-  if (cmd === 'ls' || cmd === 'list' || cmd === 'info' || cmd === 'cars') {
+  if (cmd === 'ls' || cmd === 'list' || cmd === 'info' || cmd === 'groups') {
     const offline = args.includes('--offline') || args.includes('--no-net');
     const asJson = args.includes('--json');
 
@@ -778,7 +778,7 @@ async function main() {
       return mode || '';
     };
 
-    console.log(`agy-family v${CLI_VERSION} — 车辆与账号总览\n`);
+    console.log(`agy-family v${CLI_VERSION} — 家庭组与账号总览\n`);
 
     console.log('👤 本机当前 Antigravity 账号:');
     if (localAcct) {
@@ -787,9 +787,9 @@ async function main() {
       console.log('   (未检测到本地已登录的 Antigravity 账号)');
     }
 
-    console.log(`\n🚗 我开的车 (Hosted Boards — ${hostInfos.length}):`);
+    console.log(`\n🏠 我管理的家庭组 (Hosted Groups — ${hostInfos.length}):`);
     if (hostInfos.length === 0) {
-      console.log('   (暂无 — 运行 "agy-family deploy --self --daemon" 免费一键开车)');
+      console.log('   (暂无 — 运行 "agy-family deploy --self --daemon" 免费一键部署家庭组看板)');
     } else {
       for (const h of hostInfos) {
         const star = h.active ? '★ ' : '  ';
@@ -829,18 +829,18 @@ async function main() {
       }
     }
 
-    console.log('\n🎫 我上的车 (Joined Board):');
+    console.log('\n👥 我加入的家庭组 (Joined Group):');
     if (!joinedInfo) {
-      console.log('   (未上车 — 运行 "agy-family join <邀请码> --daemon" 加入家庭组)');
+      console.log('   (暂未加入 — 运行 "agy-family join <邀请码> --daemon" 加入家庭组)');
     } else {
       const sameTag = joinedInfo.sameAsHostedIndex
-        ? `  (同我开的车 [${joinedInfo.sameAsHostedIndex}] ${joinedInfo.sameAsHostedId})`
+        ? `  (同我管理的家庭组 [${joinedInfo.sameAsHostedIndex}] ${joinedInfo.sameAsHostedId})`
         : '';
       console.log(`   网址   : ${joinedInfo.url}${sameTag}`);
       if (joinedInfo.boardTitle) console.log(`   看板   : ${joinedInfo.boardTitle}`);
       const roleTag = joinedInfo.role === 'manager' ? ' [主号]' : joinedInfo.role ? ' [成员]' : '';
       const onlineTag = joinedInfo.online === true ? ' · online' : joinedInfo.online === false ? ' · offline' : '';
-      console.log(`   车位   : ${joinedInfo.memberName || '(已绑定)'}${roleTag}${onlineTag}`);
+      console.log(`   成员   : ${joinedInfo.memberName || '(已绑定)'}${roleTag}${onlineTag}`);
       if (joinedInfo.emailHint || joinedInfo.hasExpectedEmailHash) {
         const matchLabel =
           joinedInfo.accountMatch === 'matched'
@@ -863,16 +863,16 @@ async function main() {
 
     console.log('\n快捷命令:');
     if (hostInfos.length > 1) {
-      console.log('   切换当前主车 : agy-family host use <车名或序号>');
-      console.log('   打开指定看板 : agy-family open <车名或序号>  |  agy-family open --joined');
-      console.log('   向指定车邀人 : agy-family invite "名字" --car <车名或序号> --email "xxx@gmail.com"');
+      console.log('   切换默认家庭组 : agy-family host use <组名或序号>');
+      console.log('   打开指定家庭组 : agy-family open <组名或序号>  |  agy-family open --joined');
+      console.log('   邀请家庭成员   : agy-family invite "名字" --group <组名或序号> --email "xxx@gmail.com"');
     } else {
       console.log('   免密打开看板 : agy-family open');
       if (hostInfos.length === 1 && joinedInfo && !joinedInfo.sameAsHostedIndex) {
-        console.log('   打开我上的车 : agy-family open --joined');
+        console.log('   打开加入的组 : agy-family open --joined');
       }
       if (hostInfos.length === 1) {
-        console.log('   再开一辆新车 : agy-family deploy --name <新车名> --title "<看板标题>"');
+        console.log('   新建家庭组   : agy-family deploy --name <组名> --title "<看板标题>"');
       }
     }
     return;
@@ -886,10 +886,10 @@ async function main() {
     const ttlSec = ttlFlag ? Number(ttlFlag) || 60 : printLinkOnly ? 300 : 60;
     const urlOverride = readFlag(args, '--url');
     const adminKeyOverride = readFlag(args, '--admin-key');
-    const carFlag = readFlag(args, '--car') || readFlag(args, '--host');
+    const groupFlag = readFlag(args, '--group') || readFlag(args, '--host');
 
-    const openValueFlags = new Set(['--ttl', '--url', '--admin-key', '--car', '--host']);
-    let carPositional = '';
+    const openValueFlags = new Set(['--ttl', '--url', '--admin-key', '--group', '--host']);
+    let groupPositional = '';
     for (let i = 1; i < args.length; i++) {
       const a = args[i];
       if (openValueFlags.has(a)) {
@@ -897,15 +897,15 @@ async function main() {
         continue;
       }
       if (a.startsWith('--')) continue;
-      if (!carPositional) carPositional = a;
+      if (!groupPositional) groupPositional = a;
     }
-    const carSelector = carFlag || carPositional;
+    const groupSelector = groupFlag || groupPositional;
 
     let selectedHost = null;
-    if (carSelector) {
-      selectedHost = resolveHostEntry(carSelector);
+    if (groupSelector) {
+      selectedHost = resolveHostEntry(groupSelector);
       if (!selectedHost) {
-        console.error(`Hosted car not found: "${carSelector}". Run "agy-family ls" to see all cars.`);
+        console.error(`Hosted family group not found: "${groupSelector}". Run "agy-family ls" to see all family groups.`);
         process.exit(1);
       }
     } else if (!openJoined) {
@@ -957,13 +957,13 @@ async function main() {
 
   if (cmd === 'status') {
     const cfg = getOrCreateClientConfig();
-    const carSelector = readFlag(args, '--car') || readFlag(args, '--host');
-    const host = carSelector ? resolveHostEntry(carSelector) : resolveHostEntry('');
-    if (carSelector && !host) {
-      console.error(`Hosted car not found: "${carSelector}". Run "agy-family ls" to see all cars.`);
+    const groupSelector = readFlag(args, '--group') || readFlag(args, '--host');
+    const host = groupSelector ? resolveHostEntry(groupSelector) : resolveHostEntry('');
+    if (groupSelector && !host) {
+      console.error(`Hosted family group not found: "${groupSelector}". Run "agy-family ls" to see all family groups.`);
       process.exit(1);
     }
-    const targetUrl = (carSelector ? host?.url : cfg.url || host?.url) || '';
+    const targetUrl = (groupSelector ? host?.url : cfg.url || host?.url) || '';
     if (!targetUrl) {
       console.error('Not joined to any family group yet. Run: agy-family join <agyfam://join?...>');
       process.exit(1);
@@ -1127,7 +1127,7 @@ async function main() {
   }
 
   if (cmd === 'invite') {
-    const valueFlags = new Set(['--email', '--quota', '--role', '--color', '--url', '--admin-key', '--car', '--host']);
+    const valueFlags = new Set(['--email', '--quota', '--role', '--color', '--url', '--admin-key', '--group', '--host']);
     const pos = [];
     for (let i = 1; i < args.length; i++) {
       const a = args[i];
@@ -1140,13 +1140,13 @@ async function main() {
     }
     const memberName = pos.join(' ').trim();
     if (!memberName) {
-      console.error('Usage: agy-family invite <name> [--car <car>] [--email <gmail>] [--quota <pct>] [--role member|manager]');
+      console.error('Usage: agy-family invite <name> [--group <group>] [--email <gmail>] [--quota <pct>] [--role member|manager]');
       process.exit(1);
     }
-    const carSelector = readFlag(args, '--car') || readFlag(args, '--host');
-    const hostCfg = carSelector ? resolveHostEntry(carSelector) : resolveHostEntry('');
-    if (carSelector && !hostCfg) {
-      console.error(`Hosted car not found: "${carSelector}". Run "agy-family ls" to see all cars.`);
+    const groupSelector = readFlag(args, '--group') || readFlag(args, '--host');
+    const hostCfg = groupSelector ? resolveHostEntry(groupSelector) : resolveHostEntry('');
+    if (groupSelector && !hostCfg) {
+      console.error(`Hosted family group not found: "${groupSelector}". Run "agy-family ls" to see all family groups.`);
       process.exit(1);
     }
     const url = readFlag(args, '--url') || hostCfg?.url || '';
@@ -1192,10 +1192,10 @@ async function main() {
     const action = (args[1] || 'status').toLowerCase();
     const urlOverride = readFlag(args, '--url');
     const adminKeyOverride = readFlag(args, '--admin-key');
-    const carSelector = readFlag(args, '--car') || readFlag(args, '--host');
-    const host = carSelector ? resolveHostEntry(carSelector) : resolveHostEntry('');
-    if (carSelector && !host) {
-      console.error(`Hosted car not found: "${carSelector}". Run "agy-family ls" to see all cars.`);
+    const groupSelector = readFlag(args, '--group') || readFlag(args, '--host');
+    const host = groupSelector ? resolveHostEntry(groupSelector) : resolveHostEntry('');
+    if (groupSelector && !host) {
+      console.error(`Hosted family group not found: "${groupSelector}". Run "agy-family ls" to see all family groups.`);
       process.exit(1);
     }
     const targetUrl = urlOverride || host?.url || '';
@@ -1358,7 +1358,7 @@ async function main() {
         console.log('  Or link an existing board      : agy-family host link --url <https://...> --admin-key <adm_...>');
         return;
       }
-      console.log(`Hosted Family Boards (${reg.hosts.length}) — Registry: ${hostsRegistryPath()}`);
+      console.log(`Hosted Family Groups (${reg.hosts.length}) — Registry: ${hostsRegistryPath()}`);
       reg.hosts.forEach((h, idx) => {
         const star = h.id === reg.active ? '★' : ' ';
         const tag = h.id === reg.active ? ' [active]' : '';
@@ -1366,21 +1366,21 @@ async function main() {
         console.log(`        URL    : ${h.url || '(unknown)'}`);
         console.log(`        Infra  : ${h.provider || 'cloudflare'}${h.workerName ? ` · Worker: ${h.workerName}` : ''}${h.databaseName ? ` · D1: ${h.databaseName}` : ''}`);
       });
-      console.log('\nSwitch active car: agy-family host use <name|index>');
+      console.log('\nSwitch active family group: agy-family host use <name|index>');
       return;
     }
     if (action === 'use' || action === 'switch') {
       const selector = args[2] || '';
       if (!selector) {
-        console.error('Usage: agy-family host use <car-name|index|url>');
+        console.error('Usage: agy-family host use <group-name|index|url>');
         process.exit(1);
       }
       const switched = setActiveHost(selector);
       if (!switched) {
-        console.error(`Hosted car not found: "${selector}". Run "agy-family host ls" to view saved cars.`);
+        console.error(`Hosted family group not found: "${selector}". Run "agy-family host ls" to view saved family groups.`);
         process.exit(1);
       }
-      console.log(`✓ Switched active hosted board -> ${switched.entry.id} (${switched.entry.boardTitle || 'Antigravity 家庭组'})`);
+      console.log(`✓ Switched active family group -> ${switched.entry.id} (${switched.entry.boardTitle || 'Antigravity 家庭组'})`);
       console.log(`  Board URL : ${switched.entry.url}`);
       return;
     }
@@ -1427,12 +1427,12 @@ async function main() {
       const selector = args[2] && !args[2].startsWith('--') ? args[2] : '';
       const res = removeHostEntry(selector);
       if (!res.removed) {
-        console.log(selector ? `Hosted car not found: "${selector}".` : 'Local host config: not configured.');
+        console.log(selector ? `Hosted family group not found: "${selector}".` : 'Local host config: not configured.');
         return;
       }
-      console.log(`✓ Unlinked hosted board "${res.removed.id}"${res.removed.url ? ` (${res.removed.url})` : ''}.`);
+      console.log(`✓ Unlinked hosted family group "${res.removed.id}"${res.removed.url ? ` (${res.removed.url})` : ''}.`);
       if (res.nextActive) {
-        console.log(`  Active board is now: ${res.nextActive.id} (${res.nextActive.url})`);
+        console.log(`  Active family group is now: ${res.nextActive.id} (${res.nextActive.url})`);
       }
       return;
     }
@@ -1441,7 +1441,7 @@ async function main() {
     const cfg = selector ? resolveHostEntry(selector) : resolveHostEntry('');
     if (!cfg) {
       if (selector) {
-        console.error(`Hosted car not found: "${selector}". Run "agy-family host ls" to view saved cars.`);
+        console.error(`Hosted family group not found: "${selector}". Run "agy-family host ls" to view saved family groups.`);
         process.exit(1);
       }
       console.log('No hosted board configured on this machine yet.');
@@ -1453,7 +1453,7 @@ async function main() {
       console.log(JSON.stringify(cfg, null, 2));
       return;
     }
-    console.log(`Hosted Family Board${reg.hosts.length > 1 ? ` (${cfg.id === reg.active ? 'active' : 'saved'}, ${reg.hosts.length} total)` : ''}:`);
+    console.log(`Hosted Family Group${reg.hosts.length > 1 ? ` (${cfg.id === reg.active ? 'active' : 'saved'}, ${reg.hosts.length} total)` : ''}:`);
     console.log(`  Name / ID  : ${cfg.id || cfg.workerName || 'agy-family'}`);
     console.log(`  Provider   : ${cfg.provider || 'cloudflare'}`);
     console.log(`  Board URL  : ${cfg.url || '(unknown)'}`);
@@ -1471,7 +1471,7 @@ async function main() {
       }
     }
     if (reg.hosts.length > 1) {
-      console.log('  All Cars   : run "agy-family ls" or "agy-family host ls"');
+      console.log('  All Groups : run "agy-family ls" or "agy-family host ls"');
     }
     return;
   }

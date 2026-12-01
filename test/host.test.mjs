@@ -202,46 +202,46 @@ test('createMemberInvite hits /api/admin/members and generates ready-to-paste jo
   }
 });
 
-test('multi-car hosts registry: migrates legacy host.json, switches active car, resolves by name/index/url, and deploys 2nd car without clobbering 1st', async () => {
-  const fakeHome = mkdtempSync(join(tmpdir(), 'agf-multicar-'));
+test('multi-group hosts registry: migrates legacy host.json, switches active group, resolves by name/index/url, and deploys 2nd group without clobbering 1st', async () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'agf-multigroup-'));
   try {
     // 1. Legacy single host.json is auto-included by readHostsRegistry
     writeHostConfig(
       {
         provider: 'cloudflare',
-        workerName: 'car-one',
-        databaseName: 'car-one-db',
+        workerName: 'group-one',
+        databaseName: 'group-one-db',
         databaseId: '11111111-1111-1111-1111-111111111111',
-        url: 'https://car-one.alice.workers.dev',
+        url: 'https://group-one.alice.workers.dev',
         adminKey: 'adm_11111111111111111111111111111111',
-        boardTitle: '一号车',
+        boardTitle: '一号家庭组',
       },
       { home: fakeHome },
     );
 
     const reg0 = readHostsRegistry({ home: fakeHome });
     assert.equal(reg0.hosts.length, 1);
-    assert.equal(reg0.active, 'car-one');
+    assert.equal(reg0.active, 'group-one');
 
-    // 2. Deploying a second car via `--name car-two` gets its own DB, Admin Key, cli-only mode, and keeps car-one in hosts.json
-    let carTwoCliOnly = 0;
+    // 2. Deploying a second family group via `--name group-two` gets its own DB, Admin Key, cli-only mode, and keeps group-one in hosts.json
+    let groupTwoCliOnly = 0;
     const mockExec = (args) => {
       const key = args.slice(0, 2).join(' ');
       if (args[0] === 'whoami') return { status: 0, stdout: 'ok', stderr: '' };
       if (key === 'd1 list') return { status: 0, stdout: '[]', stderr: '' };
       if (key === 'd1 create') {
-        assert.equal(args[2], 'car-two-db');
+        assert.equal(args[2], 'group-two-db');
         return { status: 0, stdout: 'database_id = "22222222-2222-2222-2222-222222222222"', stderr: '' };
       }
       if (key === 'd1 migrations') return { status: 0, stdout: 'ok', stderr: '' };
-      if (args[0] === 'deploy') return { status: 0, stdout: 'https://car-two.alice.workers.dev', stderr: '' };
+      if (args[0] === 'deploy') return { status: 0, stdout: 'https://group-two.alice.workers.dev', stderr: '' };
       if (key === 'secret put') return { status: 0, stdout: 'ok', stderr: '' };
       throw new Error(`Unexpected: ${args.join(' ')}`);
     };
     const mockFetch = async (url, init) => {
-      if (url === 'https://car-two.alice.workers.dev/api/admin/settings') {
+      if (url === 'https://group-two.alice.workers.dev/api/admin/settings') {
         assert.equal(JSON.parse(init.body).boardAccessMode, 'cli-only');
-        carTwoCliOnly += 1;
+        groupTwoCliOnly += 1;
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
       return new Response(JSON.stringify({ ok: true, count: 30, source: 'models.dev' }), { status: 200 });
@@ -250,48 +250,48 @@ test('multi-car hosts registry: migrates legacy host.json, switches active car, 
     const deployed2 = await deployToCloudflare({
       packageRoot: REPO_ROOT,
       home: fakeHome,
-      workerName: 'car-two',
-      boardTitle: '二号车',
-      version: '0.6.1',
+      workerName: 'group-two',
+      boardTitle: '二号家庭组',
+      version: '0.6.2',
       execFn: mockExec,
       fetchFn: mockFetch,
       log: () => {},
     });
-    assert.equal(deployed2.id, 'car-two');
+    assert.equal(deployed2.id, 'group-two');
     assert.equal(deployed2.databaseId, '22222222-2222-2222-2222-222222222222');
     assert.notEqual(deployed2.adminKey, 'adm_11111111111111111111111111111111');
-    assert.equal(carTwoCliOnly, 1);
+    assert.equal(groupTwoCliOnly, 1);
     assert.equal(existsSync(hostsRegistryPath(fakeHome)), true);
 
     const reg1 = readHostsRegistry({ home: fakeHome });
     assert.equal(reg1.hosts.length, 2);
-    assert.equal(reg1.active, 'car-two');
-    assert.equal(readHostConfig({ home: fakeHome }).url, 'https://car-two.alice.workers.dev');
+    assert.equal(reg1.active, 'group-two');
+    assert.equal(readHostConfig({ home: fakeHome }).url, 'https://group-two.alice.workers.dev');
 
     // 3. Resolve by 1-based index, id, or URL
-    assert.equal(resolveHostEntry('1', { home: fakeHome }).id, 'car-one');
-    assert.equal(resolveHostEntry('2', { home: fakeHome }).id, 'car-two');
-    assert.equal(resolveHostEntry('car-one', { home: fakeHome }).boardTitle, '一号车');
-    assert.equal(resolveHostEntry('https://car-one.alice.workers.dev/', { home: fakeHome }).id, 'car-one');
+    assert.equal(resolveHostEntry('1', { home: fakeHome }).id, 'group-one');
+    assert.equal(resolveHostEntry('2', { home: fakeHome }).id, 'group-two');
+    assert.equal(resolveHostEntry('group-one', { home: fakeHome }).boardTitle, '一号家庭组');
+    assert.equal(resolveHostEntry('https://group-one.alice.workers.dev/', { home: fakeHome }).id, 'group-one');
 
-    // 4. Switch active car back to car-one -> syncs host.json
+    // 4. Switch active group back to group-one -> syncs host.json
     const sw = setActiveHost('1', { home: fakeHome });
-    assert.equal(sw.entry.id, 'car-one');
-    assert.equal(readHostConfig({ home: fakeHome }).id, 'car-one');
+    assert.equal(sw.entry.id, 'group-one');
+    assert.equal(readHostConfig({ home: fakeHome }).id, 'group-one');
 
-    // 5. Link a 3rd self-hosted car and unlink car-one cleanly
+    // 5. Link a 3rd self-hosted family group and unlink group-one cleanly
     upsertHostEntry(
-      { id: 'vps-car', url: 'https://board.myvps.io', adminKey: 'adm_vps', boardTitle: 'VPS 车' },
+      { id: 'vps-group', url: 'https://board.myvps.io', adminKey: 'adm_vps', boardTitle: 'VPS 家庭组' },
       { home: fakeHome, setActive: false },
     );
     assert.equal(readHostsRegistry({ home: fakeHome }).hosts.length, 3);
-    assert.equal(readHostConfig({ home: fakeHome }).id, 'car-one');
+    assert.equal(readHostConfig({ home: fakeHome }).id, 'group-one');
 
-    const rem = removeHostEntry('car-one', { home: fakeHome });
-    assert.equal(rem.removed.id, 'car-one');
+    const rem = removeHostEntry('group-one', { home: fakeHome });
+    assert.equal(rem.removed.id, 'group-one');
     assert.equal(rem.remaining, 2);
-    assert.equal(rem.nextActive.id, 'car-two');
-    assert.equal(readHostConfig({ home: fakeHome }).id, 'car-two');
+    assert.equal(rem.nextActive.id, 'group-two');
+    assert.equal(readHostConfig({ home: fakeHome }).id, 'group-two');
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

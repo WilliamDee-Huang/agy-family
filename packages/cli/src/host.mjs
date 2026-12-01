@@ -1,5 +1,5 @@
 // Self-hosting & Cloudflare Workers + D1 deployment engine for the unified `agy-family` CLI.
-// Lets any user run BOTH "上车" (`agy-family join`) AND "自己开车" (`agy-family deploy` / `invite` / `host` / `serve`)
+// Lets any user both join a Google Family Group (`agy-family join`) and host their own board (`agy-family deploy` / `invite` / `host` / `serve`)
 // from a single global `npm i -g agy-family` installation — zero `git clone` required.
 
 import { spawnSync } from 'node:child_process';

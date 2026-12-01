@@ -40,15 +40,15 @@ packages/
 
 ---
 
-## 一、一个 CLI：既能「上车」也能「自己开车」（零外部依赖、零密码）
+## 一、一个 CLI：管理家庭组与加入家庭组全集成（零外部依赖、零密码）
 
-只需全局安装一次 `agy-family`，**成员上车**、**主号订阅余量同步**、**免密打开网页看板**和**车主部署/发邀请/自托管**全部由这一个包独立完成（免 `git clone`、不依赖任何其他工具）：
+只需全局安装一次 `agy-family`，**成员加入**、**主号订阅余量同步**、**免密打开网页看板**和**管理员部署/发邀请/自托管**全部由这一个包独立完成（免 `git clone`、不依赖任何其他工具）：
 
 ```sh
 npm i -g agy-family
 ```
 
-- **🚗 车主免费云端开车**（Cloudflare Workers + D1 永久免费层，自动创建 D1、跑迁移、默认开启 `cli-only` 隐私保护、生成 Admin Key、同步 `models.dev` 三级定价，加 `--self` 顺便把自己也接上车）：
+- **🏠 管理员免费部署家庭组看板**（Cloudflare Workers + D1 永久免费层，自动创建 D1、跑迁移、默认开启 `cli-only` 隐私保护、生成 Admin Key、同步 `models.dev` 三级定价，加 `--self` 顺便把自己加为主号成员）：
   ```sh
   agy-family deploy --self --member "你的名字" --email "主号@gmail.com" --daemon
   ```
@@ -58,24 +58,24 @@ npm i -g agy-family
   ```
 - **🔐 零密码打开网页看板**（一次性 60s 票据换取 7 天 `HttpOnly` 会话，主号电脑自动免密解锁「家庭组管理」后台）：
   ```sh
-  agy-family open                     # 自动打开当前默认看板
-  agy-family open <车名或序号>         # 多车场景下指定打开某一辆自建车
-  agy-family open --joined            # 打开当前「我上的车」
+  agy-family open                     # 自动打开当前默认家庭组看板
+  agy-family open <组名或序号>         # 管理多个家庭组时指定打开某一个
+  agy-family open --joined            # 打开当前「我加入的家庭组」
   agy-family open --link              # 生成 5 分钟单次有效链接（方便手机临时看）
   ```
-- **📋 一览全部开车 / 上车 / 账号信息 & 多车切换**：
+- **📋 一览全部家庭组与账号信息 & 多组切换**：
   ```sh
-  agy-family ls                       # 一条命令列出所有开过的车、网址、主号、成员与当前上的车（对话内也可发 /family ls）
-  agy-family host use <车名或序号>     # 切换当前默认操作的自建车
-  agy-family invite "成员名" --email "member@gmail.com" --quota 20   # 生成一行上车命令（可加 --car <车名>）
+  agy-family ls                       # 一条命令列出所有管理/加入的家庭组、网址、主号与成员（对话内也可发 /family ls）
+  agy-family host use <组名或序号>     # 切换当前默认管理的家庭组
+  agy-family invite "成员名" --email "member@gmail.com" --quota 20   # 生成一行加入命令（可加 --group <组名>）
   npm i -g agy-family@latest && agy-family deploy                    # 一键平滑升级云端看板（保留数据与密钥）
   ```
-- **🚌 成员上车 & 查看面板**（桌面 IDE 和 `agy` CLI 通用）：
+- **👥 家庭成员加入 & 查看面板**（桌面 IDE 和 `agy` CLI 通用）：
   ```sh
   agy-family join "agyfam://join?d=..." --daemon   # 加入家庭组并开启后台同步
   agy-family open                                  # 零密码打开网页看板
   ```
-- **🏠 本地 / VPS 自托管开车**（零依赖内置 SQLite）：
+- **🖥️ 本地 / VPS 自托管部署**（零依赖内置 SQLite）：
   ```sh
   agy-family serve --port 8787
   ```
