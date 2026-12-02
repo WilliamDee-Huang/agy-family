@@ -28,8 +28,10 @@ import {
   maskEmailHint,
   normalizeModelName,
   parseStepUsageMetadata,
+  probeLiveQuotaViaAgyCli,
   readLocalActiveEmailHint,
   resolveModelEnum,
+  shouldAutoProbeQuota,
   uninstallStatusLineTap,
   writeMasterConfig,
 } from '../packages/core/src/index.mjs';
@@ -722,6 +724,115 @@ test('standalone zero-secret statusLine tap: installs & chains existing command,
     const restoredSettings = JSON.parse(readFileSync(settingsFile, 'utf8'));
     assert.equal(restoredSettings.statusLine.command, 'echo "my-custom-bar"');
     assert.equal(inspectStatusLineTap({ home: fakeHome }).installed, false);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('zero-token background quota probe respects SHA-256 account isolation, freshness window, backoff & force refresh', async () => {
+  const { chmodSync } = await import('node:fs');
+  const fakeHome = join(tmpdir(), `agy-family-probe-${Date.now()}`);
+  const binDir = join(fakeHome, '.local', 'bin');
+  mkdirSync(join(fakeHome, '.gemini'), { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  const fakeAgy = join(binDir, 'agy');
+  writeFileSync(fakeAgy, '#!/bin/sh\nexit 0\n', 'utf8');
+  chmodSync(fakeAgy, 0o755);
+
+  const familyEmail = 'master@gmail.com';
+  const familyHash = hashEmailSha256(familyEmail);
+  const otherHash = hashEmailSha256('other@gmail.com');
+  const now = Date.UTC(2026, 11, 1, 12, 0, 0);
+
+  try {
+    // 1. Without CLI login token file -> skips cleanly (never launches login prompt on IDE-only machines)
+    const dNoLogin = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: familyHash, now, platform: 'darwin' });
+    assert.equal(dNoLogin.shouldProbe, false);
+    assert.equal(dNoLogin.reason, 'no-cli-login');
+
+    // Write local CLI login hint for master@gmail.com
+    const rawCred = JSON.stringify({ token: { access_token: 'tok' }, id_token_email: familyEmail });
+    writeFileSync(
+      join(fakeHome, '.gemini', 'jetski-standalone-oauth-token'),
+      `go-keyring-base64:${Buffer.from(rawCred, 'utf8').toString('base64')}`,
+      'utf8',
+    );
+    writeMasterConfig({ emailHash: familyHash, emailAddress: familyEmail, boundAt: now }, { home: fakeHome });
+
+    // 2. Mismatched expectedEmailHash -> skips in 0ms (never pollutes another family group!)
+    const dMismatch = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: otherHash, now, platform: 'darwin' });
+    assert.equal(dMismatch.shouldProbe, false);
+    assert.equal(dMismatch.reason, 'account-mismatch');
+
+    // 3. Matching account with empty cache -> triggers probe and stores fresh quota into quota-cache.json
+    let runnerCalls = 0;
+    const p1 = await probeLiveQuotaViaAgyCli({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now,
+      platform: 'darwin',
+      probeRunner: async () => {
+        runnerCalls += 1;
+        return {
+          email: familyEmail,
+          plan_tier: 'Google AI Pro',
+          quota: {
+            'gemini-5h': { remaining_fraction: 0.84, reset_time: '2026-12-01T16:30:00Z' },
+            'gemini-weekly': { remaining_fraction: 0.67, reset_time: '2026-12-07T08:00:00Z' },
+          },
+        };
+      },
+    });
+    assert.equal(runnerCalls, 1);
+    assert.equal(p1.probed, true);
+    assert.equal(p1.captured, true);
+    assert.equal(p1.matchedMaster, true);
+    assert.equal(p1.quota.planTier, 'Google AI Pro');
+    assert.equal(p1.quota.buckets['gemini-5h'].remainingFraction, 0.84);
+    assert.equal(p1.quota.buckets['gemini-weekly'].remainingFraction, 0.67);
+
+    // 4. Immediately checking again within 15m -> skipped as cache-fresh (no redundant probe)
+    const p2 = await probeLiveQuotaViaAgyCli({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: now + 5 * 60_000,
+      platform: 'darwin',
+      probeRunner: async () => {
+        runnerCalls += 1;
+        return null;
+      },
+    });
+    assert.equal(p2.probed, false);
+    assert.equal(p2.reason, 'cache-fresh');
+    assert.equal(runnerCalls, 1);
+
+    // 5. Force refresh bypasses freshness window & updates quota immediately
+    const p3 = await probeLiveQuotaViaAgyCli({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      force: true,
+      now: now + 6 * 60_000,
+      platform: 'darwin',
+      probeRunner: async () => {
+        runnerCalls += 1;
+        return {
+          email: familyEmail,
+          plan_tier: 'Google AI Pro',
+          quota: {
+            'gemini-5h': { remaining_fraction: 0.81, reset_time: '2026-12-01T16:30:00Z' },
+            'gemini-weekly': { remaining_fraction: 0.65, reset_time: '2026-12-07T08:00:00Z' },
+          },
+        };
+      },
+    });
+    assert.equal(runnerCalls, 2);
+    assert.equal(p3.captured, true);
+    assert.equal(p3.quota.buckets['gemini-5h'].remainingFraction, 0.81);
+
+    // 6. On unsupported platform (win32) -> gracefully skips without error
+    const dWin = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: familyHash, now: now + 3600_000, platform: 'win32' });
+    assert.equal(dWin.shouldProbe, false);
+    assert.equal(dWin.reason, 'unsupported-platform');
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

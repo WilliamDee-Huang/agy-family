@@ -2182,7 +2182,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.10 · 点击查看更新方式">v0.6.10</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.11 · 点击查看更新方式">v0.6.11</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2378,7 +2378,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono" id="footerVersion">agy-family v0.6.10 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.11 · MIT</span>
   </footer>
 </main>
 
@@ -2411,7 +2411,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.10</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.11</div>
       </div>
     </aside>
 
@@ -2499,7 +2499,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <div class="sec-h" data-i18n="masterAutoSyncHead">命令行自动同步主号订阅额度（推荐）</div>
           <div class="guide-card" style="margin-bottom:12px">
             <div style="font-size:12px;color:var(--body);line-height:1.55" id="masterCliGuideDesc">
-              在主号电脑运行下方命令，内置被动采集钩子自动从 Antigravity 官方 <code>statusLine</code> 捕获 5h / 周订阅余量并同步到看板（<strong>完全独立于单一 <code>agy-family</code> 包、不依赖任何其他工具、不读取 Google 凭据</strong>；若原本已装其他状态栏会自动透明串联保留）：
+              在主号电脑（或任意已登录家庭组账号的 macOS / Linux 电脑）运行下方命令，支持 <strong>CLI 对话即时采集 + 后台每 15 分钟零 Token 静默探针自动刷新</strong>（即使全员仅用桌面 IDE、从不开 CLI 也能自动更新 5h / 周余量；完全零 OAuth 密钥，自动串联保留原有状态栏）：
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
               <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family master bind --daemon</div>
@@ -3008,12 +3008,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.10');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.11');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.10';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.11';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3030,7 +3030,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.10').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.11').replace(/^v/i, '').trim();
   const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4048,7 +4048,7 @@ function renderBoard(d) {
       } else if (mq.syncMode === 'reconciled' && mq.contributorCount > 1) {
         subBits.push(lang === 'zh' ? mq.contributorCount + ' 人协同校准' : mq.contributorCount + '-way reconciled');
       }
-      if (mq.stale) subBits.push(lang === 'zh' ? '缓存偏旧 · 点击刷新指引' : 'Stale cache');
+      if (mq.stale) subBits.push(lang === 'zh' ? '缓存偏旧 · 待后台刷新' : 'Stale · awaiting auto-refresh');
       else if (g.weeklyResetInMs) subBits.push((lang === 'zh' ? '周重置 ' : 'Wk reset ') + fmtResetCountdown(g.weeklyResetInMs));
       else if (!mq.syncMode || mq.syncMode === 'master') subBits.push(lang === 'zh' ? '主号实时同步' : 'Synced from master');
       k4Sub.style.color = mq.status === 'limited' ? 'var(--danger)' : (mq.status === 'low' || mq.stale ? 'var(--warn)' : 'var(--muted)');

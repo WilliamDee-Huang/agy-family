@@ -251,6 +251,11 @@ export function installBackgroundDaemon({
     <string>sync</string>
     <string>--quiet</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>${escapeXml(join(home, '.local', 'bin'))}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
   <key>StartInterval</key>
   <integer>${sec}</integer>
   <key>RunAtLoad</key>
@@ -890,7 +895,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.10',
+    clientVersion: '0.6.11',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

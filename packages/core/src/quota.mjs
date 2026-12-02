@@ -3,15 +3,18 @@
 // into `~/.config/agy-family/quota-cache.json`, chaining cleanly with any existing user statusLine command.
 // NEVER reads, stores, or transmits Google OAuth tokens or client secrets.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hashEmailSha256, maskEmailHint, normalizeEmail, normalizeSha256Hex } from './account.mjs';
 
 const EPOCH_SENTINEL_MS = 86_400_000;
 const RESET_TOLERANCE_MS = 5_000;
 const MAX_CACHE_AGE_MS = 6 * 60 * 60 * 1000;
+export const DEFAULT_QUOTA_PROBE_MIN_AGE_MS = 15 * 60 * 1000;
+export const DEFAULT_QUOTA_PROBE_BACKOFF_MS = 10 * 60 * 1000;
 
 export function normalizePlanTier(raw) {
   const s = String(raw || '').trim();
@@ -494,4 +497,357 @@ export function formatResetCountdown(resetAtMs, now = Date.now()) {
   const d = Math.floor(h / 24);
   const remH = h % 24;
   return remH > 0 ? `${d}d${remH}h` : `${d}d`;
+}
+
+export function quotaProbeStatePath(home = homedir()) {
+  return join(home, '.config', 'agy-family', 'last-quota-probe.json');
+}
+
+function isExecutableFile(fp, platform = process.platform) {
+  if (!fp || !existsSync(fp)) return false;
+  if (platform === 'win32') return true;
+  try {
+    accessSync(fp, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAgyCliBinary({ home = homedir(), env = process.env, platform = process.platform } = {}) {
+  const override = String(env?.AGY_BIN || '').trim();
+  if (override && isExecutableFile(override, platform)) return override;
+  const binNames = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy'] : ['agy'];
+  const searchDirs = [
+    join(home, '.local', 'bin'),
+    join(home, '.gemini', 'antigravity-cli', 'bin'),
+    ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : ['/usr/local/bin', '/usr/bin']),
+    ...String(env?.PATH || '')
+      .split(delimiter)
+      .filter(Boolean),
+  ];
+  const seen = new Set();
+  for (const dir of searchDirs) {
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    for (const name of binNames) {
+      const candidate = join(dir, name);
+      if (isExecutableFile(candidate, platform)) return candidate;
+    }
+  }
+  return null;
+}
+
+export function resolvePython3Binary({ env = process.env, platform = process.platform } = {}) {
+  if (platform === 'win32') return null;
+  const candidates = [
+    ...String(env?.PATH || '')
+      .split(delimiter)
+      .filter(Boolean)
+      .map((d) => join(d, 'python3')),
+    '/usr/bin/python3',
+    '/opt/homebrew/bin/python3',
+    '/usr/local/bin/python3',
+  ];
+  const seen = new Set();
+  for (const fp of candidates) {
+    if (seen.has(fp)) continue;
+    seen.add(fp);
+    if (isExecutableFile(fp, platform)) return fp;
+  }
+  return null;
+}
+
+/**
+ * Decide whether this device should run a zero-token headless `agy --settings` statusLine startup probe
+ * to refresh live 5h/weekly subscription quota even when members only use Desktop IDE (never opening CLI).
+ */
+export function shouldAutoProbeQuota({
+  home = homedir(),
+  expectedEmailHash = '',
+  minAgeMs = DEFAULT_QUOTA_PROBE_MIN_AGE_MS,
+  backoffMs = DEFAULT_QUOTA_PROBE_BACKOFF_MS,
+  now = Date.now(),
+  force = false,
+  platform = process.platform,
+  env = process.env,
+} = {}) {
+  if (platform !== 'darwin' && platform !== 'linux') {
+    return { shouldProbe: false, reason: 'unsupported-platform' };
+  }
+
+  const localHint = readLocalActiveEmailHint({ home, platform, env });
+  if (!localHint || localHint.source !== 'cli-token' || !localHint.emailHash) {
+    return { shouldProbe: false, reason: 'no-cli-login' };
+  }
+
+  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
+  if (cleanExpected && localHint.emailHash !== cleanExpected) {
+    return { shouldProbe: false, reason: 'account-mismatch', emailHash: localHint.emailHash };
+  }
+
+  const agyBin = resolveAgyCliBinary({ home, env, platform });
+  if (!agyBin) {
+    return { shouldProbe: false, reason: 'agy-not-found', emailHash: localHint.emailHash };
+  }
+
+  const python3Bin = resolvePython3Binary({ env, platform });
+  if (!python3Bin) {
+    return { shouldProbe: false, reason: 'python3-not-found', emailHash: localHint.emailHash };
+  }
+
+  if (!force) {
+    const cache = readLocalQuotaCache({ home });
+    const slot = cache?.accounts?.[localHint.emailHash] || null;
+    const obs = Number(slot?.observedAt || slot?.updatedAt || 0);
+    if (obs > 0 && now - obs < minAgeMs) {
+      return { shouldProbe: false, reason: 'cache-fresh', ageMs: now - obs, emailHash: localHint.emailHash };
+    }
+    const probeState = readJsonSafe(quotaProbeStatePath(home));
+    const lastAttempt = Number(probeState?.lastAttemptAt || 0);
+    if (lastAttempt > 0 && now - lastAttempt < backoffMs) {
+      return { shouldProbe: false, reason: 'backoff', ageMs: now - lastAttempt, emailHash: localHint.emailHash };
+    }
+  }
+
+  return {
+    shouldProbe: true,
+    reason: force ? 'forced' : 'stale-cache',
+    agyBin,
+    python3Bin,
+    emailHash: localHint.emailHash,
+  };
+}
+
+const PTY_PROBE_PY = [
+  'import json, os, pty, select, signal, subprocess, sys, time',
+  'agy_bin, settings_json, out_file, timeout_s = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])',
+  'master, slave = pty.openpty()',
+  'env = os.environ.copy()',
+  'env["TERM"] = "xterm-256color"',
+  'p = subprocess.Popen([agy_bin, "--settings", settings_json], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True, start_new_session=True)',
+  'os.close(slave)',
+  't0 = time.time()',
+  'got_quota_at = None',
+  'try:',
+  '    while time.time() - t0 < timeout_s:',
+  '        if p.poll() is not None:',
+  '            break',
+  '        r, _, _ = select.select([master], [], [], 0.2)',
+  '        if r:',
+  '            try:',
+  '                os.read(master, 4096)',
+  '            except OSError:',
+  '                break',
+  '        if os.path.exists(out_file) and os.path.getsize(out_file) > 2:',
+  '            try:',
+  '                with open(out_file, "r", encoding="utf-8") as fh:',
+  '                    d = json.load(fh)',
+  '                if isinstance(d, dict) and isinstance(d.get("quota"), dict) and len(d["quota"]) > 0:',
+  '                    if got_quota_at is None:',
+  '                        got_quota_at = time.time()',
+  '                    if d.get("plan_tier") or (time.time() - got_quota_at) >= 1.5:',
+  '                        break',
+  '            except Exception:',
+  '                pass',
+  'finally:',
+  '    try:',
+  '        os.killpg(os.getpgid(p.pid), signal.SIGTERM)',
+  '    except Exception:',
+  '        try:',
+  '            p.terminate()',
+  '        except Exception:',
+  '            pass',
+  '    try:',
+  '        p.wait(timeout=2)',
+  '    except Exception:',
+  '        try:',
+  '            os.killpg(os.getpgid(p.pid), signal.SIGKILL)',
+  '        except Exception:',
+  '            try:',
+  '                p.kill()',
+  '            except Exception:',
+  '                pass',
+  '    try:',
+  '        os.close(master)',
+  '    except Exception:',
+  '        pass',
+].join('\n');
+
+/**
+ * Run a zero-token, zero-conversation startup probe against the official `agy` CLI using `--settings`
+ * (never touches user's settings.json, never sends a prompt, never reads or transmits OAuth secrets).
+ * Captures fresh live `quota` + `plan_tier` + `email` into `~/.config/agy-family/quota-cache.json`.
+ */
+export async function probeLiveQuotaViaAgyCli({
+  home = homedir(),
+  expectedEmailHash = '',
+  force = false,
+  minAgeMs = DEFAULT_QUOTA_PROBE_MIN_AGE_MS,
+  backoffMs = DEFAULT_QUOTA_PROBE_BACKOFF_MS,
+  timeoutMs = 14_000,
+  now = Date.now(),
+  platform = process.platform,
+  env = process.env,
+  executable = process.execPath,
+  probeRunner = null,
+} = {}) {
+  const decision = shouldAutoProbeQuota({
+    home,
+    expectedEmailHash,
+    minAgeMs,
+    backoffMs,
+    now,
+    force,
+    platform,
+    env,
+  });
+  if (!decision.shouldProbe) {
+    return { probed: false, captured: false, matchedMaster: false, quota: null, reason: decision.reason };
+  }
+
+  const stateFile = quotaProbeStatePath(home);
+  const prevState = readJsonSafe(stateFile) || {};
+  try {
+    writeJsonAtomic(
+      stateFile,
+      {
+        ...prevState,
+        lastAttemptAt: now,
+        pid: process.pid,
+      },
+      0o600,
+    );
+  } catch {}
+
+  let capturedPayload = null;
+  let tmpDir = '';
+  try {
+    if (typeof probeRunner === 'function') {
+      capturedPayload = await probeRunner({
+        agyBin: decision.agyBin,
+        python3Bin: decision.python3Bin,
+        timeoutMs,
+      });
+    } else {
+      tmpDir = mkdtempSync(join(tmpdir(), 'agy-family-probe-'));
+      try {
+        chmodSync(tmpDir, 0o700);
+      } catch {}
+      const outFile = join(tmpDir, 'quota.json');
+      const capScript = join(tmpDir, 'cap.mjs');
+      writeFileSync(
+        capScript,
+        `import fs from 'node:fs';\n` +
+          `const chunks = [];\n` +
+          `for await (const c of process.stdin) chunks.push(c);\n` +
+          `const raw = Buffer.concat(chunks).toString('utf8').trim();\n` +
+          `if (!raw) process.exit(0);\n` +
+          `try {\n` +
+          `  const j = JSON.parse(raw);\n` +
+          `  if (j && typeof j.quota === 'object' && Object.keys(j.quota).length > 0) {\n` +
+          `    const tmp = ${JSON.stringify(outFile)} + '.tmp';\n` +
+          `    fs.writeFileSync(tmp, JSON.stringify({ email: j.email || '', plan_tier: j.plan_tier || '', quota: j.quota }), { mode: 0o600 });\n` +
+          `    fs.renameSync(tmp, ${JSON.stringify(outFile)});\n` +
+          `  }\n` +
+          `} catch {}\n`,
+        { encoding: 'utf8', mode: 0o700 },
+      );
+
+      const settingsJson = JSON.stringify({
+        statusLine: {
+          type: 'command',
+          command: `${shQuote(executable)} ${shQuote(capScript)}`,
+          enabled: true,
+        },
+      });
+
+      const timeoutSec = Math.max(5, Math.min(25, Math.round(timeoutMs / 1000)));
+      const childEnv = {
+        ...env,
+        HOME: home,
+        TERM: 'xterm-256color',
+        PATH: [
+          dirname(decision.agyBin),
+          dirname(executable),
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+          '/usr/bin',
+          '/bin',
+          String(env?.PATH || ''),
+        ]
+          .filter(Boolean)
+          .join(delimiter),
+      };
+
+      await new Promise((resolveDone) => {
+        const child = spawn(decision.python3Bin, ['-c', PTY_PROBE_PY, decision.agyBin, settingsJson, outFile, String(timeoutSec)], {
+          env: childEnv,
+          stdio: ['ignore', 'ignore', 'ignore'],
+        });
+        const hardKill = setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {}
+          resolveDone();
+        }, timeoutMs + 3_000);
+        hardKill.unref?.();
+        child.on('error', () => {
+          clearTimeout(hardKill);
+          resolveDone();
+        });
+        child.on('close', () => {
+          clearTimeout(hardKill);
+          resolveDone();
+        });
+      });
+
+      capturedPayload = readJsonSafe(outFile);
+    }
+
+    if (capturedPayload && typeof capturedPayload === 'object' && capturedPayload.quota) {
+      const doneNow = typeof probeRunner === 'function' ? now : Date.now();
+      const ingested = ingestStatusLineQuotaPayload(capturedPayload, { home, now: doneNow });
+      try {
+        writeJsonAtomic(
+          stateFile,
+          {
+            lastAttemptAt: now,
+            lastSuccessAt: ingested.captured ? doneNow : prevState.lastSuccessAt || 0,
+            ok: Boolean(ingested.captured),
+            reason: ingested.captured ? 'captured' : 'empty-quota',
+          },
+          0o600,
+        );
+      } catch {}
+      return {
+        probed: true,
+        captured: Boolean(ingested.captured),
+        matchedMaster: Boolean(ingested.matchedMaster),
+        emailHash: ingested.emailHash || '',
+        quota: ingested.quota || null,
+        reason: ingested.captured ? 'captured' : 'empty-quota',
+      };
+    }
+
+    try {
+      writeJsonAtomic(
+        stateFile,
+        {
+          ...prevState,
+          lastAttemptAt: now,
+          ok: false,
+          reason: 'timeout',
+        },
+        0o600,
+      );
+    } catch {}
+    return { probed: true, captured: false, matchedMaster: false, quota: null, reason: 'timeout' };
+  } finally {
+    if (tmpDir) {
+      try {
+        rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
 }
