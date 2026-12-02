@@ -1016,6 +1016,12 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .ntag-warn { background: var(--warn-bg); color: var(--warn); }
   .ntag-over { background: var(--danger-bg); color: var(--danger); }
   .ntag-gray { background: var(--surface-strong); color: var(--ink); }
+  .ntag-ver {
+    background: var(--canvas-soft);
+    color: var(--body);
+    border: 1px solid var(--hairline);
+    font-weight: 500;
+  }
   .ntag-me { background: rgba(245, 78, 0, 0.12); color: var(--primary); }
 
   /* Row 2: Two-Pane Workspace Grid (Left Member Ledger + Right Telemetry Stack) */
@@ -1106,7 +1112,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     min-height: 0;
     overflow: auto;
   }
-  table { width: 100%; min-width: 580px; border-collapse: collapse; }
+  table { width: 100%; min-width: 640px; border-collapse: collapse; }
   thead th {
     position: sticky;
     top: 0;
@@ -1117,7 +1123,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     font-weight: 600;
     letter-spacing: 0.03em;
     color: var(--muted);
-    padding: 8px 7px;
+    padding: 9px 10px;
     border-bottom: 1px solid var(--hairline);
     white-space: nowrap;
   }
@@ -1125,63 +1131,76 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   th.sortable:hover { color: var(--ink); }
   th.sortable.active-sort { color: var(--ink); }
   .sort-ind { display: inline-block; margin-left: 3px; font-size: 10px; color: var(--primary); }
-  th:first-child, td:first-child { padding-left: 14px; }
-  th:last-child, td:last-child { padding-right: 14px; }
+  th:first-child, td:first-child { padding-left: 16px; }
+  th:last-child, td:last-child { padding-right: 16px; padding-left: 18px; }
   th.r, td.r { text-align: right; }
+  th.col-cap { width: 168px; }
+  th.col-share { width: 112px; }
+  th.col-tok { width: 138px; }
+  th.col-model { width: 178px; }
   td {
-    padding: 9px 7px;
+    padding: 11px 10px;
     border-bottom: 1px solid var(--hairline-soft);
     vertical-align: middle;
   }
-  tr.member-row { cursor: pointer; }
+  tr.member-row { cursor: pointer; transition: background-color 0.12s ease; }
   tr.member-row:hover td { background: var(--canvas-soft); }
   tr.member-row.is-me td { background: var(--me-bg); }
   tr.member-row.is-me td:first-child { box-shadow: inset 2px 0 0 var(--primary); }
+  tr.member-row.is-expanded td {
+    background: var(--canvas-soft);
+    border-bottom-color: transparent;
+  }
   tr.detail-row td {
     background: var(--canvas-soft);
-    padding: 12px 16px;
+    padding: 2px 16px 14px;
     border-bottom: 1px solid var(--hairline);
   }
 
-  .member-cell { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .member-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .member-info { min-width: 0; flex: 1; }
   .toggle-tri {
-    width: 16px;
-    height: 16px;
-    border-radius: 4px;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
     display: inline-grid;
     place-items: center;
     color: var(--muted);
-    transition: transform 0.14s ease;
+    transition: transform 0.14s ease, background-color 0.12s ease, color 0.12s ease;
     flex-shrink: 0;
   }
+  tr.member-row:hover .toggle-tri { background: var(--hover); color: var(--ink); }
   .toggle-tri.open { transform: rotate(90deg); color: var(--ink); }
-  .member-name-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
-  .member-name-row .ntag { padding: 1px 6px; font-size: 10.5px; letter-spacing: 0; }
-  .member-name { font-weight: 500; font-size: 13.5px; color: var(--ink); }
+  .member-name-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; row-gap: 3px; }
+  .member-name-row .ntag { padding: 1px 6px; font-size: 10.5px; letter-spacing: 0; line-height: 1.45; }
+  .member-name { font-weight: 600; font-size: 13.5px; color: var(--ink); margin-right: 1px; }
   .member-sub {
     font-size: 11px;
     color: var(--muted);
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 5px;
-    margin-top: 1px;
+    row-gap: 2px;
+    margin-top: 3px;
   }
+  .meta-sep { color: var(--muted-soft); user-select: none; }
   .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .live-dot.on { background: var(--good); }
   .live-dot.off { background: var(--muted-soft); }
 
   /* Quota Progress Bar */
-  .meter-box { min-width: 122px; }
+  .meter-box { min-width: 136px; }
   .meter-top {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 6px;
     font-size: 11.5px;
-    margin-bottom: 4px;
+    margin-bottom: 5px;
     white-space: nowrap;
   }
-  .meter-pct { font-weight: 500; color: var(--ink); }
+  .meter-pct { font-weight: 600; color: var(--ink); }
   .meter-pct.warn { color: var(--warn); }
   .meter-pct.over { color: var(--danger); }
   .meter-cap { color: var(--muted); font-size: 11px; }
@@ -1197,33 +1216,102 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .meter-fill.warn { background: var(--warn); }
   .meter-fill.over { background: var(--danger); }
 
-  .spend-cell { font-size: 14px; font-weight: 500; color: var(--ink); white-space: nowrap; }
-  .sub-cell { font-size: 11px; color: var(--muted); margin-top: 1px; white-space: nowrap; }
+  .spend-cell { font-size: 14px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+  .sub-cell { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
 
   /* Expanded Row 3-Col Sub-Pane */
   .detail-grid {
     display: grid;
-    grid-template-columns: 1fr 1.05fr 1fr;
-    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    align-items: stretch;
   }
   .detail-col {
     background: var(--surface-card);
     border: 1px solid var(--hairline);
     border-radius: var(--r-md);
-    padding: 10px 12px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .detail-col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--hairline-soft);
   }
   .detail-col h4 {
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
+    color: var(--ink);
+    margin: 0;
+    white-space: nowrap;
+  }
+  .detail-col-meta {
+    font-size: 11px;
     color: var(--muted);
-    margin-bottom: 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .detail-win-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .detail-win-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    margin-bottom: 4px;
+  }
+  .detail-kv-grid {
+    margin-top: auto;
+    padding-top: 9px;
+    border-top: 1px solid var(--hairline-soft);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .detail-kv-tile {
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    border-radius: var(--r-sm);
+    padding: 5px 8px;
+    min-width: 0;
+  }
+  .detail-kv-lbl {
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.25;
+    margin-bottom: 2px;
+  }
+  .detail-kv-val {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .detail-kv-val span {
+    color: var(--muted);
+    font-weight: 400;
   }
   .mini-bars {
     display: flex;
     align-items: flex-end;
-    gap: 5px;
-    height: 58px;
-    padding-bottom: 4px;
+    gap: 6px;
+    flex: 1;
+    min-height: 76px;
+    max-height: 120px;
+    padding: 6px 2px 6px;
     border-bottom: 1px solid var(--hairline-soft);
   }
   .mini-col {
@@ -1231,34 +1319,135 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     height: 100%;
     justify-content: flex-end;
   }
-  .mini-bar { width: 100%; max-width: 14px; min-height: 2px; border-radius: 2px; }
-  .mini-lbl { font-size: 10px; color: var(--muted); }
+  .mini-bar { width: 100%; max-width: 18px; min-height: 3px; border-radius: 3px 3px 1px 1px; transition: opacity 0.12s ease; }
+  .mini-col:hover .mini-bar { opacity: 0.82; }
+  .mini-lbl { font-size: 10px; color: var(--muted); line-height: 1; }
   .dev-list {
-    margin-top: 7px;
-    padding-top: 6px;
-    border-top: 1px solid var(--hairline-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: auto;
+  }
+  .dev-item {
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline-soft);
+    border-radius: var(--r-sm);
+    padding: 6px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .dev-top, .dev-bot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .dev-id-grp {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--body);
+  }
+  .dev-id-tag { font-weight: 600; color: var(--ink); }
+  .dev-id-grp .ntag { padding: 0 5px; font-size: 10px; line-height: 1.5; }
+  .dev-time { font-size: 10.5px; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+  .dev-net {
+    font-size: 10.5px;
+    color: var(--muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dev-usage {
+    font-size: 10.5px;
+    color: var(--body);
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .detail-model-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .detail-model-item {
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
-  .dev-row {
+  .detail-model-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .detail-model-track {
+    width: 100%;
+    height: 4px;
+    border-radius: var(--r-pill);
+    background: var(--surface-strong);
+    overflow: hidden;
+  }
+  .detail-model-fill {
+    height: 100%;
+    border-radius: var(--r-pill);
+  }
+  .detail-audit-box {
+    margin-top: auto;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--danger-bg);
+    border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--hairline));
+  }
+  .detail-audit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--danger);
+  }
+  .detail-audit-head span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .detail-audit-time {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .detail-audit-body {
+    margin-top: 4px;
+    font-size: 11px;
+    line-height: 1.48;
+    color: var(--ink);
+    word-break: break-word;
+  }
+  .detail-foot-meta {
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline-soft);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     font-size: 11px;
-    color: var(--body);
-  }
-  .detail-sub-box {
-    margin-top: 8px;
-    padding-top: 7px;
-    border-top: 1px solid var(--hairline-soft);
-    font-size: 11px;
-    color: var(--body);
+    color: var(--muted);
   }
 
   /* Empty Onboarding Pane inside Left Card */
@@ -1941,6 +2130,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     .kpi-grid { grid-template-columns: 1fr 1fr; }
     .workspace-grid { grid-template-columns: 1fr; }
     .telemetry-col { grid-template-rows: auto auto; }
+    .detail-grid { grid-template-columns: 1fr; }
     .settings-modal { flex-direction: column; height: 90vh; }
     .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; }
     .sidebar-nav { flex-direction: row; overflow-x: auto; }
@@ -2111,10 +2301,10 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
           <thead>
             <tr id="memberTableHead">
               <th class="sortable" data-sort="active"><span data-i18n="colMember">家庭成员</span><span class="sort-ind"></span></th>
-              <th class="sortable" data-sort="cap"><span data-i18n="colCap">分配份额与进度</span><span class="sort-ind"></span></th>
-              <th class="r sortable active-sort" data-sort="usd"><span data-i18n="colUsd">使用占比</span><span class="sort-ind">↓</span></th>
-              <th class="r sortable" data-sort="tokens"><span data-i18n="colTokens">Tokens / 轮次</span><span class="sort-ind"></span></th>
-              <th data-i18n="colMix">主要模型与端</th>
+              <th class="col-cap sortable" data-sort="cap"><span data-i18n="colCap">分配份额与进度</span><span class="sort-ind"></span></th>
+              <th class="col-share r sortable active-sort" data-sort="usd"><span data-i18n="colUsd">使用占比</span><span class="sort-ind">↓</span></th>
+              <th class="col-tok r sortable" data-sort="tokens"><span data-i18n="colTokens">Tokens / 轮次</span><span class="sort-ind"></span></th>
+              <th class="col-model" data-i18n="colMix">主要模型与端</th>
             </tr>
           </thead>
           <tbody id="memberRows"></tbody>
@@ -2158,7 +2348,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.8 · MIT</span>
+    <span class="mono">agy-family v0.6.9 · MIT</span>
   </footer>
 </main>
 
@@ -2589,7 +2779,44 @@ let adminMembersCache = [];
 let adminPricingTable = [];
 let adminCustomPricing = {};
 let adminServerVersion = '';
+let boardServerVersion = '';
 let editingPriceId = '';
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da < db ? -1 : 1;
+  }
+  return 0;
+}
+function renderClientVersionTag(kind, version, serverVer, opts) {
+  const ver = String(version || '').trim();
+  const kindLabel = kind === 'extension'
+    ? (lang === 'zh' ? '插件' : 'IDE')
+    : kind === 'cli'
+      ? 'CLI'
+      : '';
+  if (!ver) {
+    if (opts && opts.showUnknown) {
+      return '<span class="ntag ntag-ver mono" style="opacity:.72" title="' + esc(lang === 'zh' ? '旧版本客户端尚未上报版本号，建议升级' : 'Version not reported by older client') + '">' + esc((kindLabel ? kindLabel + ' ' : '') + (lang === 'zh' ? '旧版' : 'old')) + '</span>';
+    }
+    return '';
+  }
+  const refVer = serverVer || boardServerVersion || adminServerVersion || '';
+  const isOutdated = Boolean(refVer && compareSemver(ver, refVer) < 0);
+  const txt = (kindLabel ? kindLabel + ' ' : '') + 'v' + ver + (isOutdated ? (lang === 'zh' ? ' 旧版' : ' old') : '');
+  const tip = isOutdated
+    ? (lang === 'zh'
+        ? '当前 ' + (kindLabel || '客户端') + ' v' + ver + '，服务端已是 v' + refVer + '（可执行 npm i -g agy-family@latest && agy-family hook on 更新）'
+        : 'Running ' + (kindLabel || 'client') + ' v' + ver + '; server is v' + refVer)
+    : (lang === 'zh'
+        ? '当前 ' + (kindLabel || '客户端') + ' 版本 v' + ver + (refVer ? '（已是最新）' : '')
+        : 'Client ' + (kindLabel || '') + ' v' + ver + (refVer ? ' (latest)' : ''));
+  return '<span class="ntag ' + (isOutdated ? 'ntag-warn' : 'ntag-ver') + ' mono" title="' + esc(tip) + '">' + esc(txt) + '</span>';
+}
 let lastBoardMembers = {};
 let pendingAdminTab = '';
 let currentAdminTab = 'members';
@@ -2999,7 +3226,7 @@ async function fetchBoard(opts) {
       triggerReveal(document.getElementById('modelList'));
     }
     if (expandedMemberId) {
-      loadMemberDetail(expandedMemberId);
+      loadMemberDetail(expandedMemberId, { silent });
     }
   } finally {
     if (seq === boardReqSeq && !silent) {
@@ -3168,19 +3395,22 @@ function renderActivityChart(d) {
   svg.onmouseleave = () => tip.classList.remove('show');
 }
 
-async function loadMemberDetail(memberId) {
+async function loadMemberDetail(memberId, opts) {
+  const silent = Boolean(opts && opts.silent);
   const box = document.getElementById('detail-cell-' + memberId);
   if (!box) return;
   const seq = ++detailReqSeq;
-  box.innerHTML =
-    '<div class="detail-skel-wrap">' +
-      '<div class="detail-skel-head"><span class="inline-spin"></span><span>' + (lang === 'zh' ? '加载成员明细中...' : 'Loading member details...') + '</span></div>' +
-      '<div class="detail-grid">' +
-        '<div class="detail-col"><div class="skel" style="width:92px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:86%;height:12px"></div></div>' +
-        '<div class="detail-col"><div class="skel" style="width:108px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:34px"></div></div>' +
-        '<div class="detail-col"><div class="skel" style="width:88px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:74%;height:12px"></div></div>' +
-      '</div>' +
-    '</div>';
+  if (!silent || !box.querySelector('.detail-grid')) {
+    box.innerHTML =
+      '<div class="detail-skel-wrap">' +
+        '<div class="detail-skel-head"><span class="inline-spin"></span><span>' + (lang === 'zh' ? '加载成员明细中...' : 'Loading member details...') + '</span></div>' +
+        '<div class="detail-grid">' +
+          '<div class="detail-col"><div class="skel" style="width:92px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:86%;height:12px"></div></div>' +
+          '<div class="detail-col"><div class="skel" style="width:108px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:34px"></div></div>' +
+          '<div class="detail-col"><div class="skel" style="width:88px;height:11px;margin-bottom:8px"></div><div class="skel" style="width:100%;height:12px;margin-bottom:6px"></div><div class="skel" style="width:74%;height:12px"></div></div>' +
+        '</div>' +
+      '</div>';
+  }
   const qs = buildBoardQueryParams(false);
   try {
     const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin' });
@@ -3193,16 +3423,17 @@ async function loadMemberDetail(memberId) {
     const isPoolMode = q.quotaMode === 'pool';
     const quotaPct = q.quotaPct ?? 100;
     const tb = d.tokensBreakdown || {};
+    const curServerVer = d.serverVersion || boardServerVersion || adminServerVersion || '';
 
     const shareWinItem = (lbl, winObj, usedUsd) => {
       const w = winObj || {};
       const st = w.quotaStatus || 'ok';
       const barPct = Math.min(100, Number(w.quotaUsedPct) || 0);
       const rightTxt = isPoolMode
-        ? '<strong style="color:var(--ink)">' + (w.quotaUsedPct || 0) + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% (' + fmtUsd(usedUsd) + ')</span>'
-        : '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% (' + fmtUsd(usedUsd) + ')</span>';
-      return '<div style="margin-bottom:7px">' +
-        '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px">' +
+        ? '<strong style="color:var(--ink)">' + (w.quotaUsedPct || 0) + '%</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% · ' + fmtUsd(usedUsd) + '</span>'
+        : '<strong style="color:var(--ink)">' + fmtPct(w.sharePct || 0, usedUsd) + '</strong> <span style="color:var(--muted)">/ ' + quotaPct + '% · ' + fmtUsd(usedUsd) + '</span>';
+      return '<div>' +
+        '<div class="detail-win-head">' +
           '<span style="color:var(--body)">' + esc(lbl) + '</span>' +
           '<span class="mono">' + rightTxt + '</span>' +
         '</div>' +
@@ -3210,23 +3441,26 @@ async function loadMemberDetail(memberId) {
       '</div>';
     };
 
-    const costPartsStr = (tb.totalTokens || 0) > 0
-      ? (lang === 'zh'
-          ? '新输入 ' + fmtTok(tb.inputTokens) + ' (' + fmtUsd(tb.inputUsd) + ') · 输出 ' + fmtTok(tb.outputTokens) + ' (' + fmtUsd(tb.outputUsd) + ') · 缓存 ' + fmtTok(tb.cacheReadTokens) + ' (' + fmtUsd(tb.cacheReadUsd) + ')'
-          : 'In ' + fmtTok(tb.inputTokens) + ' (' + fmtUsd(tb.inputUsd) + ') · Out ' + fmtTok(tb.outputTokens) + ' (' + fmtUsd(tb.outputUsd) + ') · Cache ' + fmtTok(tb.cacheReadTokens) + ' (' + fmtUsd(tb.cacheReadUsd) + ')')
-      : 'In 0 · Out 0 · Cache 0';
-    const thinkLine = (tb.thinkingTokens || 0) > 0
-      ? '<div style="color:var(--muted);margin-top:2px">' + (lang === 'zh' ? '思考占比 ' : 'Thinking ') + (tb.thinkingShareOfOutPct || 0) + '% (' + fmtTok(tb.thinkingTokens) + ')</div>'
-      : '';
-    const cacheBox =
-      '<div class="detail-sub-box mono">' +
-        '<div style="display:flex;justify-content:space-between;margin-bottom:2px">' +
-          '<span>' + (lang === 'zh' ? '缓存命中率' : 'Cache hit') + '</span>' +
-          '<strong style="color:var(--good)">' + (tb.cacheHitPct || 0) + '%</strong>' +
-        '</div>' +
-        '<div style="color:var(--muted);line-height:1.45">' + esc(costPartsStr) + '</div>' +
-        thinkLine +
+    const kvTile = (lbl, mainVal, subVal) =>
+      '<div class="detail-kv-tile">' +
+        '<div class="detail-kv-lbl">' + esc(lbl) + '</div>' +
+        '<div class="detail-kv-val mono" title="' + esc(mainVal + (subVal ? ' ' + subVal : '')) + '">' + esc(mainVal) + (subVal ? ' <span>' + esc(subVal) + '</span>' : '') + '</div>' +
       '</div>';
+    const fourthTile = (tb.thinkingTokens || 0) > 0
+      ? kvTile(lang === 'zh' ? '思考占比' : 'Thinking', (tb.thinkingShareOfOutPct || 0) + '%', '(' + fmtTok(tb.thinkingTokens) + ')')
+      : (tb.cacheSavedUsd || 0) > 0
+        ? kvTile(lang === 'zh' ? '缓存省约' : 'Cache saved', fmtUsd(tb.cacheSavedUsd), '')
+        : kvTile(lang === 'zh' ? '对话轮次' : 'Steps', String(d.periodSteps || 0), lang === 'zh' ? '轮' : 'steps');
+    const cacheGrid =
+      '<div class="detail-kv-grid">' +
+        kvTile(lang === 'zh' ? '新输入' : 'Input', fmtTok(tb.inputTokens || 0), '(' + fmtUsd(tb.inputUsd || 0) + ')') +
+        kvTile(lang === 'zh' ? '输出' : 'Output', fmtTok(tb.outputTokens || 0), '(' + fmtUsd(tb.outputUsd || 0) + ')') +
+        kvTile(lang === 'zh' ? '缓存读取' : 'Cache read', fmtTok(tb.cacheReadTokens || 0), '(' + fmtUsd(tb.cacheReadUsd || 0) + ')') +
+        fourthTile +
+      '</div>';
+    const card1Meta = (tb.totalTokens || 0) > 0
+      ? '<span class="detail-col-meta mono" style="color:var(--good)">' + (lang === 'zh' ? '缓存命中 ' : 'Cache ') + (tb.cacheHitPct || 0) + '%</span>'
+      : '';
 
     const mColor = (lastBoardMembers[memberId] && lastBoardMembers[memberId].color) || 'var(--primary)';
     const maxD = Math.max(0.01, ...(d.daily7d || []).map((x) => x.usd));
@@ -3240,53 +3474,91 @@ async function loadMemberDetail(memberId) {
     const devRows = (d.devices || []).length
       ? '<div class="dev-list">' + d.devices.slice(0, 4).map((dev) => {
           const shortId = '#' + String(dev.deviceId || '').slice(-4);
-          const plat = dev.platform ? ' · ' + dev.platform : '';
+          const plat = dev.platform || '';
+          const devKind = dev.clientKind || d.lastClientKind || '';
+          const devVer = dev.clientVersion || d.lastClientVersion || '';
+          const devVerBadge = renderClientVersionTag(devKind, devVer, curServerVer);
           const geoTxt = dev.country ? (dev.city ? dev.country + ' · ' + dev.city : dev.country) : '';
-          const net = dev.maskedIp
-            ? ' · ' + dev.maskedIp + (geoTxt ? ' (' + geoTxt + ')' : '')
-            : (geoTxt ? ' · ' + geoTxt : '');
-          const usage = (dev.tokens || 0) > 0 ? ' · ' + fmtPct(dev.sharePct || 0, dev.totalUsd) + ' (' + fmtTok(dev.tokens || 0) + ')' : '';
-          return '<div class="dev-row mono">' +
-            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(shortId + plat + net + usage) + '</span>' +
-            '<span style="color:var(--muted);flex-shrink:0">' + esc(fmtAgo(dev.lastUpdatedAt)) + '</span>' +
+          const netTxt = dev.maskedIp
+            ? dev.maskedIp + (geoTxt ? ' (' + geoTxt + ')' : '')
+            : (geoTxt || (lang === 'zh' ? '本地网络' : 'Local network'));
+          const usageTxt = (dev.tokens || 0) > 0
+            ? fmtPct(dev.sharePct || 0, dev.totalUsd) + ' · ' + fmtTok(dev.tokens || 0)
+            : (lang === 'zh' ? '本窗口无消耗' : 'No usage');
+          return '<div class="dev-item">' +
+            '<div class="dev-top">' +
+              '<div class="dev-id-grp mono"><span class="dev-id-tag">' + esc(shortId) + '</span>' + (plat ? '<span>' + esc(plat) + '</span>' : '') + devVerBadge + '</div>' +
+              '<span class="dev-time mono">' + esc(fmtAgo(dev.lastUpdatedAt)) + '</span>' +
+            '</div>' +
+            '<div class="dev-bot">' +
+              '<span class="dev-net mono" title="' + esc(netTxt) + '">' + esc(netTxt) + '</span>' +
+              '<span class="dev-usage mono">' + esc(usageTxt) + '</span>' +
+            '</div>' +
           '</div>';
         }).join('') + '</div>'
-      : '';
+      : '<div class="detail-foot-meta">' + esc(lang === 'zh' ? '暂无已上报设备' : 'No devices reported') + '</div>';
+
+    const srcHeadParts = [];
+    if (d.sources?.desktopUsd > 0 && d.sources?.cliUsd > 0) {
+      srcHeadParts.push('IDE ' + (d.sources?.desktopPct || 0) + '% / CLI ' + (d.sources?.cliPct || 0) + '%');
+    } else if (d.sources?.desktopUsd > 0) {
+      srcHeadParts.push('IDE 100%');
+    } else if (d.sources?.cliUsd > 0) {
+      srcHeadParts.push('CLI 100%');
+    }
+    srcHeadParts.push((d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev'));
+    const card2Meta = '<span class="detail-col-meta mono">' + esc(srcHeadParts.join(' · ')) + '</span>';
 
     const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
-    const modRows = (d.modelBreakdown || []).length
-      ? d.modelBreakdown.slice(0, 5).map((m, i) => {
+    const modList = d.modelBreakdown || [];
+    const modRows = modList.length
+      ? '<div class="detail-model-list">' + modList.slice(0, 5).map((m, i) => {
           const rTip = m.rate ? (lang === 'zh' ? '单价 (每 1M In/Out/Cache)：' : 'Rate/1M: ') + fmtRateShort(m.rate) : '';
-          return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;margin-bottom:5px" title="' + esc(rTip) + '">' +
-            '<span class="model-name"><span class="dot" style="width:6px;height:6px;background:' + CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length] + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
-            '<span class="mono"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
+          const c = CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length];
+          const w = Math.max(3, Math.min(100, Number(m.sharePct) || 0));
+          return '<div class="detail-model-item" title="' + esc(rTip) + '">' +
+            '<div class="detail-model-head">' +
+              '<span class="model-name"><span class="dot" style="width:6px;height:6px;background:' + c + '"></span>' + esc(m.model) + (m.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '') + '</span>' +
+              '<span class="mono" style="white-space:nowrap"><strong style="color:var(--ink)">' + fmtPct(m.sharePct, m.usd) + '</strong> <span style="color:var(--muted)">(' + fmtUsd(m.usd) + ')</span></span>' +
+            '</div>' +
+            '<div class="detail-model-track"><div class="detail-model-fill" style="width:' + w + '%;background:' + c + '"></div></div>' +
           '</div>';
-        }).join('')
-      : '<div style="font-size:11.5px;color:var(--muted)">' + (lang === 'zh' ? '暂无记录' : 'No usage') + '</div>';
-
-    const auditNote = (d.recentIntegrityEvents || []).length
-      ? '<div class="detail-sub-box" style="color:var(--danger)">' + esc(d.recentIntegrityEvents[0].summary) + '</div>'
+        }).join('') + '</div>'
+      : '<div style="font-size:11.5px;color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无模型用量' : 'No model usage in this window') + '</div>';
+    const card3Meta = modList.length
+      ? '<span class="detail-col-meta mono">' + modList.length + (lang === 'zh' ? ' 个模型 · ' : ' models · ') + fmtUsd(d.periodUsd || 0) + '</span>'
       : '';
 
-    const verTxt = d.lastClientVersion ? ' · v' + d.lastClientVersion : '';
-    const srcSummary = (d.sources?.desktopUsd > 0 || d.sources?.cliUsd > 0)
-      ? (lang === 'zh' ? '桌面 ' : 'IDE ') + (d.sources?.desktopPct || 0) + '% / CLI ' + (d.sources?.cliPct || 0) + '% · ' + (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev') + verTxt
-      : (d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev') + verTxt;
+    const auditEv = (d.recentIntegrityEvents || [])[0] || null;
+    const shieldSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.8L13.2 4V7.8C13.2 11 10.9 13.4 8 14.3C5.1 13.4 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5.4V8.5M8 10.8H8.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+    const card3Bottom = auditEv
+      ? '<div class="detail-audit-box">' +
+          '<div class="detail-audit-head"><span>' + shieldSvg + esc(lang === 'zh' ? '高水位审计保护' : 'Integrity guardrail') + '</span><span class="detail-audit-time mono">' + esc(fmtAgo(auditEv.detected_at)) + '</span></div>' +
+          '<div class="detail-audit-body">' + esc(auditEv.summary) + '</div>' +
+        '</div>'
+      : '<div class="detail-foot-meta mono"><span>' + esc(lang === 'zh' ? '本窗口累计' : 'Window total') + '</span><span>' + (d.periodSteps || 0) + (lang === 'zh' ? ' 轮 · ' : ' steps · ') + fmtTok(d.periodTokens || 0) + '</span></div>';
 
     box.innerHTML =
-      '<div class="detail-grid agf-reveal">' +
-        '<div class="detail-col"><h4>' + (lang === 'zh' ? '多窗口占比与费用构成' : 'Window shares & cost') + '</h4>' +
-          shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
-          shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
-          shareWinItem(lang === 'zh' ? '本周期' : 'Cycle', q.cycle, caps.cycleUsedUsd) +
-          cacheBox +
+      '<div class="detail-grid' + (silent ? '' : ' agf-reveal') + '">' +
+        '<div class="detail-col">' +
+          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '多窗口占比与费用' : 'Window shares & cost') + '</h4>' + card1Meta + '</div>' +
+          '<div class="detail-win-list">' +
+            shareWinItem(lang === 'zh' ? '今日' : 'Daily', q.today, caps.dailyUsedUsd) +
+            shareWinItem(lang === 'zh' ? '近 7 天' : '7 days', q.weekly, caps.weeklyUsedUsd) +
+            shareWinItem(lang === 'zh' ? '本周期' : 'Cycle', q.cycle, caps.cycleUsedUsd) +
+          '</div>' +
+          cacheGrid +
         '</div>' +
-        '<div class="detail-col"><h4>' + (lang === 'zh' ? '近 7 天走势与设备' : '7-day trend & devices') + '</h4>' +
+        '<div class="detail-col">' +
+          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '近 7 天走势与设备' : '7-day trend & devices') + '</h4>' + card2Meta + '</div>' +
           '<div class="mini-bars">' + bars7d + '</div>' +
-          '<div style="font-size:11px;color:var(--muted);margin-top:6px" class="mono">' + esc(srcSummary) + '</div>' +
           devRows +
         '</div>' +
-        '<div class="detail-col"><h4>' + (lang === 'zh' ? '模型使用占比' : 'Model share') + '</h4>' + modRows + auditNote + '</div>' +
+        '<div class="detail-col">' +
+          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '模型使用占比' : 'Model share') + '</h4>' + card3Meta + '</div>' +
+          modRows +
+          card3Bottom +
+        '</div>' +
       '</div>';
 
     focusedMemberDetail = d;
@@ -3370,6 +3642,9 @@ function renderMemberRows(d) {
   const isPoolMode = d.summary?.quotaMode === 'pool';
   const isLowSample = Boolean(d.summary?.isLowSampleRelative);
   const memberCount = Number(d.summary?.memberCount) || sorted.length || 1;
+  const prevExpandedHtml = expandedMemberId
+    ? (document.getElementById('detail-cell-' + expandedMemberId)?.innerHTML || '')
+    : '';
 
   tbody.innerHTML = sorted.map((m) => {
     const rawQStatus = m.quotaStatus || 'ok';
@@ -3448,8 +3723,10 @@ function renderMemberRows(d) {
     subParts.push((lang === 'zh' ? '参考 ' : 'ref ') + fmtUsd(m.usedUsd));
 
     const emailHintHtml = m.emailHint
-      ? '<span class="mono" style="color:var(--body)">· ' + esc(m.emailHint) + '</span>'
+      ? '<span class="meta-sep">·</span><span class="mono" style="color:var(--body)">' + esc(m.emailHint) + '</span>'
       : '';
+    const curServerVer = d.serverVersion || boardServerVersion || adminServerVersion || '';
+    const clientVerTag = renderClientVersionTag(m.lastClientKind, m.lastClientVersion, curServerVer, { showUnknown: Boolean(m.lastSeenAt) });
     const mqMem = m.subscriptionQuota || null;
     let memQuotaTag = '';
     if (mqMem && mqMem.gemini) {
@@ -3485,16 +3762,15 @@ function renderMemberRows(d) {
       devMetaBits.push(m.deviceCount + (lang === 'zh' ? ' 台设备' : ' dev'));
     }
     const devMetaHtml = devMetaBits.length
-      ? '<span class="mono" style="opacity:.86">· ' + esc(devMetaBits.join(' · ')) + '</span>'
+      ? devMetaBits.map((bit) => '<span class="meta-sep">·</span><span class="mono" style="opacity:.88">' + esc(bit) + '</span>').join('')
       : '';
 
-    let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + '" data-member-id="' + esc(m.id) + '">' +
+    let rowHtml = '<tr class="member-row' + (isMe ? ' is-me' : '') + (isExpanded ? ' is-expanded' : '') + '" data-member-id="' + esc(m.id) + '">' +
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
-        '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
-        '<div>' +
-          '<div class="member-name-row"><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + memQuotaTag + statusTag + integrityTag + '</div>' +
-          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + '</span><span>' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + emailHintHtml + devMetaHtml + '</div>' +
+        '<div class="member-info">' +
+          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + acctTag + clientVerTag + memQuotaTag + statusTag + integrityTag + '</div>' +
+          '<div class="member-sub"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span>' + emailHintHtml + devMetaHtml + '</div>' +
         '</div>' +
       '</div></td>' +
       '<td><div class="meter-box"' + (meterTip ? ' title="' + esc(meterTip) + '"' : '') + '>' +
@@ -3510,9 +3786,14 @@ function renderMemberRows(d) {
     }
     return rowHtml;
   }).join('');
+  if (expandedMemberId && prevExpandedHtml) {
+    const newBox = document.getElementById('detail-cell-' + expandedMemberId);
+    if (newBox) newBox.innerHTML = prevExpandedHtml;
+  }
 }
 
 function renderBoard(d) {
+  if (d.serverVersion) boardServerVersion = d.serverVersion;
   const title = d.boardTitle || 'Antigravity 家庭组';
   document.getElementById('boardTitle').textContent = title;
   document.title = title;
@@ -4023,9 +4304,8 @@ async function loadAdmin() {
       const adminEmail = m.email_address || m.email_hint || '';
       const emailInfo = adminEmail ? ' · ' + adminEmail : '';
       const cliVer = m.last_client_version ? String(m.last_client_version) : '';
-      const isOutdatedCli = Boolean(cliVer && adminServerVersion && cliVer !== adminServerVersion);
       const verTag = cliVer
-        ? ' <span class="ntag ' + (isOutdatedCli ? 'ntag-warn' : 'ntag-gray') + '" title="' + esc(isOutdatedCli ? (lang === 'zh' ? '服务端已是 v' + adminServerVersion + '，成员可执行 npm i -g agy-family@latest 更新' : 'Server is v' + adminServerVersion) : 'Client version') + '">v' + esc(cliVer) + (isOutdatedCli ? (lang === 'zh' ? ' 旧版' : ' old') : '') + '</span>'
+        ? ' ' + renderClientVersionTag(m.last_client_kind, cliVer, adminServerVersion)
         : '';
       const acctAdminTag = m.account_status === 'verified'
         ? ' <span class="ntag ntag-good">' + esc(t('acctVerified')) + '</span>'
@@ -4776,7 +5056,7 @@ function scheduleAutoRefresh() {
   if (autoRefreshSec > 0) {
     autoRefreshTimer = setInterval(() => {
       if (document.hidden) return;
-      fetchBoard({ silent: true });
+      fetchBoard({ silent: true }).catch(() => {});
     }, autoRefreshSec * 1000);
   }
 }
@@ -4795,7 +5075,7 @@ document.getElementById('autoRefreshSelect')?.addEventListener('change', (ev) =>
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && autoRefreshSec > 0 && Date.now() - lastBoardFetchedAt >= autoRefreshSec * 1000) {
-    fetchBoard({ silent: true });
+    fetchBoard({ silent: true }).catch(() => {});
   }
 });
 

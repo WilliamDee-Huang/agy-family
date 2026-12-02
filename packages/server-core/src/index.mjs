@@ -26,7 +26,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.8';
+export const SERVER_VERSION = '0.6.9';
 const MAX_BUCKETS_PER_SYNC = 1000;
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
@@ -878,7 +878,7 @@ export function createApp({
           ? url.searchParams.get('source')
           : 'all';
         const board = await buildBoardPayload(db, { period, from, to, source, envDefaults, now });
-        const payload = { ...board, viewer: access.viewer };
+        const payload = { ...board, serverVersion: SERVER_VERSION, viewer: access.viewer };
         return jsonRes(payload, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
       }
 
@@ -930,7 +930,7 @@ export function createApp({
             : 'today';
         const detail = await buildMemberDetailPayload(db, memberId, { period, from, to, envDefaults, now });
         if (!detail) return jsonRes({ error: 'Member not found.' }, 404, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
-        return jsonRes(detail, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
+        return jsonRes({ ...detail, serverVersion: SERVER_VERSION }, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
       }
 
       // Member Usage Sync (Bearer member token)

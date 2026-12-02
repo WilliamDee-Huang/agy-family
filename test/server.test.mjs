@@ -1775,6 +1775,56 @@ test('cli-only passwordless auth: one-time CLI tickets, HttpOnly sessions, insta
   db.close();
 });
 
+test('Board & member detail expose serverVersion and per-device clientKind/clientVersion', async () => {
+  const db = createSqliteAdapter(':memory:');
+  const app = createApp({ db, adminKey: 'ver-test-key' });
+  const adminHeaders = { 'X-Admin-Key': 'ver-test-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://ver.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const m = await (
+    await req('/api/admin/members', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: { name: 'Alice', role: 'member' },
+    })
+  ).json();
+
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${m.token}` },
+    body: {
+      deviceId: 'dev_ext_01',
+      client: { kind: 'extension', version: '0.6.4', platform: 'Windows' },
+      buckets: [],
+    },
+  });
+
+  const board = await (await req('/api/board?period=today')).json();
+  assert.ok(board.serverVersion);
+  assert.equal(board.members.length, 1);
+  assert.equal(board.members[0].lastClientKind, 'extension');
+  assert.equal(board.members[0].lastClientVersion, '0.6.4');
+
+  const detail = await (await req(`/api/board/member/${encodeURIComponent(m.member.id)}?period=today`)).json();
+  assert.equal(detail.serverVersion, board.serverVersion);
+  assert.equal(detail.devices.length, 1);
+  assert.equal(detail.devices[0].clientKind, 'extension');
+  assert.equal(detail.devices[0].clientVersion, '0.6.4');
+
+  const html = await (await req('/')).text();
+  assert.ok(html.includes('renderClientVersionTag'));
+  assert.ok(html.includes('detail-kv-grid'));
+  assert.ok(html.includes('detail-audit-box'));
+  db.close();
+});
+
 test('Node HTTP server boots cleanly and serves /health and /api/board', async () => {
   const inst = await startNodeServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:', adminKey: 'k123' });
   try {

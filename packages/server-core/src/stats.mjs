@@ -1528,7 +1528,7 @@ export async function buildBoardPayload(
   let knownDeviceRows = [];
   try {
     knownDeviceRows = await db.all(
-      'SELECT member_id, device_id, platform, last_ip, last_country, last_seen_at FROM member_devices ORDER BY last_seen_at DESC',
+      'SELECT member_id, device_id, platform, client_kind, client_version, last_ip, last_country, last_seen_at FROM member_devices ORDER BY last_seen_at DESC',
     );
   } catch {
     knownDeviceRows = [];
@@ -1640,8 +1640,8 @@ export async function buildBoardPayload(
       },
       topModels,
       lastSeenAt: agg.lastSeenAt,
-      lastClientKind: agg.lastClientKind,
-      lastClientVersion: agg.lastClientVersion,
+      lastClientKind: agg.lastClientKind || latestDev?.client_kind || null,
+      lastClientVersion: agg.lastClientVersion || latestDev?.client_version || null,
       online: !isOffline,
       accountBound: Boolean(raw.expected_email_hash),
       email: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
@@ -2143,6 +2143,7 @@ export async function buildMemberDetailPayload(
       return {
         ...d,
         platform: meta?.platform || '',
+        clientKind: meta?.client_kind || '',
         clientVersion: meta?.client_version || '',
         ip: formatBoardIp(meta?.last_ip || '', maskPublicIp),
         maskedIp: formatBoardIp(meta?.last_ip || '', maskPublicIp),
