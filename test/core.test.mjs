@@ -873,6 +873,38 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
       assert.ok(WIN_CONPTY_PROBE_PS1.includes('UpdateProcThreadAttribute'));
       assert.ok(WIN_CONPTY_PROBE_PS1.includes('Marshal.SizeOf(typeof(STARTUPINFOEX))'));
       assert.equal(WIN_CONPTY_PROBE_PS1.includes('Marshal.SizeOf<'), false);
+
+      // When running on real Windows (e.g. GitHub Actions windows-latest), compile & execute WIN_CONPTY_PROBE_PS1 end-to-end!
+      if (process.platform === 'win32') {
+        const fakeAgyJs = join(winBinDir, 'fake-agy.mjs');
+        const fakeAgyCmd = join(winBinDir, 'agy.cmd');
+        rmSync(join(winBinDir, 'agy.exe'), { force: true });
+        writeFileSync(
+          fakeAgyJs,
+          `import fs from 'node:fs';\n` +
+            `import { execSync } from 'node:child_process';\n` +
+            `const idx = process.argv.indexOf('--settings');\n` +
+            `const cfg = JSON.parse(fs.readFileSync(process.argv[idx + 1], 'utf8'));\n` +
+            `const payload = JSON.stringify({ email: ${JSON.stringify(familyEmail)}, plan_tier: 'Google AI Pro', quota: { 'gemini-5h': { remaining_fraction: 0.88, reset_time: '2026-12-01T16:30:00Z' }, 'gemini-weekly': { remaining_fraction: 0.71, reset_time: '2026-12-07T08:00:00Z' } } });\n` +
+            `execSync(cfg.statusLine.command, { input: payload, stdio: ['pipe', 'ignore', 'ignore'] });\n`,
+          'utf8',
+        );
+        writeFileSync(fakeAgyCmd, `@echo off\r\n"${process.execPath}" "${fakeAgyJs}" %*\r\n`, 'utf8');
+        rmSync(join(winAppData, 'app_storage.json'), { force: true });
+        const liveWin = await probeLiveQuotaViaAgyCli({
+          home: winHome,
+          expectedEmailHash: familyHash,
+          force: true,
+          timeoutMs: 12_000,
+          platform: 'win32',
+          env: process.env,
+        });
+        assert.equal(liveWin.probed, true);
+        assert.equal(liveWin.captured, true);
+        assert.equal(liveWin.quota.planTier, 'Google AI Pro');
+        assert.equal(liveWin.quota.buckets['gemini-5h'].remainingFraction, 0.88);
+        assert.equal(liveWin.quota.buckets['gemini-weekly'].remainingFraction, 0.71);
+      }
     } finally {
       rmSync(winHome, { recursive: true, force: true });
     }
