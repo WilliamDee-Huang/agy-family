@@ -737,8 +737,12 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
   mkdirSync(join(fakeHome, '.gemini'), { recursive: true });
   mkdirSync(binDir, { recursive: true });
   const fakeAgy = join(binDir, 'agy');
+  const fakePy3 = join(binDir, 'python3');
   writeFileSync(fakeAgy, '#!/bin/sh\nexit 0\n', 'utf8');
+  writeFileSync(fakePy3, '#!/bin/sh\nexit 0\n', 'utf8');
   chmodSync(fakeAgy, 0o755);
+  chmodSync(fakePy3, 0o755);
+  const darwinEnv = { AGY_BIN: fakeAgy, PYTHON3_BIN: fakePy3, PATH: binDir };
 
   const familyEmail = 'master@gmail.com';
   const familyHash = hashEmailSha256(familyEmail);
@@ -747,7 +751,7 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
 
   try {
     // 1. Without CLI login token file -> skips cleanly (never launches login prompt on IDE-only machines)
-    const dNoLogin = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: familyHash, now, platform: 'darwin' });
+    const dNoLogin = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: familyHash, now, platform: 'darwin', env: darwinEnv });
     assert.equal(dNoLogin.shouldProbe, false);
     assert.equal(dNoLogin.reason, 'no-cli-login');
 
@@ -761,7 +765,7 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
     writeMasterConfig({ emailHash: familyHash, emailAddress: familyEmail, boundAt: now }, { home: fakeHome });
 
     // 2. Mismatched expectedEmailHash -> skips in 0ms (never pollutes another family group!)
-    const dMismatch = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: otherHash, now, platform: 'darwin' });
+    const dMismatch = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: otherHash, now, platform: 'darwin', env: darwinEnv });
     assert.equal(dMismatch.shouldProbe, false);
     assert.equal(dMismatch.reason, 'account-mismatch');
 
@@ -772,6 +776,7 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
       expectedEmailHash: familyHash,
       now,
       platform: 'darwin',
+      env: darwinEnv,
       probeRunner: async () => {
         runnerCalls += 1;
         return {
@@ -798,6 +803,7 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
       expectedEmailHash: familyHash,
       now: now + 5 * 60_000,
       platform: 'darwin',
+      env: darwinEnv,
       probeRunner: async () => {
         runnerCalls += 1;
         return null;
@@ -814,6 +820,7 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
       force: true,
       now: now + 6 * 60_000,
       platform: 'darwin',
+      env: darwinEnv,
       probeRunner: async () => {
         runnerCalls += 1;
         return {

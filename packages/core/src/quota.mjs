@@ -589,6 +589,8 @@ export function resolveAgyCliBinary({ home = homedir(), env = process.env, platf
 
 export function resolvePython3Binary({ env = process.env, platform = process.platform } = {}) {
   if (platform === 'win32') return null;
+  const override = getEnvValueCaseInsensitive(env, 'PYTHON3_BIN').trim();
+  if (override && isExecutableFile(override, platform)) return override;
   const candidates = [
     ...getEnvValueCaseInsensitive(env, 'PATH')
       .split(':')
