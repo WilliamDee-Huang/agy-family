@@ -208,10 +208,20 @@ export function inspectAntigravityIntegration({ home = homedir() } = {}) {
   };
 }
 
-// --- OS Background Heartbeat Daemon (macOS LaunchAgent / Linux crontab) ---
+// --- OS Background Heartbeat Daemon (macOS launchd / Linux cron / Windows Task Scheduler) ---
+
+export const WINDOWS_TASK_NAME = 'AgyFamilySync';
 
 export function launchAgentPath(home = homedir()) {
   return join(home, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
+}
+
+export function windowsDaemonScriptPath(home = homedir()) {
+  return join(clientConfigDir(home), 'daemon-run.vbs');
+}
+
+function vbsEscape(str) {
+  return String(str).replaceAll('"', '""');
 }
 
 function escapeXml(str) {
@@ -303,6 +313,27 @@ export function installBackgroundDaemon({
     return { kind: 'cron', line: cronLine, intervalSeconds: mins * 60 };
   }
 
+  if (platform === 'win32') {
+    const mins = Math.max(1, Math.min(60, Math.round(sec / 60)));
+    const vbsFile = windowsDaemonScriptPath(home);
+    mkdirSync(dirname(vbsFile), { recursive: true });
+    const runCmd = `"${executable}" "${cliPath}" sync --quiet`;
+    const vbs =
+      `' Silent background sync launcher for agy-family (zero console window flash)\r\n` +
+      `Set sh = CreateObject("WScript.Shell")\r\n` +
+      `sh.Run "${vbsEscape(runCmd)}", 0, False\r\n`;
+    writeFileSync(vbsFile, vbs, 'utf8');
+    const taskCmd = `wscript.exe //B //NoLogo "${vbsFile}"`;
+    if (!dryRunSystemctl) {
+      execFileSync(
+        'schtasks',
+        ['/Create', '/TN', WINDOWS_TASK_NAME, '/SC', 'MINUTE', '/MO', String(mins), '/TR', taskCmd, '/F'],
+        { stdio: 'ignore', windowsHide: true },
+      );
+    }
+    return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, path: vbsFile, command: taskCmd, intervalSeconds: mins * 60 };
+  }
+
   return { kind: 'unsupported', platform };
 }
 
@@ -341,10 +372,26 @@ export function uninstallBackgroundDaemon({ home = homedir(), platform = process
     return { kind: 'cron', removed: false };
   }
 
+  if (platform === 'win32') {
+    const vbsFile = windowsDaemonScriptPath(home);
+    const hadVbs = existsSync(vbsFile);
+    let taskRemoved = false;
+    if (!dryRunSystemctl) {
+      try {
+        execFileSync('schtasks', ['/Delete', '/TN', WINDOWS_TASK_NAME, '/F'], { stdio: 'ignore', windowsHide: true });
+        taskRemoved = true;
+      } catch {
+        taskRemoved = false;
+      }
+    }
+    if (hadVbs) rmSync(vbsFile, { force: true });
+    return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, removed: Boolean(hadVbs || taskRemoved), path: vbsFile };
+  }
+
   return { kind: 'unsupported', removed: false };
 }
 
-export function inspectBackgroundDaemon({ home = homedir(), platform = process.platform } = {}) {
+export function inspectBackgroundDaemon({ home = homedir(), platform = process.platform, dryRunSystemctl = false } = {}) {
   if (platform === 'darwin') {
     const plistFile = launchAgentPath(home);
     return { kind: 'launchd', installed: existsSync(plistFile), path: plistFile };
@@ -355,6 +402,18 @@ export function inspectBackgroundDaemon({ home = homedir(), platform = process.p
       return { kind: 'cron', installed: existing.includes('# agy-family-sync') };
     } catch {
       return { kind: 'cron', installed: false };
+    }
+  }
+  if (platform === 'win32') {
+    const vbsFile = windowsDaemonScriptPath(home);
+    if (dryRunSystemctl || process.platform !== 'win32') {
+      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: existsSync(vbsFile), path: vbsFile };
+    }
+    try {
+      execFileSync('schtasks', ['/Query', '/TN', WINDOWS_TASK_NAME], { stdio: 'ignore', windowsHide: true });
+      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: true, path: vbsFile };
+    } catch {
+      return { kind: 'schtasks', taskName: WINDOWS_TASK_NAME, installed: false, path: vbsFile };
     }
   }
   return { kind: 'unsupported', installed: false };
@@ -895,7 +954,7 @@ export async function runHeadlessSync({ cfg, fullSync = false, home = homedir(),
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.11',
+    clientVersion: '0.6.12',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

@@ -33,6 +33,7 @@ import {
   resolveModelEnum,
   shouldAutoProbeQuota,
   uninstallStatusLineTap,
+  WIN_CONPTY_PROBE_PS1,
   writeMasterConfig,
 } from '../packages/core/src/index.mjs';
 
@@ -829,10 +830,52 @@ test('zero-token background quota probe respects SHA-256 account isolation, fres
     assert.equal(p3.captured, true);
     assert.equal(p3.quota.buckets['gemini-5h'].remainingFraction, 0.81);
 
-    // 6. On unsupported platform (win32) -> gracefully skips without error
-    const dWin = shouldAutoProbeQuota({ home: fakeHome, expectedEmailHash: familyHash, now: now + 3600_000, platform: 'win32' });
-    assert.equal(dWin.shouldProbe, false);
-    assert.equal(dWin.reason, 'unsupported-platform');
+    // 6. Windows 10/11 ConPTY probe: resolves agy.exe + powershell.exe, allows probing with Credential Manager
+    //    (even without plaintext token file), still blocks mismatched Desktop app_storage accounts!
+    const winHome = join(tmpdir(), `agy-family-winprobe-${Date.now()}`);
+    try {
+      const winBinDir = join(winHome, '.local', 'bin');
+      const winPsDir = join(winHome, 'Windows', 'System32', 'WindowsPowerShell', 'v1.0');
+      const winAppData = join(winHome, 'AppData', 'Roaming', 'Antigravity');
+      mkdirSync(winBinDir, { recursive: true });
+      mkdirSync(winPsDir, { recursive: true });
+      mkdirSync(winAppData, { recursive: true });
+      writeFileSync(join(winBinDir, 'agy.exe'), 'stub', 'utf8');
+      writeFileSync(join(winPsDir, 'powershell.exe'), 'stub', 'utf8');
+      const winEnv = { SystemRoot: join(winHome, 'Windows'), APPDATA: join(winHome, 'AppData', 'Roaming'), PATH: '' };
+
+      // No plaintext cli-token file (Windows Credential Manager) -> still allowed to probe on win32!
+      const dWinOk = shouldAutoProbeQuota({
+        home: winHome,
+        expectedEmailHash: familyHash,
+        now: now + 3600_000,
+        platform: 'win32',
+        env: winEnv,
+      });
+      assert.equal(dWinOk.shouldProbe, true);
+      assert.ok(dWinOk.agyBin.endsWith('agy.exe'));
+      assert.ok(dWinOk.powershellBin.endsWith('powershell.exe'));
+
+      // Desktop app_storage signed into different account -> blocked immediately (account-mismatch)
+      writeFileSync(join(winAppData, 'app_storage.json'), JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'other@gmail.com' }), 'utf8');
+      const dWinMismatch = shouldAutoProbeQuota({
+        home: winHome,
+        expectedEmailHash: familyHash,
+        now: now + 3600_000,
+        platform: 'win32',
+        env: winEnv,
+      });
+      assert.equal(dWinMismatch.shouldProbe, false);
+      assert.equal(dWinMismatch.reason, 'account-mismatch');
+
+      // Validate C# 5.0 ConPTY PowerShell script invariants (no C# 6+ syntax, uses CreatePseudoConsole + UpdateProcThreadAttribute)
+      assert.ok(WIN_CONPTY_PROBE_PS1.includes('CreatePseudoConsole'));
+      assert.ok(WIN_CONPTY_PROBE_PS1.includes('UpdateProcThreadAttribute'));
+      assert.ok(WIN_CONPTY_PROBE_PS1.includes('Marshal.SizeOf(typeof(STARTUPINFOEX))'));
+      assert.equal(WIN_CONPTY_PROBE_PS1.includes('Marshal.SizeOf<'), false);
+    } finally {
+      rmSync(winHome, { recursive: true, force: true });
+    }
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

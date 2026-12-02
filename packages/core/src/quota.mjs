@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hashEmailSha256, maskEmailHint, normalizeEmail, normalizeSha256Hex } from './account.mjs';
 
@@ -514,22 +514,71 @@ function isExecutableFile(fp, platform = process.platform) {
   }
 }
 
+function getEnvValueCaseInsensitive(env, name) {
+  if (!env || typeof env !== 'object') return '';
+  if (env[name] !== undefined) return String(env[name] || '');
+  const lower = name.toLowerCase();
+  for (const k of Object.keys(env)) {
+    if (k.toLowerCase() === lower) return String(env[k] || '');
+  }
+  return '';
+}
+
+function withPrependedPath(env, extraDirs, platform = process.platform) {
+  const sep = platform === 'win32' ? ';' : ':';
+  const next = { ...(env || {}) };
+  let pathKey = 'PATH';
+  for (const k of Object.keys(next)) {
+    if (k.toLowerCase() === 'path') {
+      pathKey = k;
+      break;
+    }
+  }
+  const existing = String(next[pathKey] || '')
+    .split(sep)
+    .filter(Boolean);
+  const merged = [];
+  const seen = new Set();
+  for (const d of [...extraDirs, ...existing]) {
+    if (!d) continue;
+    const norm = platform === 'win32' ? d.toLowerCase() : d;
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    merged.push(d);
+  }
+  next[pathKey] = merged.join(sep);
+  return next;
+}
+
 export function resolveAgyCliBinary({ home = homedir(), env = process.env, platform = process.platform } = {}) {
-  const override = String(env?.AGY_BIN || '').trim();
+  const override = getEnvValueCaseInsensitive(env, 'AGY_BIN').trim();
   if (override && isExecutableFile(override, platform)) return override;
-  const binNames = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy'] : ['agy'];
+  const sep = platform === 'win32' ? ';' : ':';
+  const binNames = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy.bat', 'agy'] : ['agy'];
+  const localAppData = getEnvValueCaseInsensitive(env, 'LOCALAPPDATA') || join(home, 'AppData', 'Local');
   const searchDirs = [
     join(home, '.local', 'bin'),
     join(home, '.gemini', 'antigravity-cli', 'bin'),
-    ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : ['/usr/local/bin', '/usr/bin']),
-    ...String(env?.PATH || '')
-      .split(delimiter)
+    ...(platform === 'win32'
+      ? [
+          join(localAppData, 'Programs', 'antigravity'),
+          join(localAppData, 'Programs', 'Antigravity'),
+          join(localAppData, 'Programs', 'Antigravity', 'bin'),
+          join(localAppData, 'antigravity-cli'),
+          join(localAppData, 'Google', 'Antigravity'),
+        ]
+      : platform === 'darwin'
+        ? ['/opt/homebrew/bin', '/usr/local/bin']
+        : ['/usr/local/bin', '/usr/bin']),
+    ...getEnvValueCaseInsensitive(env, 'PATH')
+      .split(sep)
       .filter(Boolean),
   ];
   const seen = new Set();
   for (const dir of searchDirs) {
-    if (seen.has(dir)) continue;
-    seen.add(dir);
+    const key = platform === 'win32' ? dir.toLowerCase() : dir;
+    if (seen.has(key)) continue;
+    seen.add(key);
     for (const name of binNames) {
       const candidate = join(dir, name);
       if (isExecutableFile(candidate, platform)) return candidate;
@@ -541,8 +590,8 @@ export function resolveAgyCliBinary({ home = homedir(), env = process.env, platf
 export function resolvePython3Binary({ env = process.env, platform = process.platform } = {}) {
   if (platform === 'win32') return null;
   const candidates = [
-    ...String(env?.PATH || '')
-      .split(delimiter)
+    ...getEnvValueCaseInsensitive(env, 'PATH')
+      .split(':')
       .filter(Boolean)
       .map((d) => join(d, 'python3')),
     '/usr/bin/python3',
@@ -558,9 +607,31 @@ export function resolvePython3Binary({ env = process.env, platform = process.pla
   return null;
 }
 
+export function resolvePowerShellBinary({ env = process.env, platform = process.platform } = {}) {
+  if (platform !== 'win32') return null;
+  const systemRoot = getEnvValueCaseInsensitive(env, 'SystemRoot') || 'C:\\Windows';
+  const pathDirs = getEnvValueCaseInsensitive(env, 'PATH')
+    .split(';')
+    .filter(Boolean);
+  const candidates = [
+    join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ...pathDirs.map((d) => join(d, 'powershell.exe')),
+    ...pathDirs.map((d) => join(d, 'pwsh.exe')),
+  ];
+  const seen = new Set();
+  for (const fp of candidates) {
+    const key = fp.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (isExecutableFile(fp, platform)) return fp;
+  }
+  return null;
+}
+
 /**
  * Decide whether this device should run a zero-token headless `agy --settings` statusLine startup probe
  * to refresh live 5h/weekly subscription quota even when members only use Desktop IDE (never opening CLI).
+ * Supports macOS / Linux (POSIX PTY via python3) and Windows 10/11 (native Win32 ConPTY via PowerShell).
  */
 export function shouldAutoProbeQuota({
   home = homedir(),
@@ -572,41 +643,59 @@ export function shouldAutoProbeQuota({
   platform = process.platform,
   env = process.env,
 } = {}) {
-  if (platform !== 'darwin' && platform !== 'linux') {
+  if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') {
     return { shouldProbe: false, reason: 'unsupported-platform' };
   }
 
   const localHint = readLocalActiveEmailHint({ home, platform, env });
-  if (!localHint || localHint.source !== 'cli-token' || !localHint.emailHash) {
-    return { shouldProbe: false, reason: 'no-cli-login' };
-  }
-
   const cleanExpected = normalizeSha256Hex(expectedEmailHash);
-  if (cleanExpected && localHint.emailHash !== cleanExpected) {
-    return { shouldProbe: false, reason: 'account-mismatch', emailHash: localHint.emailHash };
+
+  if (platform !== 'win32') {
+    if (!localHint || localHint.source !== 'cli-token' || !localHint.emailHash) {
+      return { shouldProbe: false, reason: 'no-cli-login' };
+    }
+    if (cleanExpected && localHint.emailHash !== cleanExpected) {
+      return { shouldProbe: false, reason: 'account-mismatch', emailHash: localHint.emailHash };
+    }
+  } else {
+    // On Windows, `agy` CLI may store credentials in Windows Credential Manager without a plaintext token file,
+    // so only reject when we positively know the signed-in account does not match.
+    if (localHint?.emailHash && cleanExpected && localHint.emailHash !== cleanExpected) {
+      return { shouldProbe: false, reason: 'account-mismatch', emailHash: localHint.emailHash };
+    }
   }
 
   const agyBin = resolveAgyCliBinary({ home, env, platform });
   if (!agyBin) {
-    return { shouldProbe: false, reason: 'agy-not-found', emailHash: localHint.emailHash };
+    return { shouldProbe: false, reason: 'agy-not-found', emailHash: localHint?.emailHash || '' };
   }
 
-  const python3Bin = resolvePython3Binary({ env, platform });
-  if (!python3Bin) {
-    return { shouldProbe: false, reason: 'python3-not-found', emailHash: localHint.emailHash };
+  let python3Bin = null;
+  let powershellBin = null;
+  if (platform === 'win32') {
+    powershellBin = resolvePowerShellBinary({ env, platform });
+    if (!powershellBin) {
+      return { shouldProbe: false, reason: 'powershell-not-found', emailHash: localHint?.emailHash || '' };
+    }
+  } else {
+    python3Bin = resolvePython3Binary({ env, platform });
+    if (!python3Bin) {
+      return { shouldProbe: false, reason: 'python3-not-found', emailHash: localHint?.emailHash || '' };
+    }
   }
 
+  const cacheAccountKey = localHint?.emailHash || cleanExpected || '';
   if (!force) {
     const cache = readLocalQuotaCache({ home });
-    const slot = cache?.accounts?.[localHint.emailHash] || null;
+    const slot = (cacheAccountKey && cache?.accounts?.[cacheAccountKey]) || (!cacheAccountKey && cache?.accounts?.[cache?.lastAccountKey]) || null;
     const obs = Number(slot?.observedAt || slot?.updatedAt || 0);
     if (obs > 0 && now - obs < minAgeMs) {
-      return { shouldProbe: false, reason: 'cache-fresh', ageMs: now - obs, emailHash: localHint.emailHash };
+      return { shouldProbe: false, reason: 'cache-fresh', ageMs: now - obs, emailHash: cacheAccountKey };
     }
     const probeState = readJsonSafe(quotaProbeStatePath(home));
     const lastAttempt = Number(probeState?.lastAttemptAt || 0);
     if (lastAttempt > 0 && now - lastAttempt < backoffMs) {
-      return { shouldProbe: false, reason: 'backoff', ageMs: now - lastAttempt, emailHash: localHint.emailHash };
+      return { shouldProbe: false, reason: 'backoff', ageMs: now - lastAttempt, emailHash: cacheAccountKey };
     }
   }
 
@@ -615,17 +704,18 @@ export function shouldAutoProbeQuota({
     reason: force ? 'forced' : 'stale-cache',
     agyBin,
     python3Bin,
-    emailHash: localHint.emailHash,
+    powershellBin,
+    emailHash: cacheAccountKey,
   };
 }
 
 const PTY_PROBE_PY = [
   'import json, os, pty, select, signal, subprocess, sys, time',
-  'agy_bin, settings_json, out_file, timeout_s = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])',
+  'agy_bin, settings_file, out_file, timeout_s = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])',
   'master, slave = pty.openpty()',
   'env = os.environ.copy()',
   'env["TERM"] = "xterm-256color"',
-  'p = subprocess.Popen([agy_bin, "--settings", settings_json], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True, start_new_session=True)',
+  'p = subprocess.Popen([agy_bin, "--settings", settings_file], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True, start_new_session=True)',
   'os.close(slave)',
   't0 = time.time()',
   'got_quota_at = None',
@@ -674,8 +764,156 @@ const PTY_PROBE_PY = [
   '        pass',
 ].join('\n');
 
+// Strict C# 5.0 (Windows PowerShell 5.1 + pwsh compatible) Win32 ConPTY runner:
+// launches `agy --settings <file>` inside a hidden pseudo-console with zero window flash,
+// drains output on a background thread, exits as soon as quota + plan_tier arrive, and cleans up process tree.
+export const WIN_CONPTY_PROBE_PS1 = [
+  'param(',
+  '  [string]$AgyBin,',
+  '  [string]$SettingsFile,',
+  '  [string]$OutFile,',
+  '  [double]$TimeoutSec = 14',
+  ')',
+  '$ErrorActionPreference = "SilentlyContinue"',
+  '$env:TERM = "xterm-256color"',
+  "if (-not ([System.Management.Automation.PSTypeName]'AgyFamilyConPty').Type) {",
+  "  $cs = @'",
+  'using System;',
+  'using System.Diagnostics;',
+  'using System.Runtime.InteropServices;',
+  'using System.Text;',
+  'using System.Threading;',
+  'public static class AgyFamilyConPty {',
+  '  [StructLayout(LayoutKind.Sequential)]',
+  '  public struct COORD { public short X; public short Y; }',
+  '  [StructLayout(LayoutKind.Sequential)]',
+  '  public struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public bool bInheritHandle; }',
+  '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+  '  public struct STARTUPINFO {',
+  '    public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;',
+  '    public int dwX; public int dwY; public int dwXSize; public int dwYSize;',
+  '    public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute; public int dwFlags;',
+  '    public short wShowWindow; public short cbReserved2; public IntPtr lpReserved2;',
+  '    public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError;',
+  '  }',
+  '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+  '  public struct STARTUPINFOEX { public STARTUPINFO StartupInfo; public IntPtr lpAttributeList; }',
+  '  [StructLayout(LayoutKind.Sequential)]',
+  '  public struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId; }',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern bool CreatePipe(out IntPtr hReadPipe, out IntPtr hWritePipe, ref SECURITY_ATTRIBUTES lpPipeAttributes, int nSize);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern int CreatePseudoConsole(COORD size, IntPtr hInput, IntPtr hOutput, uint dwFlags, out IntPtr phPC);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern void ClosePseudoConsole(IntPtr hPC);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern bool InitializeProcThreadAttributeList(IntPtr lpAttributeList, int dwAttributeCount, int dwFlags, ref IntPtr lpSize);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern bool UpdateProcThreadAttribute(IntPtr lpAttributeList, uint dwFlags, IntPtr Attribute, IntPtr lpValue, IntPtr cbSize, IntPtr lpPreviousValue, IntPtr lpReturnSize);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern void DeleteProcThreadAttributeList(IntPtr lpAttributeList);',
+  '  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+  '  public static extern bool CreateProcessW(string lpApplicationName, StringBuilder lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory, ref STARTUPINFOEX lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern bool ReadFile(IntPtr hFile, byte[] lpBuffer, uint nNumberOfBytesToRead, out uint lpNumberOfBytesRead, IntPtr lpOverlapped);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);',
+  '  [DllImport("kernel32.dll", SetLastError = true)]',
+  '  public static extern bool CloseHandle(IntPtr hObject);',
+  '  public static int RunProbe(string cmdLine, string outFile, int timeoutMs) {',
+  '    IntPtr inRead = IntPtr.Zero, inWrite = IntPtr.Zero, outRead = IntPtr.Zero, outWrite = IntPtr.Zero;',
+  '    IntPtr hPC = IntPtr.Zero, attrList = IntPtr.Zero;',
+  '    PROCESS_INFORMATION pi = new PROCESS_INFORMATION();',
+  '    bool attrInit = false;',
+  '    try {',
+  '      SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();',
+  '      sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));',
+  '      sa.bInheritHandle = false;',
+  '      if (!CreatePipe(out inRead, out inWrite, ref sa, 0)) return 1;',
+  '      if (!CreatePipe(out outRead, out outWrite, ref sa, 0)) return 2;',
+  '      COORD size = new COORD(); size.X = 120; size.Y = 30;',
+  '      int hr = CreatePseudoConsole(size, inRead, outWrite, 0, out hPC);',
+  '      if (hr != 0 || hPC == IntPtr.Zero) return 3;',
+  '      CloseHandle(inRead); inRead = IntPtr.Zero;',
+  '      CloseHandle(outWrite); outWrite = IntPtr.Zero;',
+  '      IntPtr lpSize = IntPtr.Zero;',
+  '      InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref lpSize);',
+  '      attrList = Marshal.AllocHGlobal(lpSize);',
+  '      if (!InitializeProcThreadAttributeList(attrList, 1, 0, ref lpSize)) return 4;',
+  '      attrInit = true;',
+  '      if (!UpdateProcThreadAttribute(attrList, 0, new IntPtr(0x00020016), hPC, new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) return 5;',
+  '      STARTUPINFOEX siEx = new STARTUPINFOEX();',
+  '      siEx.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));',
+  '      siEx.StartupInfo.dwFlags = 0x00000001;',
+  '      siEx.StartupInfo.wShowWindow = 0;',
+  '      siEx.lpAttributeList = attrList;',
+  '      StringBuilder sb = new StringBuilder(cmdLine);',
+  '      if (!CreateProcessW(null, sb, IntPtr.Zero, IntPtr.Zero, false, 0x00080000u, IntPtr.Zero, null, ref siEx, out pi)) return 6;',
+  '      IntPtr drainHandle = outRead;',
+  '      Thread drainer = new Thread(delegate() {',
+  '        byte[] buf = new byte[4096];',
+  '        uint read = 0;',
+  '        while (ReadFile(drainHandle, buf, (uint)buf.Length, out read, IntPtr.Zero) && read > 0) {}',
+  '      });',
+  '      drainer.IsBackground = true;',
+  '      drainer.Start();',
+  '      DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);',
+  '      DateTime? gotQuotaAt = null;',
+  '      while (DateTime.UtcNow < deadline) {',
+  '        if (WaitForSingleObject(pi.hProcess, 0) == 0u) break;',
+  '        if (System.IO.File.Exists(outFile)) {',
+  '          try {',
+  '            string txt = System.IO.File.ReadAllText(outFile, Encoding.UTF8);',
+  '            if (txt.Length > 2 && txt.IndexOf("\\"quota\\"") >= 0) {',
+  '              if (!gotQuotaAt.HasValue) gotQuotaAt = DateTime.UtcNow;',
+  '              bool hasTier = txt.IndexOf("\\"plan_tier\\":\\"\\"") < 0 && txt.IndexOf("\\"plan_tier\\"") >= 0;',
+  '              if (hasTier || (DateTime.UtcNow - gotQuotaAt.Value).TotalMilliseconds >= 1500) break;',
+  '            }',
+  '          } catch {}',
+  '        }',
+  '        Thread.Sleep(200);',
+  '      }',
+  '      return 0;',
+  '    } finally {',
+  '      if (hPC != IntPtr.Zero) { try { ClosePseudoConsole(hPC); } catch {} }',
+  '      if (pi.dwProcessId > 0) {',
+  '        try {',
+  '          ProcessStartInfo k = new ProcessStartInfo("taskkill.exe", "/PID " + pi.dwProcessId + " /T /F");',
+  '          k.CreateNoWindow = true; k.UseShellExecute = false;',
+  '          Process kp = Process.Start(k);',
+  '          if (kp != null) { kp.WaitForExit(2000); kp.Dispose(); }',
+  '        } catch {}',
+  '      }',
+  '      if (pi.hProcess != IntPtr.Zero) {',
+  '        try { TerminateProcess(pi.hProcess, 0); } catch {}',
+  '        try { WaitForSingleObject(pi.hProcess, 1000); } catch {}',
+  '        try { CloseHandle(pi.hProcess); } catch {}',
+  '      }',
+  '      if (pi.hThread != IntPtr.Zero) { try { CloseHandle(pi.hThread); } catch {} }',
+  '      if (attrInit && attrList != IntPtr.Zero) { try { DeleteProcThreadAttributeList(attrList); } catch {} }',
+  '      if (attrList != IntPtr.Zero) { try { Marshal.FreeHGlobal(attrList); } catch {} }',
+  '      if (inRead != IntPtr.Zero) { try { CloseHandle(inRead); } catch {} }',
+  '      if (inWrite != IntPtr.Zero) { try { CloseHandle(inWrite); } catch {} }',
+  '      if (outRead != IntPtr.Zero) { try { CloseHandle(outRead); } catch {} }',
+  '      if (outWrite != IntPtr.Zero) { try { CloseHandle(outWrite); } catch {} }',
+  '    }',
+  '  }',
+  '}',
+  "'@",
+  '  Add-Type -TypeDefinition $cs -Language CSharp',
+  '}',
+  'if ($AgyBin -match "\\.(cmd|bat)$") {',
+  '  $cmdLine = "cmd.exe /c `"`"" + $AgyBin + "`" --settings `"" + $SettingsFile + "`"`""',
+  '} else {',
+  '  $cmdLine = "`"" + $AgyBin + "`" --settings `"" + $SettingsFile + "`""',
+  '}',
+  '[void][AgyFamilyConPty]::RunProbe($cmdLine, $OutFile, [int]([Math]::Max(5, $TimeoutSec) * 1000))',
+].join('\r\n');
+
 /**
- * Run a zero-token, zero-conversation startup probe against the official `agy` CLI using `--settings`
+ * Run a zero-token, zero-conversation startup probe against the official `agy` CLI using `--settings <file>`
  * (never touches user's settings.json, never sends a prompt, never reads or transmits OAuth secrets).
  * Captures fresh live `quota` + `plan_tier` + `email` into `~/.config/agy-family/quota-cache.json`.
  */
@@ -727,6 +965,7 @@ export async function probeLiveQuotaViaAgyCli({
       capturedPayload = await probeRunner({
         agyBin: decision.agyBin,
         python3Bin: decision.python3Bin,
+        powershellBin: decision.powershellBin,
         timeoutMs,
       });
     } else {
@@ -736,6 +975,7 @@ export async function probeLiveQuotaViaAgyCli({
       } catch {}
       const outFile = join(tmpDir, 'quota.json');
       const capScript = join(tmpDir, 'cap.mjs');
+      const settingsFile = join(tmpDir, 'settings.json');
       writeFileSync(
         capScript,
         `import fs from 'node:fs';\n` +
@@ -746,51 +986,89 @@ export async function probeLiveQuotaViaAgyCli({
           `try {\n` +
           `  const j = JSON.parse(raw);\n` +
           `  if (j && typeof j.quota === 'object' && Object.keys(j.quota).length > 0) {\n` +
+          `    const data = JSON.stringify({ email: j.email || '', plan_tier: j.plan_tier || '', quota: j.quota });\n` +
           `    const tmp = ${JSON.stringify(outFile)} + '.tmp';\n` +
-          `    fs.writeFileSync(tmp, JSON.stringify({ email: j.email || '', plan_tier: j.plan_tier || '', quota: j.quota }), { mode: 0o600 });\n` +
-          `    fs.renameSync(tmp, ${JSON.stringify(outFile)});\n` +
+          `    fs.writeFileSync(tmp, data, { mode: 0o600 });\n` +
+          `    try { fs.renameSync(tmp, ${JSON.stringify(outFile)}); } catch { fs.writeFileSync(${JSON.stringify(outFile)}, data, { mode: 0o600 }); try { fs.unlinkSync(tmp); } catch {} }\n` +
           `  }\n` +
           `} catch {}\n`,
         { encoding: 'utf8', mode: 0o700 },
       );
 
-      const settingsJson = JSON.stringify({
-        statusLine: {
-          type: 'command',
-          command: `${shQuote(executable)} ${shQuote(capScript)}`,
-          enabled: true,
-        },
-      });
+      // On Windows `agy` runs statusLine via `cmd /c`: `node "<script>"` (with node dir prepended to PATH)
+      // avoids `cmd /c`'s outer-quote stripping quirk even when user profile paths contain spaces.
+      const statusLineCmd =
+        platform === 'win32'
+          ? `node "${capScript}"`
+          : `${shQuote(executable)} ${shQuote(capScript)}`;
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          statusLine: {
+            type: 'command',
+            command: statusLineCmd,
+            enabled: true,
+          },
+        }),
+        { encoding: 'utf8', mode: 0o600 },
+      );
 
       const timeoutSec = Math.max(5, Math.min(25, Math.round(timeoutMs / 1000)));
-      const childEnv = {
-        ...env,
-        HOME: home,
-        TERM: 'xterm-256color',
-        PATH: [
-          dirname(decision.agyBin),
-          dirname(executable),
-          '/opt/homebrew/bin',
-          '/usr/local/bin',
-          '/usr/bin',
-          '/bin',
-          String(env?.PATH || ''),
-        ]
-          .filter(Boolean)
-          .join(delimiter),
-      };
+      const childEnv = withPrependedPath(
+        {
+          ...env,
+          ...(platform === 'win32' ? { USERPROFILE: home } : { HOME: home }),
+          TERM: 'xterm-256color',
+        },
+        platform === 'win32'
+          ? [dirname(decision.agyBin), dirname(executable)]
+          : [dirname(decision.agyBin), dirname(executable), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'],
+        platform,
+      );
 
       await new Promise((resolveDone) => {
-        const child = spawn(decision.python3Bin, ['-c', PTY_PROBE_PY, decision.agyBin, settingsJson, outFile, String(timeoutSec)], {
-          env: childEnv,
-          stdio: ['ignore', 'ignore', 'ignore'],
-        });
+        let child;
+        if (platform === 'win32') {
+          const psFile = join(tmpDir, 'probe.ps1');
+          writeFileSync(psFile, WIN_CONPTY_PROBE_PS1, 'utf8');
+          child = spawn(
+            decision.powershellBin,
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-WindowStyle',
+              'Hidden',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-File',
+              psFile,
+              '-AgyBin',
+              decision.agyBin,
+              '-SettingsFile',
+              settingsFile,
+              '-OutFile',
+              outFile,
+              '-TimeoutSec',
+              String(timeoutSec),
+            ],
+            {
+              env: childEnv,
+              stdio: ['ignore', 'ignore', 'ignore'],
+              windowsHide: true,
+            },
+          );
+        } else {
+          child = spawn(decision.python3Bin, ['-c', PTY_PROBE_PY, decision.agyBin, settingsFile, outFile, String(timeoutSec)], {
+            env: childEnv,
+            stdio: ['ignore', 'ignore', 'ignore'],
+          });
+        }
         const hardKill = setTimeout(() => {
           try {
             child.kill('SIGKILL');
           } catch {}
           resolveDone();
-        }, timeoutMs + 3_000);
+        }, timeoutMs + 4_000);
         hardKill.unref?.();
         child.on('error', () => {
           clearTimeout(hardKill);

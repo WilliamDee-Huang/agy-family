@@ -20,3 +20,34 @@ jobs:
         run: npm ci && npm run build
       - name: Re-run tests including WASM sql.js reader
         run: npm test
+
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify Windows ConPTY PowerShell script compiles & executes cleanly
+        shell: pwsh
+        run: |
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            import os from 'node:os';
+            import path from 'node:path';
+            import { execFileSync } from 'node:child_process';
+            import { WIN_CONPTY_PROBE_PS1 } from './packages/core/src/quota.mjs';
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conpty-ci-'));
+            const psFile = path.join(dir, 'probe.ps1');
+            const outFile = path.join(dir, 'out.json');
+            const fakeAgy = path.join(dir, 'fake-agy.cmd');
+            fs.writeFileSync(psFile, WIN_CONPTY_PROBE_PS1, 'utf8');
+            fs.writeFileSync(fakeAgy, '@echo off\r\nnode -e \"require(\x27fs\x27).writeFileSync(process.argv[1], JSON.stringify({plan_tier:\x27Google AI Pro\x27,quota:{\x27gemini-5h\x27:{remaining_fraction:0.9}}}))\" \"' + outFile + '\"\r\n', 'utf8');
+            execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile, '-AgyBin', fakeAgy, '-SettingsFile', path.join(dir, 's.json'), '-OutFile', outFile, '-TimeoutSec', '8'], { stdio: 'inherit' });
+            const res = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+            if (!res.quota || res.plan_tier !== 'Google AI Pro') throw new Error('Unexpected ConPTY output: ' + JSON.stringify(res));
+            console.log('Real Windows PowerShell 5.1 ConPTY probe PASSED:', res);
+            fs.rmSync(dir, { recursive: true, force: true });
+          "
+      - name: Run Windows hook & core tests
+        run: node --test test/hook.test.mjs test/core.test.mjs

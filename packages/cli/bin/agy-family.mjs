@@ -72,7 +72,7 @@ import {
   upsertHostEntry,
 } from '../src/host.mjs';
 
-const CLI_VERSION = '0.6.11';
+const CLI_VERSION = '0.6.12';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -165,7 +165,7 @@ Join a Family Group (Member):
   agy-family audit                              Inspect the exact last transmitted JSON payload
   agy-family pricing [sync]                     View or sync 3-tier model pricing cache (models.dev / litellm)
   agy-family hook [on|off|status]               Manage Antigravity IDE + CLI /family command & Stop auto-sync hook
-  agy-family daemon [install|uninstall|status]  Manage background 5-minute OS heartbeat (macOS launchd / Linux cron)
+  agy-family daemon [install|uninstall|status]  Manage background 5-minute OS heartbeat (macOS launchd / Linux cron / Windows schtasks)
   agy-family leave                              Disconnect this device and delete local invite token
   agy-family uninstall                          Remove hook, /family skill, OS daemon, and local credentials
 
@@ -510,7 +510,7 @@ async function performJoin({ rawInvite, noHook = false, withDaemon = false }) {
       executable: process.execPath,
       cliPath: THIS_CLI_PATH,
     });
-    if (d.kind === 'launchd' || d.kind === 'cron') {
+    if (d.kind === 'launchd' || d.kind === 'cron' || d.kind === 'schtasks') {
       console.log(`✓ Installed background heartbeat (${d.kind}, every ${d.intervalSeconds}s)`);
     }
   }
@@ -1424,7 +1424,7 @@ async function main() {
 
       if (args.includes('--daemon')) {
         const d = installBackgroundDaemon({ executable: process.execPath, cliPath: THIS_CLI_PATH });
-        if (d.kind === 'launchd' || d.kind === 'cron') {
+        if (d.kind === 'launchd' || d.kind === 'cron' || d.kind === 'schtasks') {
           console.log(`✓ Background sync daemon active (${d.kind}, every ${d.intervalSeconds}s)`);
         }
       }

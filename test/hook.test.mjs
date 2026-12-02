@@ -11,6 +11,7 @@ import {
   handlePreInvocation,
   handleStop,
   inspectAntigravityIntegration,
+  inspectBackgroundDaemon,
   installAntigravityIntegration,
   installBackgroundDaemon,
   parseFamilySlashCommand,
@@ -230,6 +231,25 @@ test('handleStop spawns detached quiet sync with 45s throttle, and LaunchAgent d
     const rem = uninstallBackgroundDaemon({ home, platform: 'darwin', dryRunSystemctl: true });
     assert.equal(rem.removed, true);
     assert.equal(existsSync(inst.path), false);
+
+    // Windows Task Scheduler + silent VBScript launcher (zero console flash)
+    const winInst = installBackgroundDaemon({
+      home,
+      executable: 'C:\\Program Files\\nodejs\\node.exe',
+      cliPath: 'C:\\Users\\Alice\\agy-family.mjs',
+      platform: 'win32',
+      dryRunSystemctl: true,
+    });
+    assert.equal(winInst.kind, 'schtasks');
+    assert.equal(existsSync(winInst.path), true);
+    const vbsContent = readFileSync(winInst.path, 'utf8');
+    assert.ok(vbsContent.includes('WScript.Shell'));
+    assert.ok(vbsContent.includes('sync --quiet'));
+    assert.ok(vbsContent.includes(', 0, False'));
+    assert.equal(inspectBackgroundDaemon({ home, platform: 'win32', dryRunSystemctl: true }).installed, true);
+    const winRem = uninstallBackgroundDaemon({ home, platform: 'win32', dryRunSystemctl: true });
+    assert.equal(winRem.removed, true);
+    assert.equal(existsSync(winInst.path), false);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
