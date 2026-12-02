@@ -161,6 +161,35 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .version-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--r-pill);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--body);
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  }
+  .version-pill:hover {
+    border-color: var(--hairline-strong);
+    background: var(--surface-card);
+    color: var(--ink);
+  }
+  .sidebar-ver {
+    font-size: 11px;
+    color: var(--muted);
+    text-align: center;
+    margin-top: 8px;
+  }
   .sync-pill {
     display: inline-flex;
     align-items: center;
@@ -2153,6 +2182,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.10 · 点击查看更新方式">v0.6.10</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2348,7 +2378,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
 
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
-    <span class="mono">agy-family v0.6.9 · MIT</span>
+    <span class="mono" id="footerVersion">agy-family v0.6.10 · MIT</span>
   </footer>
 </main>
 
@@ -2381,6 +2411,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.10</div>
       </div>
     </aside>
 
@@ -2977,14 +3008,44 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.10');
   renderGuideBody();
+}
+
+function syncDisplayedVersion(ver) {
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.10';
+  const badge = document.getElementById('boardVersionBadge');
+  if (badge) {
+    badge.textContent = 'v' + clean;
+    badge.title = lang === 'zh'
+      ? '当前版本 v' + clean + ' · 点击查看成员更新方式'
+      : 'Current version v' + clean + ' · Click for upgrade guide';
+  }
+  const foot = document.getElementById('footerVersion');
+  if (foot) foot.textContent = 'agy-family v' + clean + ' · MIT';
+  const sideVer = document.getElementById('adminSidebarVersion');
+  if (sideVer) sideVer.textContent = (lang === 'zh' ? '当前版本 v' : 'Version v') + clean;
 }
 
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.10').replace(/^v/i, '').trim();
+  const upgradeCmd = 'npm i -g agy-family@latest && agy-family hook on && agy-family sync';
   if (lang === 'zh') {
     el.innerHTML =
+      '<div class="guide-card">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+          '<strong>当前版本与老成员升级</strong>' +
+          '<span class="ntag ntag-good mono">v' + esc(curVer) + '</span>' +
+        '</div>' +
+        '<div style="color:var(--body);margin-top:6px;line-height:1.6">已加入的成员无需重新填邀请码，运行下方命令即可升级到最新版并刷新 <code>statusLine</code> 协同额度采集：</div>' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
+          '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
+          '<button type="button" class="btn btn-sm" id="copyUpgradeCmdBtn">复制</button>' +
+        '</div>' +
+        '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">桌面 IDE 扩展（<code>.vsix</code>）可在 <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">GitHub Releases</a> 下载最新版本覆盖安装。</div>' +
+      '</div>' +
       '<div class="guide-card"><strong>统一 CLI 一行接入（Windows / macOS / Linux · 桌面 IDE 与 agy CLI 通用）</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">复制家庭组管理员发来的 1 行命令在终端执行（需 Node.js ≥ 22.13），即可同时托管本机 <strong>Antigravity 桌面版 IDE + agy CLI</strong>，自动开启后台增量心跳并全局注册 <code>/family</code> 零 Token 指令：</div>' +
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
@@ -2993,6 +3054,18 @@ function renderGuideBody() {
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">仅只读扫描本机对话 SQLite 数值元数据（小时桶 / 模型 / Token 计数），<strong>绝不上传 Prompt、代码、路径或 Google 凭据</strong>；若管理员绑定了家庭组邮箱 <code>SHA-256</code> 指纹，切到个人/工作号期间产生的用量会自动排除免计。</div></div>';
   } else {
     el.innerHTML =
+      '<div class="guide-card">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+          '<strong>Current Version &amp; Member Upgrade</strong>' +
+          '<span class="ntag ntag-good mono">v' + esc(curVer) + '</span>' +
+        '</div>' +
+        '<div style="color:var(--body);margin-top:6px;line-height:1.6">Existing members keep their credentials and do not need to re-join. Run one line to upgrade and refresh <code>statusLine</code> quota sync:</div>' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
+          '<div class="code-block mono" style="flex:1;margin:0">' + esc(upgradeCmd) + '</div>' +
+          '<button type="button" class="btn btn-sm" id="copyUpgradeCmdBtn">Copy</button>' +
+        '</div>' +
+        '<div style="color:var(--muted);font-size:11.5px;margin-top:6px">For the Desktop IDE extension (<code>.vsix</code>), install the latest build from <a href="https://github.com/xy-tuoren/agy-family/releases/latest" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">GitHub Releases</a>.</div>' +
+      '</div>' +
       '<div class="guide-card"><strong>Unified One-Line CLI Setup (Windows / macOS / Linux · Desktop IDE &amp; agy CLI)</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">Run the 1-line command from your family manager (requires Node.js ≥ 22.13) to cover both <strong>Antigravity Desktop IDE and agy CLI</strong>, enable background delta sync, and register <code>/family</code> everywhere:</div>' +
       '<div class="code-block mono">npm i -g agy-family &amp;&amp; agy-family join "agyfam://join?d=..." --daemon</div>' +
@@ -3000,6 +3073,12 @@ function renderGuideBody() {
       '<div class="guide-card"><strong>Privacy &amp; Non-Family Account Auto-Skip</strong>' +
       '<div style="color:var(--body);margin-top:6px;line-height:1.6">Scans only local read-only SQLite numeric stats — never prompts, code, paths, or credentials. When a family email SHA-256 is bound, switching to any other Google account automatically skips non-family usage.</div></div>';
   }
+  document.getElementById('copyUpgradeCmdBtn')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(upgradeCmd);
+      showToast(lang === 'zh' ? '已复制升级命令' : 'Upgrade command copied');
+    } catch {}
+  });
 }
 
 let hasLoadedBoard = false;
@@ -3793,7 +3872,10 @@ function renderMemberRows(d) {
 }
 
 function renderBoard(d) {
-  if (d.serverVersion) boardServerVersion = d.serverVersion;
+  if (d.serverVersion) {
+    boardServerVersion = d.serverVersion;
+    syncDisplayedVersion(d.serverVersion);
+  }
   const title = d.boardTitle || 'Antigravity 家庭组';
   document.getElementById('boardTitle').textContent = title;
   document.title = title;
@@ -5457,10 +5539,12 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   });
 });
 
-document.getElementById('guideBtn').addEventListener('click', () => {
+function openGuideModal() {
   renderGuideBody();
   document.getElementById('guideOverlay').classList.add('open');
-});
+}
+document.getElementById('guideBtn').addEventListener('click', openGuideModal);
+document.getElementById('boardVersionBadge')?.addEventListener('click', openGuideModal);
 document.getElementById('closeGuide').addEventListener('click', () => {
   document.getElementById('guideOverlay').classList.remove('open');
 });

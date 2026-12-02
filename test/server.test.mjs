@@ -1819,6 +1819,8 @@ test('Board & member detail expose serverVersion and per-device clientKind/clien
   assert.equal(detail.devices[0].clientVersion, '0.6.4');
 
   const html = await (await req('/')).text();
+  assert.ok(html.includes('boardVersionBadge'));
+  assert.ok(html.includes('copyUpgradeCmdBtn'));
   assert.ok(html.includes('renderClientVersionTag'));
   assert.ok(html.includes('detail-kv-grid'));
   assert.ok(html.includes('detail-audit-box'));
