@@ -1,6 +1,6 @@
 # agy-family
 
-**Transparent usage dashboard for Antigravity / Google family groups: see who used how much and whether anyone went over quota — numeric stats only, zero privacy leaks.**
+**A private, transparent usage dashboard built for shared Google One AI Pro / Ultra (Antigravity) family groups.**
 
 <p>
   <a href="https://www.npmjs.com/package/agy-family"><img alt="npm version" src="https://img.shields.io/npm/v/agy-family?style=flat-square&color=E85D04"></a>
@@ -11,6 +11,12 @@
 </p>
 
 [简体中文](./README.md) · **English**
+
+> **The problem:**
+> A Google Family Group (up to 6 members) shares one Antigravity quota pool, yet Google **only shows total remaining quota — never who used how much**. When the shared pool drains early, nobody can tell who went over their fair share.
+>
+> **What `agy-family` does:**
+> Each member runs a zero-dependency local client that reads **numeric usage stats only** (hour buckets, models, token counts, reference USD) into your private group dashboard so everyone can see per-member usage, pool share, and fair-use caps — **prompts, replies, code, and Google credentials never leave your device**.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
@@ -31,12 +37,12 @@
 
 ---
 
-## Key Features
+## Pain Points Solved
 
-- **Clear Per-Member Usage**: Covers both Antigravity Desktop IDE and `agy` CLI, mapping each member's share, fair-use cap, and 7-day trend against the shared weekly pool.
-- **Zero Privacy Leaks**: Reads only numeric stats locally (hour buckets, models, token counts, reference USD). **Prompts, replies, code, file paths, and Google credentials never leave your device.** Inspect the exact payload anytime via `agy-family audit`.
-- **Auto-Skip Non-Family Accounts &amp; Anti-Tamper**: Automatically pauses reporting when switched to a non-family Gmail; includes delete-tamper detection, multi-drop anomaly attribution, minimum client version gate, and Webhook alerts (Feishu / DingTalk / WeCom / Telegram / Discord).
-- **Zero-Cost Self-Hosting**: Zero-dependency CLI &amp; server supporting **Cloudflare Workers + D1 Free Tier** as well as **Docker / Node.js SQLite**.
+- **Pool drained with no visibility → Clear per-member share &amp; caps**: Tracks both Antigravity Desktop IDE and `agy` CLI against the shared 5h / weekly pool, highlighting each member's share, agreed quota, over-quota multiplier, and optional Webhook alerts (Feishu / DingTalk / WeCom / Telegram / Discord).
+- **Privacy worries → Numeric stats only, auditable anytime**: Extracts only hour buckets, models, tokens, and reference USD strictly read-only. **Prompts, replies, code, file paths, and Google credentials never leave your device.** Verify exact payloads anytime with `agy-family audit`.
+- **Account switching &amp; tamper risks → Auto-skip &amp; anti-tamper reconciliation**: Pauses reporting automatically when switched to a non-family Gmail; protects totals with server-side high-water locks, delete-tamper detection, multi-drop anomaly attribution, and a minimum client version gate.
+- **No server budget needed → Zero-cost self-hosting**: Single zero-dependency package running comfortably on **Cloudflare Workers + D1 Free Tier** or self-hosted via **Docker / Node.js SQLite**.
 
 ---
 

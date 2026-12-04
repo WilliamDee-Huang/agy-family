@@ -1,6 +1,6 @@
 # agy-family
 
-**Antigravity / Google 家庭组透明用量看板：看清谁用了多少、是否超额，只传纯数值统计，不传隐私。**
+**专为 Google One AI Pro / Ultra（Antigravity）家庭组拼车打造的透明用量看板。**
 
 <p>
   <a href="https://www.npmjs.com/package/agy-family"><img alt="npm version" src="https://img.shields.io/npm/v/agy-family?style=flat-square&color=E85D04"></a>
@@ -11,6 +11,12 @@
 </p>
 
 **简体中文** · [English](./README.en.md)
+
+> **解决什么痛点？**
+> Google 家庭组（最多 6 人）共享同一个 Antigravity 额度池，但官方**只显示总剩余，不展示每个成员各用了多少**——额度提前见底时根本说不清是谁用超了。
+>
+> **它起什么作用？**
+> 每位成员在本机装一个零依赖客户端，只读取本地**纯数值统计**（时间、模型、Token、参考金额）汇总到你们私有的看板里，把**每人用了多少、占共享池几成、有没有超过约定份额**算得明明白白；**绝不上传任何聊天内容、代码或账号密码**。
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
@@ -31,12 +37,12 @@
 
 ---
 
-## 核心特性
+## 针对哪些痛点？怎么解决？
 
-- **一眼看清每人用量**：同时覆盖 Antigravity 桌面端与 `agy` CLI，按共享周池换算每人占比、是否超额及 7 天走势。
-- **不传任何隐私**：只读本地统计数字（时间桶、模型、Token、参考金额），**绝不上传提示词、回复、代码或账号密码**，随时可用 `agy-family audit` 自查。
-- **切号免计 &amp; 防篡改**：切到非家庭组 Gmail 自动暂停上报；内置防删记录、跨时段异常排查、最低客户端版本门禁与群机器人超额提醒（飞书 / 钉钉 / 企微 / Telegram / Discord）。
-- **零成本自托管**：零依赖单包，支持 **Cloudflare Workers + D1 永久免费层**，也支持 **Docker / Node.js SQLite** 私有部署。
+- **额度用爆说不清是谁超额 → 看清每人用量与占比**：同时统计 Antigravity 桌面端与 `agy` CLI，对照家庭组共享 5h / 周池，直观展示每人用量占比、约定份额与超额倍数，支持超额群提醒（飞书 / 钉钉 / 企微 / Telegram / Discord）。
+- **担心监控工具偷看隐私 → 只传纯数字，随时可自查**：仅只读提取时间桶、模型、Token 和参考金额，**绝不上传提示词、回复、代码、文件路径或 Google 凭据**，随时运行 `agy-family audit` 核对原始上报 JSON。
+- **切号混算 / 删记录少报 → 自动免计 + 防篡改对账**：切到非家庭组 Gmail 自动暂停上报避免误算；服务端高水位锁定绝不少算，并内置删记录检测、跨时段异常掉额归因与最低客户端版本门禁。
+- **不想专门花钱买服务器 → 零成本私有部署**：零依赖单包，可直接跑在 **Cloudflare Workers + D1 永久免费层**，也支持 **Docker / Node.js SQLite** 自托管。
 
 ---
 
