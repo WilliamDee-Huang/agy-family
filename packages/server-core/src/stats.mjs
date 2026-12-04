@@ -2544,9 +2544,15 @@ export async function buildAdminAuditDiagnostics(
 
   const gResetAt = masterSubscriptionQuota?.gemini?.weeklyResetAt ? Number(masterSubscriptionQuota.gemini.weeklyResetAt) : null;
   const tpResetAt = masterSubscriptionQuota?.thirdParty?.weeklyResetAt ? Number(masterSubscriptionQuota.thirdParty.weeklyResetAt) : null;
-  const gCycleStart = gResetAt && gResetAt > now ? gResetAt - 7 * DAY_MS : now - 7 * DAY_MS;
-  const tpCycleStart = tpResetAt && tpResetAt > now ? tpResetAt - 7 * DAY_MS : now - 7 * DAY_MS;
-  const earliestStart = Math.min(gCycleStart, tpCycleStart, now - 7 * DAY_MS);
+  const gCycleStart =
+    gResetAt && gResetAt > now
+      ? Math.floor((gResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS
+      : Math.floor((now - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
+  const tpCycleStart =
+    tpResetAt && tpResetAt > now
+      ? Math.floor((tpResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS
+      : Math.floor((now - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
+  const earliestStart = Math.min(gCycleStart, tpCycleStart, Math.floor((now - 7 * DAY_MS) / HOUR_MS) * HOUR_MS);
 
   let rows = [];
   try {
@@ -2588,11 +2594,18 @@ export async function buildAdminAuditDiagnostics(
   }
 
   const pools = [];
+  const isProTier =
+    /\bpro\b/i.test(String(masterSubscriptionQuota?.planTier || '')) &&
+    !/\bultra\b/i.test(String(masterSubscriptionQuota?.planTier || ''));
   const evalPoolCoverage = (key, labelZh, labelEn, fam, reportedUsd) => {
     if (!fam || fam.weeklyPct === null || fam.weeklyPct === undefined) return;
     const remainingPct = roundPct(Number(fam.weeklyPct));
     const consumedPct = roundPct(Math.max(0, 100 - remainingPct));
-    const expectedFloorUsd = consumedPct >= 15 ? roundUsd(Math.max(1.0, consumedPct * 0.06)) : 0;
+    const isProThirdParty = isProTier && key === 'thirdParty';
+    const expectedFloorUsd =
+      consumedPct >= 15
+        ? roundUsd(isProThirdParty ? Math.max(0.3, consumedPct * 0.015) : Math.max(1.0, consumedPct * 0.06))
+        : 0;
     const gapWarning = Boolean(consumedPct >= 20 && reportedUsd < expectedFloorUsd);
     pools.push({
       key,
@@ -2715,12 +2728,17 @@ export async function buildAdminAuditDiagnostics(
       statusLabelEn = `${flags7d} alert(s) 7d`;
     }
     if (isMismatch) {
+      const mismatchRisk = hasGapWarning || (dCorr.hits > 0 && dCorr.mismatch > 0);
       status = flags7d > 0 ? 'alert' : 'mismatch';
-      riskScore += hasGapWarning ? 45 : 20;
-      statusLabelZh = '切号暂停 (mismatch)';
-      statusLabelEn = 'Account mismatch';
-      reasonZh = '客户端当前声称处于非家庭号，用量已暂停上报；若共享池同时掉额，请核实对方实际登录账号';
-      reasonEn = 'Sync paused on non-family account; verify active account if shared pool is draining';
+      if (mismatchRisk) riskScore += hasGapWarning ? 45 : 20;
+      statusLabelZh = mismatchRisk ? '切号暂停 (mismatch)' : '切号免计';
+      statusLabelEn = mismatchRisk ? 'Account mismatch' : 'Non-family (paused)';
+      reasonZh = mismatchRisk
+        ? '客户端当前处于非家庭号且同期存在未归因掉额，请核实对方实际登录账号'
+        : '本机当前登录非家庭组账号，已自动暂停免计（共享池暂无未归因缺口）';
+      reasonEn = mismatchRisk
+        ? 'Sync paused on non-family account during an unattributed pool drop; verify active account'
+        : 'Paused on non-family account (no unattributed pool gap)';
     } else if (neverSynced) {
       status = flags7d > 0 ? 'alert' : 'offline';
       riskScore += hasAnyPoolDrop ? 35 : 15;

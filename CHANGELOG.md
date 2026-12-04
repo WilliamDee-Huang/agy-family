@@ -2,6 +2,14 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.47] - 2026-12-04
+
+### Fixed
+- **Eliminated false-positive risk alerts on Google AI Pro Claude pool & non-family account switching (`packages/server-core/src/index.mjs`, `packages/server-core/src/stats.mjs`)**:
+  - Floored weekly cycle start timestamps (`Math.floor((resetAt - 7d) / 1h) * 1h`) in Admin Audit diagnostics and Check B so the opening hour bucket of a fresh weekly cycle is never dropped.
+  - Tuned acute and cycle unattributed-drop USD floors specifically for Google AI Pro's smaller Claude (`thirdParty`) pool (`$0.015/1%`, min `$0.25–$0.30`), preventing legitimate `$0.60+` Opus turns from falsely triggering `quota.unattributed` / `ghost.online` alerts.
+  - Kept normal non-family account switching (`mismatch`) neutral (`切号免计`, `riskScore = 0`) when there is no unattributed shared-pool gap or drop overlap, escalating to suspect risk only when a genuine pool gap occurs.
+
 ## [0.6.46] - 2026-12-04
 
 ### Added

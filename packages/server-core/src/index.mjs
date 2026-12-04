@@ -43,7 +43,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.46';
+export const SERVER_VERSION = '0.6.47';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -962,7 +962,16 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
           reportedByMember.set(r.member_id, (reportedByMember.get(r.member_id) || 0) + usd);
         }
         poolWindowUsd = roundUsd(poolWindowUsd);
-        const minExplainUsd = dropPct >= 15 ? Math.max(0.5, dropPct * 0.08) : 0.05;
+        const isProTier =
+          /\bpro\b/i.test(String(nextMasterQuota?.planTier || '')) &&
+          !/\bultra\b/i.test(String(nextMasterQuota?.planTier || ''));
+        const isProThirdParty = isProTier && p.key === 'thirdParty';
+        const minExplainUsd =
+          dropPct >= 15
+            ? isProThirdParty
+              ? Math.max(0.25, dropPct * 0.015)
+              : Math.max(0.5, dropPct * 0.08)
+            : 0.05;
 
         if (poolWindowUsd < minExplainUsd) {
           alertedPoolThisCall = true;
@@ -1035,23 +1044,30 @@ async function maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMaste
     if (!alertedPoolThisCall && sameCycleForGradual && nextResetAt && nextResetAt > now) {
       const consumedPct = Math.round(Math.max(0, 100 - nextPct) * 10) / 10;
       if (consumedPct >= 20) {
-        const cycleStartMs = nextResetAt - 7 * DAY_MS;
+        const HOUR_MS = 3_600_000;
+        const cycleStartMs = Math.floor((nextResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
         const cycleRows =
           (await db.all(
             'SELECT member_id, model, input_tokens, output_tokens, cache_read_tokens, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
-            [cycleStartMs, now + 3_600_000],
+            [cycleStartMs, now + HOUR_MS],
           )) || [];
         const reportedByMember = new Map();
         let cyclePoolUsd = 0;
         for (const r of cycleRows) {
           if (!activeIdSet.has(r.member_id)) continue;
-          if (classifyQuotaPoolForModel(r.model) !== p.key) continue;
+          if (classifyQuotaPoolForModel(normalizeModelName(r.model)) !== p.key) continue;
           const usd = computeBucketUsdServer(r, settings);
           cyclePoolUsd += usd;
           reportedByMember.set(r.member_id, (reportedByMember.get(r.member_id) || 0) + usd);
         }
         cyclePoolUsd = roundUsd(cyclePoolUsd);
-        const minCycleUsd = Math.max(1.0, consumedPct * 0.06);
+        const isProTier =
+          /\bpro\b/i.test(String(nextMasterQuota?.planTier || '')) &&
+          !/\bultra\b/i.test(String(nextMasterQuota?.planTier || ''));
+        const isProThirdParty = isProTier && p.key === 'thirdParty';
+        const minCycleUsd = isProThirdParty
+          ? Math.max(0.3, consumedPct * 0.015)
+          : Math.max(1.0, consumedPct * 0.06);
 
         if (cyclePoolUsd < minCycleUsd) {
           const poolDeviceId = `pool:${p.key}:cycle`;
@@ -3199,7 +3215,7 @@ export function createApp({
             } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
               body.minClientVersion = rawMin;
             } else {
-              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.46 or empty).' }, 400);
+              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.47 or empty).' }, 400);
             }
           }
           const stmts = [];

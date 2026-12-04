@@ -3613,3 +3613,80 @@ test('solo-window drop-rate calibration: catches Day-1 0.6x proportional scaling
 
   db.close();
 });
+
+test('AI Pro Claude pool attribution: hour-aligned audit diagnostics, Pro drop floor, and neutral mismatch without gaps', async () => {
+  const { sha256Hex } = await import('../packages/server-core/src/crypto.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 4, 9, 30, 0);
+  const app = createApp({ db, adminKey: 'pro-key', publicBaseUrl: 'https://pro.example.com', nowFn: () => now });
+  const adminHeaders = { 'X-Admin-Key': 'pro-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://pro.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const xy = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'xy', role: 'manager', email: 'xy@gmail.com' } })).json();
+  const lkj = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'lkj', role: 'member', email: 'lkj@gmail.com' } })).json();
+  const lkjHash = await sha256Hex('lkj@gmail.com');
+
+  // Initial 100% Claude quota from verified member lkj, while manager xy is legitimately on a non-family personal account (mismatch)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'dev_lkj',
+      account: { emailHash: lkjHash },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: lkjHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: { '3p-weekly': { remainingFraction: 1.0, resetTime: null } },
+      },
+    },
+  });
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${xy.token}` },
+    body: { deviceId: 'dev_xy', account: { status: 'mismatch' }, buckets: [] },
+  });
+
+  // At 09:54:02 (bucket hour 09:00:00), lkj runs 1 Claude Opus turn ($0.66) consuming 16.5% of AI Pro's Claude weekly pool
+  now = Date.UTC(2026, 11, 4, 9, 54, 2);
+  const tpResetIso = new Date(now + 7 * 86_400_000).toISOString();
+  const bucketHourMs = Date.UTC(2026, 11, 4, 9, 0, 0);
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'dev_lkj',
+      account: { emailHash: lkjHash },
+      buckets: [
+        { hourMs: bucketHourMs, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 163_605, outputTokens: 206, cacheReadTokens: 10_194, steps: 1 },
+      ],
+      subscriptionQuota: {
+        emailHash: lkjHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: { '3p-weekly': { remainingFraction: 0.835, resetTime: tpResetIso } },
+      },
+    },
+  });
+
+  const ov = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ov.integrityEvents.filter((e) => e.kind === 'ghost.online' || e.kind === 'quota.unattributed').length, 0, 'Attributed $0.66 AI Pro Claude turn must NOT trigger false ghost/unattributed alerts');
+  const tpPool = ov.auditDiagnostics.pools.find((p) => p.key === 'thirdParty');
+  assert.ok(tpPool.reportedUsd >= 0.6, `Hour-floored cycle start must include 09:00 bucket (got $${tpPool.reportedUsd})`);
+  assert.equal(tpPool.gapWarning, false);
+  assert.equal(ov.auditDiagnostics.suspectCount, 0, 'Normal mismatch without pool gap must not increment suspectCount');
+  const xyDiag = ov.auditDiagnostics.members.find((m) => m.id === xy.member.id);
+  assert.equal(xyDiag.status, 'mismatch');
+  assert.equal(xyDiag.riskScore, 0);
+  assert.equal(xyDiag.statusLabelZh, '切号免计');
+
+  db.close();
+});
