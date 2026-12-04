@@ -758,7 +758,7 @@ async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.47',
+    clientVersion: '0.6.48',
     home,
     fileCache: cache,
     syncedHashes: prevHashes,

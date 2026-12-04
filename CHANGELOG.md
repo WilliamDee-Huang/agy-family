@@ -2,6 +2,14 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.48] - 2026-12-04
+
+### Improved
+- **Compact member detail drawer & full Desktop / Tablet / Mobile responsive UI (`packages/server-core/src/ui.mjs`)**:
+  - Rebalanced the expanded 3-column member detail drawer (moving device telemetry under **Models & devices** and tightening vertical padding/chart heights), reducing expanded panel height by ~35% (~415px → 271px) so sibling members remain visible without scrolling.
+  - Unlocked natural vertical scrolling on viewports `< 1040px` and replaced `1fr` with `minmax(0, 1fr)` grid tracks to fix clipped panels on tablets (768px) and eliminate horizontal overflow on phones (390px).
+  - Converted the member table into native stacked touch cards on mobile (`<= 640px`) with a tighter single-line brand header and mobile-friendly modals/date picker.
+
 ## [0.6.47] - 2026-12-04
 
 ### Fixed

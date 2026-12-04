@@ -1323,7 +1323,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   }
   tr.detail-row td {
     background: var(--canvas-soft);
-    padding: 2px 16px 14px;
+    padding: 2px 14px 10px;
     border-bottom: 1px solid var(--hairline);
   }
 
@@ -1467,17 +1467,17 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .detail-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+    gap: 9px;
     align-items: stretch;
   }
   .detail-col {
     background: var(--surface-card);
     border: 1px solid var(--hairline);
     border-radius: var(--r-md);
-    padding: 12px 14px;
+    padding: 9px 11px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 7px;
     min-width: 0;
   }
   .detail-col-head {
@@ -1486,19 +1486,19 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     justify-content: space-between;
     gap: 4px 8px;
     flex-wrap: wrap;
-    padding-bottom: 8px;
+    padding-bottom: 5px;
     border-bottom: 1px solid var(--hairline-soft);
   }
   .detail-col h4 {
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--ink);
     margin: 0;
   }
   .detail-col-meta {
-    font-size: 11px;
-    line-height: 1.35;
+    font-size: 10.5px;
+    line-height: 1.3;
     color: var(--muted);
     white-space: normal;
     margin-left: auto;
@@ -1507,7 +1507,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .detail-win-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 5px;
   }
   .detail-win-head {
     display: flex;
@@ -1515,9 +1515,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     justify-content: space-between;
     gap: 2px 8px;
     flex-wrap: wrap;
-    font-size: 11.5px;
-    line-height: 1.35;
-    margin-bottom: 4px;
+    font-size: 11px;
+    line-height: 1.3;
+    margin-bottom: 2px;
   }
   .detail-win-head > span:last-child {
     margin-left: auto;
@@ -1529,40 +1529,40 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     justify-content: space-between;
     gap: 2px 8px;
     flex-wrap: wrap;
-    font-size: 10.5px;
-    line-height: 1.35;
+    font-size: 10px;
+    line-height: 1.25;
     color: var(--muted);
-    margin-bottom: 4px;
+    margin-bottom: 2px;
   }
   .detail-kv-grid {
     margin-top: auto;
-    padding-top: 9px;
+    padding-top: 6px;
     border-top: 1px solid var(--hairline-soft);
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: 4px;
   }
   .detail-kv-tile {
     background: var(--canvas-soft);
     border: 1px solid var(--hairline-soft);
     border-radius: var(--r-sm);
-    padding: 5px 8px;
+    padding: 4px 7px;
     min-width: 0;
   }
   .detail-kv-lbl {
-    font-size: 10px;
+    font-size: 9.5px;
     color: var(--muted);
-    line-height: 1.25;
-    margin-bottom: 2px;
+    line-height: 1.2;
+    margin-bottom: 1px;
   }
   .detail-kv-val {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
     gap: 0 4px;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--ink);
     word-break: break-word;
   }
@@ -1573,59 +1573,59 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .d7-summary {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    gap: 4px;
   }
   .d7-stat {
     background: var(--canvas-soft);
     border: 1px solid var(--hairline-soft);
     border-radius: var(--r-sm);
-    padding: 5px 7px;
+    padding: 4px 6px;
     min-width: 0;
   }
   .d7-stat-lbl {
-    font-size: 10px;
+    font-size: 9.5px;
     color: var(--muted);
     line-height: 1.2;
-    margin-bottom: 2px;
+    margin-bottom: 1px;
   }
   .d7-stat-val {
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 600;
     color: var(--ink);
-    line-height: 1.25;
+    line-height: 1.2;
     white-space: nowrap;
   }
   .d7-stat-sub {
-    font-size: 9.5px;
+    font-size: 9px;
     color: var(--muted);
-    line-height: 1.25;
+    line-height: 1.2;
     margin-top: 1px;
     white-space: nowrap;
   }
   .d7-chart {
     flex: 1;
-    min-height: 116px;
+    min-height: 82px;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-    padding: 2px 0 0;
+    padding: 0;
     user-select: none;
   }
   .d7-plot {
     position: relative;
     flex: 1;
-    min-height: 86px;
+    min-height: 58px;
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 4px;
     align-items: end;
-    padding: 18px 2px 0;
+    padding: 15px 2px 0;
   }
   .d7-avg-layer {
     position: absolute;
     left: 0;
     right: 0;
-    top: 18px;
+    top: 15px;
     bottom: 0;
     pointer-events: none;
   }
@@ -1705,7 +1705,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 4px;
-    padding: 5px 2px 2px;
+    padding: 3px 2px 0;
     border-top: 1px solid var(--hairline-soft);
   }
   .d7-day {
@@ -1752,9 +1752,9 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     background: var(--canvas-soft);
     border: 1px solid var(--hairline-soft);
     border-radius: var(--r-sm);
-    padding: 5px 9px;
-    font-size: 10.5px;
-    line-height: 1.35;
+    padding: 4px 8px;
+    font-size: 10px;
+    line-height: 1.3;
     color: var(--body);
   }
   .d7-readout-left {
@@ -1785,17 +1785,25 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .dev-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
+    margin-top: auto;
+    padding-top: 6px;
+    border-top: 1px solid var(--hairline-soft);
   }
   .dev-item {
     background: var(--canvas-soft);
     border: 1px solid var(--hairline-soft);
     border-radius: var(--r-sm);
-    padding: 6px 9px;
+    padding: 5px 8px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
+  }
+  .dev-sync-line {
+    font-size: 9.5px;
+    line-height: 1.25;
+    color: var(--muted);
   }
   .dev-top, .dev-bot {
     display: flex;
@@ -1836,20 +1844,20 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   .detail-model-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 5px;
   }
   .detail-model-item {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
   }
   .detail-model-head {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 8px;
-    font-size: 11.5px;
-    line-height: 1.35;
+    font-size: 11px;
+    line-height: 1.3;
   }
   .detail-model-track {
     width: 100%;
@@ -1918,8 +1926,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     border-top-color: color-mix(in srgb, var(--warn) 26%, var(--hairline));
   }
   .detail-foot-meta {
-    margin-top: auto;
-    padding-top: 8px;
+    padding-top: 5px;
     border-top: 1px solid var(--hairline-soft);
     display: flex;
     align-items: center;
@@ -2742,24 +2749,117 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     .topbar { padding: 8px 16px; flex-wrap: wrap; }
   }
   @media (max-width: 1039px) {
-    body { overflow: auto; }
+    html, body { height: auto; min-height: 100%; }
+    body { overflow-x: hidden; overflow-y: auto; }
     .topbar { height: auto; padding: 10px 14px; flex-wrap: wrap; }
-    .kpi-grid { grid-template-columns: 1fr 1fr; }
-    .workspace-grid { grid-template-columns: 1fr; }
-    .telemetry-col { grid-template-rows: auto auto; }
-    .detail-grid { grid-template-columns: 1fr; }
-    .settings-modal { flex-direction: column; height: 90vh; }
+    .shell { flex: none; height: auto; min-height: auto; overflow: visible; padding: 12px 14px 20px; }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .workspace-grid { flex: none; grid-template-columns: minmax(0, 1fr); min-height: auto; }
+    .telemetry-col { grid-template-rows: auto auto; min-height: auto; }
+    .panel-card { min-height: auto; max-width: 100%; overflow: hidden; }
+    .panel-body { overflow: visible; min-height: auto; }
+    .table-wrap { flex: none; overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+    .svg-wrap { min-height: 150px; }
+    .svg-chart { max-height: 200px; }
+    .detail-grid { grid-template-columns: minmax(0, 1fr); }
+    .settings-modal { flex-direction: column; height: 90vh; max-height: 90dvh; }
     .settings-modal.is-locked { height: auto; }
-    .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; gap: 8px; }
-    .sidebar-nav { flex-direction: row; overflow-x: auto; }
-    .sidebar-nav button { width: auto; white-space: nowrap; }
+    .settings-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 10px 12px; gap: 6px; }
+    .sidebar-head { padding: 0 4px 6px; margin-bottom: 4px; }
+    .sidebar-ver { display: none; }
+    .sidebar-nav { flex-direction: row; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+    .sidebar-nav button { width: auto; white-space: nowrap; flex-shrink: 0; }
   }
-  @media (max-width: 600px) {
-    .brand-title { white-space: normal; }
-    .kpi-grid { grid-template-columns: 1fr; }
-    .row-2, .row-3 { grid-template-columns: 1fr; }
-    .detail-grid { grid-template-columns: 1fr; }
-    .range-picker.open .range-popover { flex-direction: column; width: min(320px, calc(100vw - 24px)); }
+  @media (max-width: 640px) {
+    .topbar { padding: 8px 12px; gap: 6px 8px; }
+    .brand-cluster { width: 100%; gap: 6px; flex-wrap: nowrap; }
+    .brand-title { font-size: 14px; white-space: normal; min-width: 0; }
+    .version-pill { display: none; }
+    .sync-pill { margin-left: auto; height: 24px; padding: 0 4px 0 7px; font-size: 10.5px; flex-shrink: 0; }
+    .header-controls { width: 100%; gap: 6px; }
+    .range-picker { flex: 1; min-width: 0; }
+    .range-trigger { width: 100%; justify-content: space-between; padding: 0 8px; font-size: 12px; height: 28px; }
+    .seg-group { height: 28px; }
+    .seg-group button { padding: 0 8px; font-size: 11.5px; }
+    .header-actions { width: 100%; gap: 5px; flex-wrap: wrap; }
+    .topbar .header-actions .btn { height: 28px; padding: 0 8px; font-size: 12px; }
+    #themeBtn, #githubNavBtn { width: 28px; padding: 0; }
+    #adminBtn { margin-left: auto; }
+    .shell { padding: 10px 10px 18px; gap: 8px; }
+    .kpi-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .kpi-card { padding: 11px 13px; }
+    .kpi-val { font-size: 22px; }
+    .mq-row { grid-template-columns: 42px minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+    .panel-head { padding: 9px 12px; }
+    .ribbon-strip { padding: 8px 12px; }
+    .legend-list { gap: 4px 10px; font-size: 11px; }
+    .panel-body { padding: 10px 12px; }
+    .svg-wrap { min-height: 132px; }
+    .foot { font-size: 10.5px; gap: 4px 8px; }
+    .foot > span:last-child { margin-left: 0; }
+
+    /* Mobile Member Ledger: Stacked Touch Cards (Zero Horizontal Overflow) */
+    .table-wrap { overflow-x: visible; }
+    table, tbody { display: block; width: 100%; min-width: 0; }
+    thead { display: none; }
+    tr:not(.member-row):not(.detail-row) { display: block; width: 100%; }
+    tr:not(.member-row):not(.detail-row) td { display: block; width: 100%; }
+    tr.member-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px 6px;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--hairline-soft);
+    }
+    tr.member-row.is-me { box-shadow: inset 2.5px 0 0 var(--primary); }
+    tr.member-row.is-me td:first-child { box-shadow: none; }
+    tr.member-row.is-expanded { background: var(--canvas-soft); border-bottom-color: transparent; }
+    tr.member-row td {
+      display: block;
+      padding: 0;
+      border: none;
+      background: transparent !important;
+      min-width: 0;
+    }
+    tr.member-row td:nth-child(1) { grid-column: 1 / -1; }
+    tr.member-row td:nth-child(2) { grid-column: 1 / -1; }
+    tr.member-row td:nth-child(2) .meter-box { min-width: 0; width: 100%; }
+    tr.member-row td:nth-child(3),
+    tr.member-row td:nth-child(4),
+    tr.member-row td:nth-child(5) {
+      background: var(--canvas-soft) !important;
+      border: 1px solid var(--hairline-soft);
+      border-radius: var(--r-sm);
+      padding: 6px 5px;
+      text-align: center;
+    }
+    tr.member-row.is-expanded td:nth-child(3),
+    tr.member-row.is-expanded td:nth-child(4),
+    tr.member-row.is-expanded td:nth-child(5) {
+      background: var(--surface-card) !important;
+    }
+    tr.member-row td .spend-cell { font-size: 13px; }
+    tr.member-row td .model-cell-main { font-size: 11.5px; line-height: 1.25; }
+    tr.member-row td .sub-cell { font-size: 10px; justify-content: center; }
+    tr.detail-row { display: block; width: 100%; background: var(--canvas-soft); border-bottom: 1px solid var(--hairline); }
+    tr.detail-row td { display: block; width: 100%; padding: 2px 10px 12px; border: none; }
+    .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .d7-stat-val { font-size: 10.5px; }
+
+    /* Mobile Modals & Date Picker */
+    .overlay { padding: 8px; align-items: flex-end; }
+    .settings-modal { width: 100%; height: 92dvh; border-radius: var(--r-lg); }
+    .settings-modal.is-locked { width: 100%; height: auto; }
+    .settings-body { padding: 12px 14px; }
+    .settings-header { padding: 10px 14px; }
+    .mq-admin-grid { grid-template-columns: minmax(0, 1fr); }
+    .row-2, .row-3 { grid-template-columns: minmax(0, 1fr); }
+    .range-picker.open .range-popover {
+      left: 0;
+      right: auto;
+      flex-direction: column;
+      width: min(330px, calc(100vw - 24px));
+    }
     .range-presets { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); flex-direction: row; flex-wrap: wrap; }
     .range-presets-title { width: 100%; }
     .range-presets button { width: auto; }
@@ -2772,7 +2872,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.47 · 点击查看更新方式">v0.6.47</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.48 · 点击查看更新方式">v0.6.48</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2977,7 +3077,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <span class="foot-right mono">
       <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <span id="footerVersion">agy-family v0.6.47 · MIT</span>
+      <span id="footerVersion">agy-family v0.6.48 · MIT</span>
     </span>
   </footer>
 </main>
@@ -3012,7 +3112,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.47</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.48</div>
       </div>
     </aside>
 
@@ -3194,7 +3294,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
               </div>
               <div class="field">
                 <label data-i18n="minClientVerLbl">最低客户端版本门禁（留空不限制 · 防降级绕过检测）</label>
-                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.47（低于该版本的同步将被拒收并提示升级）" />
+                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.48（低于该版本的同步将被拒收并提示升级）" />
               </div>
             </div>
           </details>
@@ -3625,12 +3725,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.47');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.48');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.47';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.48';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3647,7 +3747,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.47').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.48').replace(/^v/i, '').trim();
   const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4569,8 +4669,8 @@ async function loadMemberDetail(memberId, opts) {
               '<span class="dev-net mono" title="' + esc(netTxt) + '">' + esc(netTxt) + '</span>' +
               '<span class="dev-usage mono">' + esc(usageTxt) + '</span>' +
             '</div>' +
-            '<div class="detail-foot-meta">' + esc(dev.usageThroughAt
-              ? (lang === 'zh' ? '用量已同步至 ' : 'Usage synced through ') + new Date(dev.usageThroughAt).toLocaleString()
+            '<div class="dev-sync-line mono">' + esc(dev.usageThroughAt
+              ? (lang === 'zh' ? '用量已同步至 ' : 'Synced through ') + new Date(dev.usageThroughAt).toLocaleString()
               : (lang === 'zh' ? '用量同步进度未知' : 'Usage coverage unknown')) + '</div>' +
           '</div>';
         }).join('') + '</div>'
@@ -4584,13 +4684,14 @@ async function loadMemberDetail(memberId, opts) {
     } else if (d.sources?.cliUsd > 0) {
       srcHeadParts.push('CLI 100%');
     }
-    srcHeadParts.push((d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev'));
-    const card2Meta = '<span class="detail-col-meta mono">' + esc(srcHeadParts.join(' · ')) + '</span>';
+    const card2Meta = srcHeadParts.length
+      ? '<span class="detail-col-meta mono">' + esc(srcHeadParts.join(' · ')) + '</span>'
+      : '';
 
     const estTip = lang === 'zh' ? '未知新模型枚举，按保守参考单价估算' : 'Fallback model pricing';
     const modList = d.modelBreakdown || [];
     const modRows = modList.length
-      ? '<div class="detail-model-list">' + modList.slice(0, 5).map((m, i) => {
+      ? '<div class="detail-model-list">' + modList.slice(0, 4).map((m, i) => {
           const rTip = m.rate ? (lang === 'zh' ? '单价 (每 1M In/Out/Cache)：' : 'Rate/1M: ') + fmtRateShort(m.rate) : '';
           const c = CURSOR_TIMELINE_COLORS[i % CURSOR_TIMELINE_COLORS.length];
           const w = Math.max(3, Math.min(100, Number(m.sharePct) || 0));
@@ -4602,10 +4703,11 @@ async function loadMemberDetail(memberId, opts) {
             '<div class="detail-model-track"><div class="detail-model-fill" style="width:' + w + '%;background:' + c + '"></div></div>' +
           '</div>';
         }).join('') + '</div>'
-      : '<div style="font-size:11.5px;color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无模型用量' : 'No model usage in this window') + '</div>';
-    const card3Meta = modList.length
-      ? '<span class="detail-col-meta mono">' + modList.length + (lang === 'zh' ? ' 个模型 · ' : ' models · ') + fmtUsd(d.periodUsd || 0) + '</span>'
-      : '';
+      : '<div style="font-size:11px;color:var(--muted)">' + (lang === 'zh' ? '当前窗口暂无模型用量' : 'No model usage in this window') + '</div>';
+    const card3MetaParts = [];
+    if (modList.length) card3MetaParts.push(modList.length + (lang === 'zh' ? ' 模型' : ' models'));
+    card3MetaParts.push((d.deviceCount || 0) + (lang === 'zh' ? ' 台设备' : ' dev'));
+    const card3Meta = '<span class="detail-col-meta mono">' + esc(card3MetaParts.join(' · ')) + '</span>';
 
     const auditEv = (d.recentIntegrityEvents || [])[0] || null;
     const shieldSvg = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.8L13.2 4V7.8C13.2 11 10.9 13.4 8 14.3C5.1 13.4 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5.4V8.5M8 10.8H8.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
@@ -4637,18 +4739,18 @@ async function loadMemberDetail(memberId, opts) {
           cacheGrid +
         '</div>' +
         '<div class="detail-col">' +
-          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '近 7 天走势与设备' : '7-day trend & devices') + '</h4>' + card2Meta + '</div>' +
+          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '近 7 天走势' : '7-day trend') + '</h4>' + card2Meta + '</div>' +
           d7SummaryHtml +
           '<div class="d7-chart" data-d7-member="' + esc(memberId) + '">' +
             '<div class="d7-plot">' + avgLayerHtml + bars7d + '</div>' +
             '<div class="d7-axis">' + axis7d + '</div>' +
           '</div>' +
           '<div class="d7-readout" id="d7Readout_' + esc(memberId) + '">' + renderD7ReadoutHtml(activeD7Idx) + '</div>' +
-          devRows +
         '</div>' +
         '<div class="detail-col">' +
-          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '模型使用占比' : 'Model share') + '</h4>' + card3Meta + '</div>' +
+          '<div class="detail-col-head"><h4>' + (lang === 'zh' ? '模型占比与设备' : 'Models & devices') + '</h4>' + card3Meta + '</div>' +
           modRows +
+          devRows +
           card3Bottom +
         '</div>' +
       '</div>';
