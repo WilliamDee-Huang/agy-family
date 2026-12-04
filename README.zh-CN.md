@@ -2,11 +2,32 @@
 
 **零隐私泄露的 Antigravity Google 家庭组透明用量看板 & 共享额度公平使用工具**
 
+<p>
+  <a href="https://www.npmjs.com/package/agy-family"><img alt="npm version" src="https://img.shields.io/npm/v/agy-family?style=flat-square&color=E85D04"></a>
+  <img alt="Node >= 22.13" src="https://img.shields.io/badge/node-%E2%89%A522.13-0EA5E9?style=flat-square">
+  <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-10B981?style=flat-square">
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6366F1?style=flat-square"></a>
+  <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
+</p>
+
 [English](./README.md) · **简体中文**
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
 ![Antigravity 家庭组透明看板预览](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-preview.png)
+
+<details>
+<summary><strong>更多界面截图（成员详情展开 · 暗色模式 · 防篡改实时对账 · 规则与版本门禁）</strong></summary>
+
+| 成员详情抽屉（本轮限额 · 7 天走势 · 设备水位） | 暗色模式 &amp; 24 小时用量节律 |
+| :---: | :---: |
+| ![成员详情](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/member-detail.png) | ![暗色模式](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-dark.png) |
+
+| 防篡改审计与跨时段掉额相关性排查 | 配额规则 · 三级动态定价 · 最低版本门禁 |
+| :---: | :---: |
+| ![防篡改审计](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-audit.png) | ![配额与规则](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-rules.png) |
+
+</details>
 
 ---
 
@@ -58,9 +79,9 @@ npx skills add xy-tuoren/agy-family
 ## 核心特性与隐私承诺
 
 1. **零隐私泄露（随时可查）**：仅以 `readOnly` 读取本机 `conversations/*.db`（含 `.db-wal` 实时事务帧与上下文压缩后的历史步）中的**纯数值统计**（小时桶、模型名、Token 计数、参考金额），**绝不上传任何 Prompt、回复内容、代码或文件路径**；Google 凭据仅在本机用于向 Google 官方接口查询 5h/周额度百分比，绝不上传至看板。随时可用 `agy-family audit` 审查原始上报 JSON。
-2. **同分母共享周池 + 切号自动免计**：自动协同汇总 Google AI Pro / Ultra 家庭组 5h 与周池剩余额度，清晰展示 `已用 80.7% / 限额 20%`（超额标示 `超出 4.0×`）；支持按成员 Gmail 做 SHA-256 绑定，本机切到其他个人/工作号时自动暂停上报（`非家庭组号 · 免计`）。
-3. **防篡改与换机识别**：服务端单调高水位 `MAX()` 保护绝不少算；提供脱敏设备尾号 `#xxxx`、台数与 24h `新设备` 提示，一眼确认是否换机；支持飞书 / 钉钉 / 企微 / Telegram / Discord 群通知与一键导出 CSV。
-4. **Cloudflare 永久免费层友好**：增量脏桶同步 + D1 批量事务写入，将 D1 写入量压缩 **98%+**，零成本长驻运行。
+2. **同分母共享周池 + 切号自动免计**：自动协同汇总 Google AI Pro / Ultra 家庭组 5h 与周池剩余额度，清晰展示 `估算 56.2% / 限额 20%`（超额标示 `超出 2.8×`）；支持按成员 Gmail 做 SHA-256 绑定，本机切到其他个人/工作号时自动暂停上报（`非家庭组号 · 免计`）。
+3. **多层防篡改与异常定位**：服务端单调高水位 `MAX()` 保护绝不少算；提供**匿名会话级里程表**（即使删大对话再补空对话也能抓出 `session.wipe`）、**14 天跨时段掉额交集相关性归因**、协同额度离群拦截（`quota.outlier`）、缩水画像与版本回退检测，以及后台可配**最低客户端版本门禁**（`426` 拒收旧版）；支持脱敏设备尾号 `#xxxx`、飞书 / 钉钉 / 企微 / Telegram / Discord 群通知与一键导出 CSV。
+4. **Cloudflare 永久免费层友好**：增量脏桶同步 + D1 批量事务写入，将 D1 写入量压缩 **98%+**，满员 6 人家庭组可稳稳跑在 Cloudflare Workers + D1 免费额度内（也支持 Docker / Node.js SQLite 自托管）。
 
 ---
 
@@ -156,6 +177,18 @@ npm test                 # 运行全量核心 / 服务端 / Cloudflare D1 适配
 HOST=127.0.0.1 npm run serve
 ```
 
-## License
+## 反馈、鸣谢与开源协议
 
-MIT
+- 遇到 bug 或有功能建议欢迎[提 Issue](https://github.com/xy-tuoren/agy-family/issues)，如果对你的家庭组有帮助欢迎点个 ⭐ Star！
+- 感谢 [LINUX DO](https://linux.do/) 社区各位佬友的反馈、交流与支持。
+- **开源协议**：采用 [MIT](./LICENSE) 完整开源，无任何闭源部分。
+
+## Star History
+
+<a href="https://www.star-history.com/#xy-tuoren/agy-family&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/agy-family&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/agy-family&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=xy-tuoren/agy-family&type=Date" />
+ </picture>
+</a>

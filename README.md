@@ -2,11 +2,32 @@
 
 **Zero-privacy-leak transparent usage dashboard & fair-use quota guardrail for Google One / Antigravity family groups.**
 
+<p>
+  <a href="https://www.npmjs.com/package/agy-family"><img alt="npm version" src="https://img.shields.io/npm/v/agy-family?style=flat-square&color=E85D04"></a>
+  <img alt="Node >= 22.13" src="https://img.shields.io/badge/node-%E2%89%A522.13-0EA5E9?style=flat-square">
+  <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-10B981?style=flat-square">
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6366F1?style=flat-square"></a>
+  <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
+</p>
+
 **English** · [简体中文](./README.zh-CN.md)
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
 ![agy-family Transparent Family Usage Board Preview](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-preview.png)
+
+<details>
+<summary><strong>More Screenshots (Member Detail · Dark Mode · Integrity Audit &amp; Rules)</strong></summary>
+
+| Member Detail Drawer (7d Trend &amp; Weekly Pool Breakdown) | Dark Mode &amp; 24h Rhythm |
+| :---: | :---: |
+| ![Member Detail](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/member-detail.png) | ![Dark Mode](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-dark.png) |
+
+| Integrity Audit &amp; Multi-Drop Attribution | Quotas, 3-Tier Pricing &amp; Min Version Gate |
+| :---: | :---: |
+| ![Integrity Audit](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-audit.png) | ![Rules & Min Version Gate](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-rules.png) |
+
+</details>
 
 ---
 
@@ -59,8 +80,9 @@ npx skills add xy-tuoren/agy-family
 
 1. **Covers Both Desktop IDE & `agy` CLI**: Scans local `conversations/*.db` plus live `.db-wal` frames and context-compacted turns strictly read-only, syncing automatically after each turn via the `Stop` hook.
 2. **Auditable Zero-Privacy-Leak Guarantee**: Extracts **only numeric step metadata** (hour bucket, source, model, token counts, reference USD) and quota percentages. **Prompts, replies, file paths, code, session IDs, and Google credentials never leave your device.** Inspect the exact payload anytime via `agy-family audit`.
-3. **Same-Denominator Shared Weekly Pool & Fair-Use Guardrails**: Reconciles Google One AI Pro / AI Ultra 5h and weekly shared pools across master & verified members, evaluates each member clearly (`已用 80.7% / 限额 20%`, `超出 4.0×`), supports SHA-256 non-family account exclusion (`非家庭组号 · 免计`), device-switch fingerprint tags (`#xxxx` + `新设备`), monotonic high-water protection (`MAX()`), CSV export, and Webhook alerts (Feishu, DingTalk, WeCom, Telegram, Discord, custom HTTPS).
-4. **Free-Tier-Friendly Dual Self-Hosting**: Delta-bucket sync + batched D1 writes cut Cloudflare D1 writes by **98%+**, running cleanly on Cloudflare Free Tier or Docker/VPS SQLite.
+3. **Same-Denominator Shared Weekly Pool & Fair-Use Guardrails**: Reconciles Google One AI Pro / AI Ultra 5h and weekly shared pools across master & verified members, evaluates each member clearly (`估算 56.2% / 限额 20%`, `超出 2.8×`), supports SHA-256 non-family account exclusion (`非家庭组号 · 免计`), device-switch fingerprint tags (`#xxxx` + `新设备`), CSV export, and Webhook alerts (Feishu, DingTalk, WeCom, Telegram, Discord, custom HTTPS).
+4. **Multi-Layer Anti-Tamper & Suspect Attribution**: Server-side monotonic high-water locks (`MAX()`), anonymous per-conversation session odometer (`session.wipe` catches deleting individual big chats even if total steps grow), 14-day multi-drop time-slice intersection correlation (`dropCorrelation`), collaborative quota outlier rejection (`quota.outlier`), payload anomaly / downgrade detection, and an optional admin **minimum client version gate** (`426 Upgrade Required`).
+5. **Free-Tier-Friendly Dual Self-Hosting**: Delta-bucket sync + batched D1 writes cut Cloudflare D1 writes by **98%+**, running comfortably within Cloudflare Workers & D1 Free Tier (or Docker / Node.js SQLite).
 
 ---
 
@@ -156,6 +178,18 @@ npm test                 # Run unit, integration, and Cloudflare D1 adapter test
 HOST=127.0.0.1 npm run serve
 ```
 
-## License
+## Feedback, Acknowledgments &amp; License
 
-MIT
+- Found a bug or have a suggestion? Please [open an issue](https://github.com/xy-tuoren/agy-family/issues). If `agy-family` helps your family group, a ⭐ star is appreciated!
+- Thanks to the [LINUX DO](https://linux.do/) community for feedback, discussions, and support.
+- **License**: [MIT](./LICENSE) — 100% open source with zero closed-source components.
+
+## Star History
+
+<a href="https://www.star-history.com/#xy-tuoren/agy-family&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/agy-family&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/agy-family&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=xy-tuoren/agy-family&type=Date" />
+ </picture>
+</a>
