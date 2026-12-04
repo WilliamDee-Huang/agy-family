@@ -15,12 +15,15 @@ description: Deploy, manage, join, inspect, and troubleshoot agy-family — the 
 
 ### 1. Family Manager: Deploy & Invite (Cloudflare Free Tier, No `git clone`)
 
-1. Install CLI and run deploy — on first interactive run an `↑/↓` wizard lists detected local Antigravity emails (or lets you type another family manager email / skip joining) and completes Cloudflare Workers + D1 provisioning, manager join, live master quota binding, and passwordless browser launch automatically (for non-interactive/CI use, pass `--self --member "<OwnerName>" --email "<owner@gmail.com>"`):
-   ```sh
-   npm i -g agy-family
-   agy-family deploy
-   ```
-2. Generate a member invite (prints both an AI-chat paste prompt for non-technical members and a terminal one-liner; optional `--quota <pct>`):
+1. Ensure Node.js `>= 22.13.0` (`node -v`) and Cloudflare Wrangler login (`npx -y wrangler@4 whoami`; if unauthenticated, ask the user to sign in via `npx -y wrangler@4 login`).
+2. Install CLI and run deploy:
+   - **When running as an AI agent (non-interactive shell)**: ask the user for their display name and family manager Gmail (or check detected accounts first), then pass `--yes --self --member "<OwnerName>" --email "<owner@gmail.com>"` so deployment never blocks on an interactive `↑/↓` prompt:
+     ```sh
+     npm i -g agy-family
+     agy-family deploy --yes --self --member "<OwnerName>" --email "<owner@gmail.com>"
+     ```
+   - **When the user runs it directly in their terminal**: `agy-family deploy` launches an interactive `↑/↓` wizard listing local Antigravity emails and completes Cloudflare Workers + D1 provisioning, manager setup, live master quota binding, and passwordless browser launch automatically.
+3. Generate a member invite (prints both an AI-chat paste prompt for non-technical members and a terminal one-liner; optional `--quota <pct>`):
    ```sh
    agy-family invite "<MemberName>" --email "<member@gmail.com>" --quota 20
    ```
@@ -65,7 +68,8 @@ For browser 1-click Cloudflare deploy, Docker, VPS `serve`, or multi-group hosti
 | `Invalid or revoked member token` | Manager rotated invite token | Ask manager for fresh invite and re-run `agy-family join "..."` |
 | Admin browser session asks to re-unlock | `AGY_FAMILY_ADMIN_KEY` rotated or board upgraded to `>= v0.6.40` (key-bound `HttpOnly` sessions) | Run `agy-family open` to issue a fresh bound admin session cookie |
 | `非家庭组号 · 免计` (`mismatch`) | Active Google account differs from bound family email | Expected isolation — usage on personal/work account is excluded (and personal email hash is never sent); switch back to family email to resume |
-| Outdated client badge (`旧版`) | Older CLI missing latest sync/compaction/security fixes | Run `agy-family update` |
+| Outdated client badge (`旧版`) or HTTP `426` (`CLIENT_VERSION_TOO_OLD`) | Older CLI or below admin minimum version gate | Run `agy-family update` |
+| `session.wipe` or `掉额重合` in Audit | Individual active conversation deleted/shrank or repeated overlap with unattributed quota drops | Inspect Admin Console → Integrity Audit (`实时对账与责任人排查`) and verify member sync / active account |
 | Stale 5h/weekly quota | IDE-only user hasn't synced recently or 429 backoff | Run `agy-family sync --refresh-quota` |
 
 For detailed CLI flags, Docker/VPS setups, multi-group host commands, quota math, and deep diagnostics, see [REFERENCE.md](REFERENCE.md).
