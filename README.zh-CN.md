@@ -35,7 +35,9 @@
 
 只需安装一个零依赖 CLI，即可全平台（Windows / macOS / Linux，免 `git clone`）完成**云端部署、主号共享额度同步、成员接入、零密码打开网页看板**，同时覆盖 **Antigravity 桌面 IDE** 与 **`agy` CLI**。
 
-### 1. 家庭组管理员：一键免费部署（Cloudflare Workers + D1）
+### 1. 家庭组管理员：一键部署看板（两种方式任选）
+
+#### 方式一：Cloudflare Workers + D1 永久免费层（推荐 · 免服务器）
 
 ```sh
 npm i -g agy-family
@@ -44,11 +46,46 @@ agy-family deploy
 
 首次运行会自动弹出 **`↑/↓` 交互向导**：自动列出本机检测到的 Antigravity 账号（也可手动输入其他家庭组主号邮箱，或跳过不加入本机），一条龙完成 **创建免费 D1 与 Worker 部署 → 把自己加为管理员 → 绑定主号共享额度 → 免密打开看板**。
 
-添加成员并生成邀请（同时输出**发给成员直接粘进 Antigravity / AI 聊天框的一句话**，以及终端一行命令）：
+#### 方式二：Docker / VPS 自托管（预构建 `amd64/arm64` 多架构镜像 · 内置 SQLite）
+
+- **一行脚本部署**（推荐，自动通过 `umask 077` 生成随机管理员密钥、默认绑定 `127.0.0.1:8787` 并拉起 `ghcr.io/xy-tuoren/agy-family:latest`）：
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
+  ```
+- **Docker Compose 部署**（方便配合 `.env` 管理域名与反代参数）：
+  ```sh
+  git clone https://github.com/xy-tuoren/agy-family.git && cd agy-family
+  cp .env.example .env
+  # 在 .env 填入随机 AGY_FAMILY_ADMIN_KEY（可用 openssl rand -hex 32 生成）
+  # 反代部署时建议一并设置 PUBLIC_BASE_URL=https://family.example.com 与 TRUST_PROXY=1
+  docker compose up -d
+  ```
+- **直接 `docker run`**：
+  ```sh
+  export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
+  docker run -d --name agy-family --restart unless-stopped \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -p 127.0.0.1:8787:8787 \
+    -e AGY_FAMILY_ADMIN_KEY \
+    -e BOARD_TITLE="Antigravity 家庭组" \
+    -e PUBLIC_BASE_URL="https://family.example.com" \
+    -e TRUST_PROXY=1 \
+    -v agy_family_data:/data \
+    ghcr.io/xy-tuoren/agy-family:latest
+  ```
+
+> **反代、安全与升级说明**：
+> - 容器默认以最小权限（`cap_drop: ALL`、`no-new-privileges`）运行且仅绑定 `127.0.0.1:8787`。推荐前置 **Caddy / Nginx / Cloudflare Tunnel** 并在 `.env` 中设置 `TRUST_PROXY=1`（Cloudflare Tunnel 可设为 `TRUST_PROXY=cloudflare`）以准确识别真实 IP 和限流；仅在确认直接暴露公网端口时才设置 `BIND_HOST=0.0.0.0`。
+> - 部署完成后，可在自己电脑关联本地 CLI（用于发邀请和免密开看板）：`agy-family host link --url https://family.example.com --admin-key <AGY_FAMILY_ADMIN_KEY>`。
+> - 后续升级只需 `docker compose pull && docker compose up -d`，历史数据保存在 `agy_family_data` 卷（`/data/agy-family.db`）不会丢失。
+
+#### 生成成员邀请
 
 ```sh
 agy-family invite "Alice" --email "alice@gmail.com" --quota 20
 ```
+
+（同时输出**发给成员直接粘进 Antigravity / AI 聊天框的一句话**，以及终端一行命令。）
 
 ### 2. 家庭成员：一行加入，自动同步
 
@@ -103,32 +140,12 @@ agy-family host link --url https://你的看板.workers.dev --admin-key adm_...
 </details>
 
 <details>
-<summary><strong>方式 B：Docker / VPS 自托管（预构建多架构镜像 · 内置 SQLite）</strong></summary>
+<summary><strong>方式 B：Node.js 22 裸机直跑（免 Docker · 内置 SQLite）</strong></summary>
 
-一行脚本通过 `umask 077` 安全生成强随机密钥、默认绑定 `127.0.0.1:8787` 并以最小容器权限（`cap_drop: ALL`、`no-new-privileges`）启动 `ghcr.io/xy-tuoren/agy-family:latest`（支持 `amd64` / `arm64`）：
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
-```
-
-> 推荐前置 Caddy / Nginx / Cloudflare Tunnel 并在 `.env` 中开启 `TRUST_PROXY=1`（或 `TRUST_PROXY=cloudflare`）以准确识别真实 IP；仅在确认直连暴露端口时再设置 `BIND_HOST=0.0.0.0`。
-
-或直接 `docker run`：
+无需安装任何外部数据库，直接用 Node.js 22 内置 `node:sqlite` 启动：
 
 ```sh
-export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
-docker run -d --name agy-family --restart unless-stopped \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -p 127.0.0.1:8787:8787 \
-  -e AGY_FAMILY_ADMIN_KEY \
-  -e BOARD_TITLE="Antigravity 家庭组透明看板" \
-  -v agy_family_data:/data \
-  ghcr.io/xy-tuoren/agy-family:latest
-```
-
-也可直接用 Node.js 22 内置 SQLite 本地启动：
-
-```sh
+npm i -g agy-family
 agy-family serve --port 8787
 ```
 

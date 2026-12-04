@@ -35,7 +35,9 @@
 
 One zero-dependency CLI handles **hosting**, **live shared quota sync**, **passwordless board access**, and **member onboarding** across both **Antigravity Desktop IDE** and **`agy` CLI** (Windows / macOS / Linux, no `git clone`).
 
-### 1. Family Manager — Deploy & Invite (Cloudflare Free Tier)
+### 1. Family Manager — Deploy Your Board (Choose Cloudflare Free Tier or Docker)
+
+#### Option 1: Cloudflare Workers + D1 Free Tier (Recommended · Serverless)
 
 ```sh
 npm i -g agy-family
@@ -44,11 +46,46 @@ agy-family deploy
 
 On first run, the interactive `↑/↓` wizard automatically lists detected local Antigravity emails (or lets you type another family manager email / skip joining this machine), then completes **Cloudflare Workers + D1 provisioning → manager setup → live master quota binding → passwordless browser launch** in one flow.
 
-Create a member invite (prints both an **AI-chat paste prompt** for non-technical members and a terminal one-liner):
+#### Option 2: Docker / VPS Self-Hosting (Prebuilt `amd64/arm64` Image · Built-in SQLite)
+
+- **One-line installer** (recommended — generates a strong random admin key with `umask 077`, binds `127.0.0.1:8787` by default, and launches `ghcr.io/xy-tuoren/agy-family:latest`):
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
+  ```
+- **Docker Compose** (ideal with a custom domain & reverse proxy):
+  ```sh
+  git clone https://github.com/xy-tuoren/agy-family.git && cd agy-family
+  cp .env.example .env
+  # Set AGY_FAMILY_ADMIN_KEY (e.g. `openssl rand -hex 32`) in .env;
+  # behind a reverse proxy also set PUBLIC_BASE_URL=https://family.example.com and TRUST_PROXY=1
+  docker compose up -d
+  ```
+- **Direct `docker run`**:
+  ```sh
+  export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
+  docker run -d --name agy-family --restart unless-stopped \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -p 127.0.0.1:8787:8787 \
+    -e AGY_FAMILY_ADMIN_KEY \
+    -e BOARD_TITLE="Antigravity Family Board" \
+    -e PUBLIC_BASE_URL="https://family.example.com" \
+    -e TRUST_PROXY=1 \
+    -v agy_family_data:/data \
+    ghcr.io/xy-tuoren/agy-family:latest
+  ```
+
+> **Reverse Proxy, Security & Upgrades**:
+> - The container runs with minimal privileges (`cap_drop: ALL`, `no-new-privileges`) and binds `127.0.0.1:8787` by default. Put **Caddy / Nginx / Cloudflare Tunnel** in front and set `TRUST_PROXY=1` (or `TRUST_PROXY=cloudflare`) in `.env` so client IPs and rate limits see real addresses; set `BIND_HOST=0.0.0.0` only if intentionally exposing port `8787` directly.
+> - Link your self-hosted board to the local CLI for inviting members and passwordless browser login: `agy-family host link --url https://family.example.com --admin-key <AGY_FAMILY_ADMIN_KEY>`.
+> - Upgrade anytime with `docker compose pull && docker compose up -d` — all history persists in the `agy_family_data` volume (`/data/agy-family.db`).
+
+#### Invite Family Members
 
 ```sh
 agy-family invite "Alice" --email "alice@gmail.com" --quota 20
 ```
+
+(Prints both an **AI-chat paste prompt** for non-technical members and a terminal one-liner.)
 
 ### 2. Family Member — Join Once, Sync Automatically
 
@@ -104,32 +141,12 @@ agy-family host link --url https://your-board.workers.dev --admin-key adm_...
 </details>
 
 <details>
-<summary><strong>Option B: Docker / VPS Self-Hosting (Prebuilt Multi-Arch Image)</strong></summary>
+<summary><strong>Option B: Bare-Metal Node.js 22 (No Docker · Built-in SQLite)</strong></summary>
 
-One-line installer (generates strong `AGY_FAMILY_ADMIN_KEY`, writes `~/agy-family/.env` with `umask 077` / `0600`, binds `127.0.0.1:8787` by default with `cap_drop: ALL` and `no-new-privileges`, pulls `ghcr.io/xy-tuoren/agy-family:latest` for `amd64`/`arm64`):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
-```
-
-> Put Caddy/Nginx/Cloudflare Tunnel in front and set `TRUST_PROXY=1` (or `TRUST_PROXY=cloudflare`) in `.env` so client IPs and rate limits see real addresses; set `BIND_HOST=0.0.0.0` only if intentionally exposing port `8787` directly.
-
-Or run directly with `docker run`:
+Run directly with built-in Node.js `node:sqlite` (zero external database required):
 
 ```sh
-export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
-docker run -d --name agy-family --restart unless-stopped \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -p 127.0.0.1:8787:8787 \
-  -e AGY_FAMILY_ADMIN_KEY \
-  -e BOARD_TITLE="Antigravity Family Board" \
-  -v agy_family_data:/data \
-  ghcr.io/xy-tuoren/agy-family:latest
-```
-
-Or run directly with built-in Node.js SQLite (zero external DB):
-
-```sh
+npm i -g agy-family
 agy-family serve --port 8787
 ```
 
