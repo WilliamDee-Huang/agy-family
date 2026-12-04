@@ -1,205 +1,199 @@
 # agy-family
 
-**Zero-privacy-leak transparent usage dashboard & fair-use quota guardrail for Google One / Antigravity family groups.**
+**Antigravity / Google 家庭组透明用量看板：看清谁用了多少、是否超额，只传纯数值统计，不传隐私。**
 
 <p>
   <a href="https://www.npmjs.com/package/agy-family"><img alt="npm version" src="https://img.shields.io/npm/v/agy-family?style=flat-square&color=E85D04"></a>
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-0EA5E9?style=flat-square">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-10B981?style=flat-square">
-  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6366F1?style=flat-square"></a>
+  <a href="./LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6366F1?style=flat-square"></a>
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
-**English** · [简体中文](./README.zh-CN.md)
+**简体中文** · [English](./README.en.md)
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-![agy-family Transparent Family Usage Board Preview](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-preview.png)
+![Antigravity 家庭组透明看板预览](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-preview.png)
 
 <details>
-<summary><strong>More Screenshots (Member Detail · Dark Mode · Integrity Audit &amp; Rules)</strong></summary>
+<summary><strong>查看更多界面截图（成员详情 · 暗色模式 · 防篡改审计 · 规则与版本门禁）</strong></summary>
 
-| Member Detail Drawer (7d Trend &amp; Weekly Pool Breakdown) | Dark Mode &amp; 24h Rhythm |
+| 成员详情抽屉（本轮限额 · 7 天走势） | 暗色模式 &amp; 24 小时用量节律 |
 | :---: | :---: |
-| ![Member Detail](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/member-detail.png) | ![Dark Mode](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-dark.png) |
+| ![成员详情](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/member-detail.png) | ![暗色模式](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/dashboard-dark.png) |
 
-| Integrity Audit &amp; Multi-Drop Attribution | Quotas, 3-Tier Pricing &amp; Min Version Gate |
+| 防篡改审计与跨时段异常排查 | 配额规则 · 三级定价 · 最低版本门禁 |
 | :---: | :---: |
-| ![Integrity Audit](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-audit.png) | ![Rules & Min Version Gate](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-rules.png) |
+| ![防篡改审计](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-audit.png) | ![配额与规则](https://raw.githubusercontent.com/xy-tuoren/agy-family/main/assets/admin-rules.png) |
 
 </details>
 
 ---
 
-## Quick Start (30 Seconds · Node.js ≥ 22.13)
+## 核心特性
 
-One zero-dependency CLI handles **hosting**, **live shared quota sync**, **passwordless board access**, and **member onboarding** across both **Antigravity Desktop IDE** and **`agy` CLI** (Windows / macOS / Linux, no `git clone`).
+- **一眼看清每人用量**：同时覆盖 Antigravity 桌面端与 `agy` CLI，按共享周池换算每人占比、是否超额及 7 天走势。
+- **不传任何隐私**：只读本地统计数字（时间桶、模型、Token、参考金额），**绝不上传提示词、回复、代码或账号密码**，随时可用 `agy-family audit` 自查。
+- **切号免计 &amp; 防篡改**：切到非家庭组 Gmail 自动暂停上报；内置防删记录、跨时段异常排查、最低客户端版本门禁与群机器人超额提醒（飞书 / 钉钉 / 企微 / Telegram / Discord）。
+- **零成本自托管**：零依赖单包，支持 **Cloudflare Workers + D1 永久免费层**，也支持 **Docker / Node.js SQLite** 私有部署。
 
-### 1. Family Manager — Deploy Your Board (Choose Cloudflare Free Tier or Docker)
+---
 
-#### Option 1: Cloudflare Workers + D1 Free Tier (Recommended · Serverless)
+## 快速上手（需 Node.js ≥ 22.13）
+
+### 1. 管理员：部署看板（二选一）
+
+#### 方式一：Cloudflare 免费部署（推荐 · 免服务器）
 
 ```sh
 npm i -g agy-family
 agy-family deploy
 ```
 
-On first run, the interactive `↑/↓` wizard automatically lists detected local Antigravity emails (or lets you type another family manager email / skip joining this machine), then completes **Cloudflare Workers + D1 provisioning → manager setup → live master quota binding → passwordless browser launch** in one flow.
+按终端向导选择本机家庭组主号，即可自动完成 **创建 D1 与 Worker 部署 → 绑定共享额度 → 免密打开看板**。
 
-#### Option 2: Docker / VPS Self-Hosting (Prebuilt `amd64/arm64` Image · Built-in SQLite)
+#### 方式二：Docker / VPS 自托管（内置 SQLite）
 
-- **One-line installer** (recommended — generates a strong random admin key with `umask 077`, binds `127.0.0.1:8787` by default, and launches `ghcr.io/xy-tuoren/agy-family:latest`):
+- **一行脚本部署**（自动生成管理员密钥，默认仅监听 `127.0.0.1:8787`）：
   ```sh
   curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/docker-deploy.sh | bash
   ```
-- **Docker Compose** (ideal with a custom domain & reverse proxy):
+- **Docker Compose 部署**（适合配域名与反代）：
   ```sh
   git clone https://github.com/xy-tuoren/agy-family.git && cd agy-family
   cp .env.example .env
-  # Set AGY_FAMILY_ADMIN_KEY (e.g. `openssl rand -hex 32`) in .env;
-  # behind a reverse proxy also set PUBLIC_BASE_URL=https://family.example.com and TRUST_PROXY=1
+  # 在 .env 填写随机 AGY_FAMILY_ADMIN_KEY（可用 openssl rand -hex 32 生成）
+  # 前置 Caddy / Nginx / Cloudflare Tunnel 反代时，建议设置 PUBLIC_BASE_URL 与 TRUST_PROXY=1
   docker compose up -d
   ```
-- **Direct `docker run`**:
+- **关联本地 CLI**（用于发邀请和免密打开看板；升级只需 `docker compose pull && docker compose up -d`）：
   ```sh
-  export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
-  docker run -d --name agy-family --restart unless-stopped \
-    --cap-drop ALL --security-opt no-new-privileges \
-    -p 127.0.0.1:8787:8787 \
-    -e AGY_FAMILY_ADMIN_KEY \
-    -e BOARD_TITLE="Antigravity Family Board" \
-    -e PUBLIC_BASE_URL="https://family.example.com" \
-    -e TRUST_PROXY=1 \
-    -v agy_family_data:/data \
-    ghcr.io/xy-tuoren/agy-family:latest
+  agy-family host link --url https://family.example.com --admin-key <AGY_FAMILY_ADMIN_KEY>
   ```
 
-> **Reverse Proxy, Security & Upgrades**:
-> - The container runs with minimal privileges (`cap_drop: ALL`, `no-new-privileges`) and binds `127.0.0.1:8787` by default. Put **Caddy / Nginx / Cloudflare Tunnel** in front and set `TRUST_PROXY=1` (or `TRUST_PROXY=cloudflare`) in `.env` so client IPs and rate limits see real addresses; set `BIND_HOST=0.0.0.0` only if intentionally exposing port `8787` directly.
-> - Link your self-hosted board to the local CLI for inviting members and passwordless browser login: `agy-family host link --url https://family.example.com --admin-key <AGY_FAMILY_ADMIN_KEY>`.
-> - Upgrade anytime with `docker compose pull && docker compose up -d` — all history persists in the `agy_family_data` volume (`/data/agy-family.db`).
-
-#### Invite Family Members
+### 2. 管理员：邀请成员
 
 ```sh
 agy-family invite "Alice" --email "alice@gmail.com" --quota 20
 ```
 
-(Prints both an **AI-chat paste prompt** for non-technical members and a terminal one-liner.)
+会同时生成**发给成员直接粘进 AI 聊天框的话术**，以及终端一行加入命令。
 
-### 2. Family Member — Join Once, Sync Automatically
-
-Paste the one-line command from your family manager (or paste the AI prompt directly into Antigravity IDE):
+### 3. 成员：一行加入（之后自动同步）
 
 ```sh
 npm i -g agy-family
 agy-family join "agyfam://join?d=..."
 ```
 
-Then use zero-token `/family` slash commands directly inside **Antigravity IDE** or **`agy` CLI** (auto-registered via `~/.gemini/skills/family/SKILL.md` + `PreInvocation` hook; run `agy-family hook on` anytime to enable/refresh):
-- `/family` · `/family 7d` · `/family cycle` · `/family 30d` — view family leaderboard & personal quota progress (**0 tokens**)
-- `/family ls` · `/family open` (or terminal `agy-family open`) — list groups or passwordless browser dashboard login
-- `/family sync` · `/family audit` · `/family join` · `/family leave` — sync, inspect exact last uploaded JSON, or switch groups
-- `agy-family update` — upgrade CLI & refresh hooks in one command (`agy-family update --server` also upgrades your cloud board)
-- `agy-family uninstall` — remove hooks, `/family` skill, and member credentials (pass `--purge-hosts` to also delete saved host admin keys)
+加入后每轮对话自动同步，并可在 Antigravity IDE / `agy` CLI 中 **0 Token** 使用 `/family` 指令：
 
-### 3. AI Agent Skill (Let Your AI Deploy, Manage & Troubleshoot)
+- `/family`（支持 `7d` / `cycle` / `30d`）— 查看排行与个人额度进度
+- `/family open` — 免密打开网页看板
+- `/family audit` — 查看最近一次上报的原始 JSON（验证无隐私）
+- `/family sync` · `agy-family update` · `agy-family uninstall` — 手动同步 / 一键升级 / 彻底卸载
 
-Install the bundled standard Agent Skill ([`skills/agy-family/SKILL.md`](./skills/agy-family/SKILL.md)) into Antigravity, Claude Code, Codex, or Cursor:
+### 4. 让 AI 帮你部署与管理（Agent Skill）
+
+一行安装到 Antigravity / Claude Code / Codex / Cursor（[`skills/agy-family/SKILL.md`](./skills/agy-family/SKILL.md)）：
 
 ```sh
 npx skills add xy-tuoren/agy-family
 ```
 
----
-
-## Why `agy-family`?
-
-1. **Covers Both Desktop IDE & `agy` CLI**: Scans local `conversations/*.db` plus live `.db-wal` frames and context-compacted turns strictly read-only, syncing automatically after each turn via the `Stop` hook.
-2. **Auditable Zero-Privacy-Leak Guarantee**: Extracts **only numeric step metadata** (hour bucket, source, model, token counts, reference USD) and quota percentages. **Prompts, replies, file paths, code, session IDs, and Google credentials never leave your device.** Inspect the exact payload anytime via `agy-family audit`.
-3. **Same-Denominator Shared Weekly Pool & Fair-Use Guardrails**: Reconciles Google One AI Pro / AI Ultra 5h and weekly shared pools across master & verified members, evaluates each member clearly (`估算 56.2% / 限额 20%`, `超出 2.8×`), supports SHA-256 non-family account exclusion (`非家庭组号 · 免计`), device-switch fingerprint tags (`#xxxx` + `新设备`), CSV export, and Webhook alerts (Feishu, DingTalk, WeCom, Telegram, Discord, custom HTTPS).
-4. **Multi-Layer Anti-Tamper & Suspect Attribution**: Server-side monotonic high-water locks (`MAX()`), anonymous per-conversation session odometer (`session.wipe` catches deleting individual big chats even if total steps grow), 14-day multi-drop time-slice intersection correlation (`dropCorrelation`), collaborative quota outlier rejection (`quota.outlier`), payload anomaly / downgrade detection, and an optional admin **minimum client version gate** (`426 Upgrade Required`).
-5. **Free-Tier-Friendly Dual Self-Hosting**: Delta-bucket sync + batched D1 writes cut Cloudflare D1 writes by **98%+**, running comfortably within Cloudflare Workers & D1 Free Tier (or Docker / Node.js SQLite).
+装好后直接对 AI 说「帮我部署 agy-family 看板」或「帮我邀请新成员」即可。
 
 ---
 
-## More Deployment & Advanced Options
+## 更多选项与说明
 
 <details>
-<summary><strong>Option A: 1-Click Browser Deploy to Cloudflare (Zero CLI)</strong></summary>
+<summary><strong>更多部署方式（Cloudflare 网页按钮 · <code>docker run</code> · Node.js 裸机 · 免 npm 脚本）</strong></summary>
 
-Click the button below — Cloudflare forks the template, provisions a free D1 database, prompts for `AGY_FAMILY_ADMIN_KEY`, and deploys automatically:
+- **Cloudflare 网页一键部署**（零命令行）：点击下方按钮，按提示设置 `AGY_FAMILY_ADMIN_KEY` 即可上线，之后可用 `agy-family host link` 关联本地 CLI。
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
+  [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xy-tuoren/agy-family)
 
-Optionally link it to your local CLI afterwards:
-
-```sh
-agy-family host link --url https://your-board.workers.dev --admin-key adm_...
-```
-
-</details>
-
-<details>
-<summary><strong>Option B: Bare-Metal Node.js 22 (No Docker · Built-in SQLite)</strong></summary>
-
-Run directly with built-in Node.js `node:sqlite` (zero external database required):
-
-```sh
-npm i -g agy-family
-agy-family serve --port 8787
-```
-
-</details>
-
-<details>
-<summary><strong>Option C: Non-Interactive Deploy, Multi-Group Management & macOS/Linux Curl Installer</strong></summary>
-
-- **Non-interactive Cloudflare deploy** (for scripts/CI):
+- **直接 `docker run`**（前置反代设 `TRUST_PROXY=1` 或 `cloudflare`；仅确认直接暴露公网端口时才改 `BIND_HOST=0.0.0.0`）：
   ```sh
-  agy-family deploy --self --member "Owner" --email "master@gmail.com"
+  export AGY_FAMILY_ADMIN_KEY="$(openssl rand -hex 32)"
+  docker run -d --name agy-family --restart unless-stopped \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -p 127.0.0.1:8787:8787 \
+    -e AGY_FAMILY_ADMIN_KEY \
+    -e BOARD_TITLE="Antigravity 家庭组" \
+    -e PUBLIC_BASE_URL="https://family.example.com" \
+    -e TRUST_PROXY=1 \
+    -v agy_family_data:/data \
+    ghcr.io/xy-tuoren/agy-family:latest
   ```
-- **Multi-group management**:
+- **Node.js 22 裸机直跑**（免 Docker，使用内置 `node:sqlite`）：
   ```sh
-  agy-family ls                          # List all hosted & joined family groups
-  agy-family host show [--reveal-key]    # Show active hosted group (admin key redacted by default)
-  agy-family host use <group-name|index> # Switch active hosted group
-  agy-family open <group-name|index>     # Passwordless browser login
-  agy-family open --link                 # Print 5-minute single-use mobile link
-  agy-family master bind                 # Re-pick / bind master account with ↑/↓
+  npm i -g agy-family
+  agy-family serve --port 8787
   ```
-- **macOS / Linux curl installer** (without npm; enforces HTTPS TLS 1.2+, supports `AGY_FAMILY_VERSION=v0.6.40` and `AGY_FAMILY_SHA256=<hex>`):
+- **macOS / Linux 免 npm 脚本加入**（支持 `AGY_FAMILY_VERSION` 与 `AGY_FAMILY_SHA256` 校验）：
   ```sh
   curl -fsSL https://raw.githubusercontent.com/xy-tuoren/agy-family/main/scripts/install.sh | bash -s -- "agyfam://join?d=..."
   ```
 
 </details>
 
----
+<details>
+<summary><strong>多家庭组与进阶管理命令</strong></summary>
 
-## Repository Layout & Development
+```sh
+agy-family deploy --self --member "组长" --email "master@gmail.com" # 非交互部署
+agy-family ls                           # 查看全部托管/加入的家庭组
+agy-family host show [--reveal-key]     # 查看当前托管看板信息
+agy-family host use <组名或序号>         # 切换当前托管的家庭组
+agy-family open <组名或序号>             # 免密打开指定看板
+agy-family open --link                  # 生成 5 分钟单次手机临时链接
+agy-family master bind                  # 重新选择主号额度来源
+agy-family update --server              # 管理员同时升级本地 CLI 与云端看板
+```
+
+</details>
+
+<details>
+<summary><strong>隐私保护与防篡改原理</strong></summary>
+
+- **零隐私上报**：以只读方式解析本机 `conversations/*.db`（含 `.db-wal` 实时帧与压缩历史），只提取时间桶、模型、Token 与参考金额；Google 凭据仅在本机请求官方额度接口，绝不上传看板。
+- **切号自动免计**：成员邮箱仅做 SHA-256 哈希比对，切到非家庭组号时自动跳过上报（看板显示 `非家庭组号 · 免计`）。
+- **多层防篡改**：服务端按 `MAX()` 锁定单调高水位绝不少算；提供匿名会话级里程表（抓 `session.wipe` 删记录）、14 天跨时段掉额交集排查、协同额度离群拦截（`quota.outlier`）、设备指纹尾号 `#xxxx` 以及后台可配的最低客户端版本门禁（`426` 拒收旧版）。
+- **低写入省额度**：增量脏桶同步 + D1 批量写入将写入量压缩 98%+，满员 6 人家庭组可稳跑 Cloudflare 免费层。
+
+</details>
+
+<details>
+<summary><strong>项目结构与本地开发</strong></summary>
 
 ```text
 packages/
-├── core/          # Zero-dep read-only SQLite + protobuf usage parser, pricing, buckets, Cloud Code quota
-├── server-core/   # Shared Web-Standard Fetch API server + Dashboard UI + Admin Console + Webhooks
-├── worker/        # Cloudflare Workers + D1 adapter
-├── server-node/   # Zero-dep Node.js >=22.13 built-in node:sqlite server
-└── cli/           # Unified zero-dep CLI (deploy, update, invite, join, sync, status, audit, open, serve)
+├── core/          # 零依赖只读 SQLite+Protobuf 解析、定价、小时桶聚合、额度读取
+├── server-core/   # 共享服务端（API + 明/暗中英看板 + 管理后台 + Webhook）
+├── worker/        # Cloudflare Workers + D1 适配层
+├── server-node/   # Node.js >=22.13 内置 SQLite 服务端
+└── cli/           # 统一零依赖 CLI
 skills/
-└── agy-family/    # Standard Agent Skill (SKILL.md + REFERENCE.md)
+└── agy-family/    # 标准 Agent Skill（SKILL.md + REFERENCE.md）
 ```
 
 ```sh
-npm test                 # Run unit, integration, and Cloudflare D1 adapter tests
+npm test                 # 运行全部单元、集成与 D1 适配测试
 HOST=127.0.0.1 npm run serve
 ```
 
-## Feedback, Acknowledgments &amp; License
+</details>
 
-- Found a bug or have a suggestion? Please [open an issue](https://github.com/xy-tuoren/agy-family/issues). If `agy-family` helps your family group, a ⭐ star is appreciated!
-- Thanks to the [LINUX DO](https://linux.do/) community for feedback, discussions, and support.
-- **License**: [MIT](./LICENSE) — 100% open source with zero closed-source components.
+---
+
+## 反馈、鸣谢与开源协议
+
+- 遇到问题或有建议欢迎[提 Issue](https://github.com/xy-tuoren/agy-family/issues)，如果对你的家庭组有帮助欢迎点个 ⭐ Star！
+- 感谢 [LINUX DO](https://linux.do/) 社区各位佬友的反馈、交流与支持。
+- 采用 [MIT](./LICENSE) 协议完全开源。
 
 ## Star History
 
