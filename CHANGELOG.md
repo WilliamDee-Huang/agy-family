@@ -2,6 +2,27 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.46] - 2026-12-04
+
+### Added
+- **Single-member active-window drop-rate calibration (`packages/server-core/src/solo-rate.mjs`, `packages/server-core/src/index.mjs`, `packages/server-core/src/stats.mjs`, `packages/server-core/src/ui.mjs`, `packages/worker/migrations/0013_solo_rate_audit.sql`)**:
+  - Tracks clean solo-active quota drop windows (strictly 1 active member reporting new pool usage while all peers are online/verified-idle, supporting gradual 1%–2% accumulation to `>= 3%` and 5-minute retroactive invalidation on late concurrent syncs).
+  - Compares each member's rolling 30-day median `$/1%` and `tokens/1%` per pool against peer medians to surface Day-1 proportional under-reporting (e.g. `0.6×` modified clients) while protecting legitimate high cache-hit workloads.
+  - Emits `rate.underreport` integrity events & deduped webhooks and surfaces per-member solo-rate badges and summary metrics directly in Admin Console -> Audit.
+
+## [0.6.45] - 2026-12-04
+
+### Added
+- **Advanced anti-tamper guardrails (`packages/server-core/src/`, `packages/core/src/`, `packages/worker/migrations/0012_advanced_anti_tamper.sql`)**:
+  - Added 14-day multi-drop time-slice intersection correlation (`quota_drop_snapshots` + `掉额重合 X/Y (Z%)` badges in Admin Audit).
+  - Added anonymous per-conversation session odometer (`sessionWatermarks` via 12-hex SHA-256 of `deviceId|source:filename`) to detect individual conversation deletion (`session.wipe`) even when total steps grow.
+  - Added admin-configurable minimum client version gate (`settings.minClientVersion`, HTTP `426 CLIENT_VERSION_TOO_OLD`, `version.blocked` audit logging).
+
+## [0.6.44] - 2026-12-04
+
+### Improved
+- **Provisional quota progress & coverage hygiene (`packages/server-core/src/stats.mjs`, `packages/server-core/src/usage-coverage.mjs`, `packages/server-core/src/ui.mjs`)**: Kept provisional per-member progress bars visible whenever pool usage exists while withholding over-quota push alerts until devices catch up; prevented `mismatch` syncs and retired devices from stalling family coverage.
+
 ## [0.6.43] - 2026-12-03
 
 ### Added & Improved

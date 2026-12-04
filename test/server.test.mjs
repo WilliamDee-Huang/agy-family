@@ -3421,3 +3421,195 @@ test('advanced anti-tamper v0.6.45: multi-drop time-slice correlation, anonymous
 
   db.close();
 });
+
+test('solo-window drop-rate calibration: catches Day-1 0.6x proportional scaling with zero false positives', async () => {
+  const { evaluateSoloRateSamples } = await import('../packages/server-core/src/solo-rate.mjs');
+  const { sha256Hex } = await import('../packages/server-core/src/crypto.mjs');
+
+  // 1. Pure evaluator: high cache-hit user (low $/1% but HIGH tokens/1%) must NOT be falsely flagged
+  const cacheEval = evaluateSoloRateSamples([
+    { pool: 'thirdParty', member_id: 'm1', drop_pct: 5, delta_usd: 10, delta_tokens: 2_500_000, usd_per_pct: 2.0, tokens_per_pct: 500_000, detected_at: 1000 },
+    { pool: 'thirdParty', member_id: 'm1', drop_pct: 5, delta_usd: 10, delta_tokens: 2_500_000, usd_per_pct: 2.0, tokens_per_pct: 500_000, detected_at: 2000 },
+    { pool: 'thirdParty', member_id: 'm1', drop_pct: 5, delta_usd: 10, delta_tokens: 2_500_000, usd_per_pct: 2.0, tokens_per_pct: 500_000, detected_at: 3000 },
+    // Heavy cache user: 0.65x USD/1% but 1.40x tokens/1%
+    { pool: 'thirdParty', member_id: 'm_cache', drop_pct: 5, delta_usd: 6.5, delta_tokens: 3_500_000, usd_per_pct: 1.3, tokens_per_pct: 700_000, detected_at: 4000 },
+    { pool: 'thirdParty', member_id: 'm_cache', drop_pct: 5, delta_usd: 6.5, delta_tokens: 3_500_000, usd_per_pct: 1.3, tokens_per_pct: 700_000, detected_at: 5000 },
+    { pool: 'thirdParty', member_id: 'm_cache', drop_pct: 5, delta_usd: 6.5, delta_tokens: 3_500_000, usd_per_pct: 1.3, tokens_per_pct: 700_000, detected_at: 6000 },
+  ]);
+  assert.equal(cacheEval.byMemberId.get('m_cache').flagged, false, 'High cache-hit user with high tokens/1% must not be falsely flagged');
+
+  // 2. End-to-end HTTP flow: Alice & Carol honest ($2/1%), Bob Day-1 0.6x cheater ($1.20/1%)
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 4, 8, 0, 0);
+  const resetWkIso = new Date(now + 6 * 86_400_000).toISOString();
+  const app = createApp({
+    db,
+    adminKey: 'solo-rate-admin',
+    publicBaseUrl: 'https://solo.example.com',
+    nowFn: () => now,
+  });
+  const adminHeaders = { 'X-Admin-Key': 'solo-rate-admin' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://solo.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const alice = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Alice', role: 'manager', email: 'alice@gmail.com' } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob', role: 'member', email: 'bob@gmail.com' } })).json();
+  const carol = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Carol', role: 'member', email: 'carol@gmail.com' } })).json();
+  const aliceHash = await sha256Hex('alice@gmail.com');
+  const bobHash = await sha256Hex('bob@gmail.com');
+  const carolHash = await sha256Hex('carol@gmail.com');
+
+  // Track per-hour bucket totals so each sync stays strictly monotonic per hour (Claude Opus 5.5 = $4 / 1M input)
+  // $10 = 2,500,000 inputTokens (honest for -5% drop -> $2.00/1%)
+  // $6  = 1,500,000 inputTokens (0.6x cheater for -5% drop -> $1.20/1%)
+  const hourBuckets = new Map();
+  let remPct = 100;
+
+  const syncMember = async (who, { addTokens = 0, addSteps = 0, quotaPct = null, mismatch = false } = {}) => {
+    const map = {
+      alice: { token: alice.token, hash: aliceHash, dev: 'dev_a' },
+      bob: { token: bob.token, hash: bobHash, dev: 'dev_b' },
+      carol: { token: carol.token, hash: carolHash, dev: 'dev_c' },
+    }[who];
+    const hourMs = Math.floor(now / 3_600_000) * 3_600_000;
+    const buckets = [];
+    if (addTokens > 0 && !mismatch) {
+      const k = `${who}|${hourMs}`;
+      const prev = hourBuckets.get(k) || { tokens: 0, steps: 0 };
+      prev.tokens += addTokens;
+      prev.steps += addSteps;
+      hourBuckets.set(k, prev);
+      buckets.push({ hourMs, source: 'cli', model: 'Claude Opus 5.5', inputTokens: prev.tokens, outputTokens: 0, steps: prev.steps });
+    }
+    const body = {
+      deviceId: map.dev,
+      client: { kind: 'cli', version: '0.6.45' },
+      account: mismatch ? { status: 'mismatch' } : { emailHash: map.hash },
+      buckets,
+    };
+    if (quotaPct !== null) {
+      body.subscriptionQuota = {
+        emailHash: map.hash,
+        observedAt: now,
+        buckets: { '3p-weekly': { remainingFraction: quotaPct / 100, resetTime: resetWkIso } },
+      };
+    }
+    const r = await req('/api/sync', { method: 'POST', headers: { Authorization: `Bearer ${map.token}` }, body });
+    assert.equal(r.status, 200);
+  };
+
+  // Establish initial 100% baseline with all 3 members online
+  await syncMember('alice', { quotaPct: 100 });
+  await syncMember('bob');
+  await syncMember('carol');
+
+  // Helper to run a clean solo window for `who`
+  const runSoloDrop = async (who, drop, addTokens, addSteps) => {
+    now += 20 * 60_000;
+    for (const other of ['alice', 'bob', 'carol']) {
+      if (other !== who) await syncMember(other); // online idle heartbeat
+    }
+    now += 2 * 60_000;
+    remPct -= drop;
+    await syncMember(who, { addTokens, addSteps, quotaPct: remPct });
+  };
+
+  // 2 honest solo drops by Alice ($10 per -5% = $2.00/1%)
+  await runSoloDrop('alice', 5, 2_500_000, 10);
+  await runSoloDrop('alice', 5, 2_500_000, 10);
+
+  // 2 honest solo drops by Carol ($10 per -5% = $2.00/1%)
+  await runSoloDrop('carol', 5, 2_500_000, 10);
+  await runSoloDrop('carol', 5, 2_500_000, 10);
+
+  // 2 solo drops by Bob at 0.6x ($6 per -5% = $1.20/1%)
+  await runSoloDrop('bob', 5, 1_500_000, 6);
+  await runSoloDrop('bob', 5, 1_500_000, 6);
+
+  // 3rd solo drop by Bob accumulated gradually: -1% -> -1% -> -3% (total -5%, $6 = $1.20/1%)
+  now += 20 * 60_000;
+  await syncMember('alice');
+  await syncMember('carol');
+  now += 2 * 60_000;
+  remPct -= 1;
+  await syncMember('bob', { addTokens: 300_000, addSteps: 1, quotaPct: remPct }); // -1% (<3%, accumulates)
+  now += 5 * 60_000;
+  remPct -= 1;
+  await syncMember('bob', { addTokens: 300_000, addSteps: 1, quotaPct: remPct }); // -2% (<3%, accumulates)
+  now += 5 * 60_000;
+  remPct -= 3;
+  await syncMember('bob', { addTokens: 900_000, addSteps: 4, quotaPct: remPct }); // -5% (>=3%, flushes sample!)
+
+  const ov1 = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ov1.auditDiagnostics.soloRateAudit.totalSamples, 7, 'Must record 2 Alice + 2 Carol + 3 Bob solo samples');
+  assert.equal(ov1.auditDiagnostics.soloRateAudit.flaggedCount, 1, 'Exactly Bob must be flagged');
+  const bobDiag = ov1.auditDiagnostics.members.find((m) => m.id === bob.member.id);
+  const aliceDiag = ov1.auditDiagnostics.members.find((m) => m.id === alice.member.id);
+  const carolDiag = ov1.auditDiagnostics.members.find((m) => m.id === carol.member.id);
+  assert.equal(bobDiag.soloRate.flagged, true, 'Bob 0.6x cheater must be flagged');
+  assert.equal(bobDiag.soloRate.samples, 3);
+  assert.equal(bobDiag.soloRate.ratio, 0.6);
+  assert.equal(bobDiag.soloRate.tokensRatio, 0.6);
+  assert.equal(aliceDiag.soloRate.flagged, false, 'Honest Alice must not be flagged');
+  assert.equal(carolDiag.soloRate.flagged, false, 'Honest Carol must not be flagged');
+  assert.equal(ov1.auditDiagnostics.members[0].id, bob.member.id, 'Flagged 0.6x cheater Bob must rank #1');
+  assert.ok(
+    (ov1.integrityEvents || []).some((e) => e.kind === 'rate.underreport' && e.member_id === bob.member.id),
+    'Must emit rate.underreport integrity event for Bob',
+  );
+
+  // 3. Negative controls: mixed window, mismatch peer, and late-arriving overlap must NOT pollute samples
+  // 3a. Mixed multi-member window (Alice + Carol both report) -> count stays 7
+  now += 20 * 60_000;
+  await syncMember('bob');
+  await syncMember('carol', { addTokens: 1_000_000, addSteps: 4 });
+  now += 2 * 60_000;
+  remPct -= 5;
+  await syncMember('alice', { addTokens: 1_000_000, addSteps: 4, quotaPct: remPct });
+  let samplesNow = (await db.get('SELECT COUNT(*) AS c FROM quota_solo_samples')).c;
+  assert.equal(samplesNow, 7, 'Mixed multi-member window must not record a solo sample');
+
+  // 3b. Mismatch peer window (Carol claims mismatch) -> count stays 7
+  now += 20 * 60_000;
+  await syncMember('bob');
+  await syncMember('carol', { mismatch: true });
+  now += 2 * 60_000;
+  remPct -= 5;
+  await syncMember('alice', { addTokens: 2_500_000, addSteps: 10, quotaPct: remPct });
+  samplesNow = (await db.get('SELECT COUNT(*) AS c FROM quota_solo_samples')).c;
+  assert.equal(samplesNow, 7, 'Window with a mismatch peer must not record a solo sample');
+
+  // 3b2. Offline peer window (Carol stops syncing for > 2h) -> count stays 7
+  now += 2 * 3_600_000;
+  await syncMember('bob');
+  now += 2 * 60_000;
+  remPct -= 5;
+  await syncMember('alice', { addTokens: 2_500_000, addSteps: 10, quotaPct: remPct });
+  samplesNow = (await db.get('SELECT COUNT(*) AS c FROM quota_solo_samples')).c;
+  assert.equal(samplesNow, 7, 'Window with an offline peer must not record a solo sample');
+
+  // 3c. Late-arriving concurrent member invalidates unconfirmed solo sample within 5 min
+  now += 20 * 60_000;
+  await syncMember('bob');
+  await syncMember('carol'); // both online BEFORE drop
+  now += 3 * 60_000;
+  remPct -= 5;
+  await syncMember('alice', { addTokens: 1_500_000, addSteps: 6, quotaPct: remPct }); // provisionally recorded (8)
+  assert.equal((await db.get('SELECT COUNT(*) AS c FROM quota_solo_samples')).c, 8);
+  now += 2 * 60_000; // 2 min later Carol uploads concurrent usage from that same drop window
+  await syncMember('carol', { addTokens: 1_000_000, addSteps: 4 });
+  assert.equal((await db.get('SELECT COUNT(*) AS c FROM quota_solo_samples')).c, 7, 'Late concurrent sync must invalidate contaminated solo sample');
+
+  // 4. UI renders rate.underreport label and soloRateAudit summary
+  const html = renderDashboardHtml({ boardTitle: 'Solo Rate Audit' });
+  assert.ok(html.includes("'rate.underreport'"));
+  assert.ok(html.includes('soloRateAudit'));
+
+  db.close();
+});

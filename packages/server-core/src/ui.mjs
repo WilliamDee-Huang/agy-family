@@ -2772,7 +2772,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.45 · 点击查看更新方式">v0.6.45</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.46 · 点击查看更新方式">v0.6.46</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -2977,7 +2977,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <span class="foot-right mono">
       <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <span id="footerVersion">agy-family v0.6.45 · MIT</span>
+      <span id="footerVersion">agy-family v0.6.46 · MIT</span>
     </span>
   </footer>
 </main>
@@ -3012,7 +3012,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.45</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.46</div>
       </div>
     </aside>
 
@@ -3194,7 +3194,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
               </div>
               <div class="field">
                 <label data-i18n="minClientVerLbl">最低客户端版本门禁（留空不限制 · 防降级绕过检测）</label>
-                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.45（低于该版本的同步将被拒收并提示升级）" />
+                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.46（低于该版本的同步将被拒收并提示升级）" />
               </div>
             </div>
           </details>
@@ -3625,12 +3625,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.45');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.46');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.45';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.46';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3647,7 +3647,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.45').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.46').replace(/^v/i, '').trim();
   const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4227,6 +4227,14 @@ function describeIntegrityEvent(ev) {
       titleEn: 'Blocked by minimum version gate',
       fallbackZh: '该设备使用的客户端版本低于家庭组管理员设定的最低版本要求，同步已被拒绝。',
       fallbackEn: 'Sync rejected because the client version is below the admin-configured minimum version gate.',
+    },
+    'rate.underreport': {
+      tagZh: '换算率偏低',
+      tagEn: 'Low solo rate',
+      titleZh: '单人活跃掉额换算率显著低于同组基准',
+      titleEn: 'Solo-window usage rate significantly below peers',
+      fallbackZh: '系统仅统计「仅该成员有新增上报、其他成员在线且无新增」的干净单人窗口，其每掉 1% 对应上报的金额与 Token 均明显低于同组其他成员均值，疑似存在按比例缩水上报。',
+      fallbackEn: 'Across clean solo-active quota drop windows (peers online & idle), this member reported far less USD and tokens per 1% pool drop than peers.',
     },
   };
   const info = catalog[kind] || {
@@ -5812,6 +5820,23 @@ async function loadAdmin() {
             '</span>' +
           '</div>'
         : '';
+      const soloAudit = diag.soloRateAudit || null;
+      const soloPoolParts = [];
+      if (soloAudit?.pools?.gemini?.samples) {
+        soloPoolParts.push('Gemini $' + Number(soloAudit.pools.gemini.medianUsdPerPct || 0).toFixed(2) + '/1%');
+      }
+      if (soloAudit?.pools?.thirdParty?.samples) {
+        soloPoolParts.push('Claude $' + Number(soloAudit.pools.thirdParty.medianUsdPerPct || 0).toFixed(2) + '/1%');
+      }
+      const soloHtml = soloAudit && soloAudit.totalSamples > 0
+        ? '<div class="audit-pool-row" style="margin-top:4px">' +
+            '<span class="audit-pool-chip mono' + (soloAudit.flaggedCount > 0 ? ' is-gap' : '') + '">' +
+              esc(lang === 'zh'
+                ? '近 ' + soloAudit.windowDays + ' 天单人掉额换算样本：共 ' + soloAudit.totalSamples + ' 次' + (soloPoolParts.length ? '（' + soloPoolParts.join(' · ') + '）' : '')
+                : soloAudit.windowDays + 'd solo-rate baseline: ' + soloAudit.totalSamples + ' sample(s)' + (soloPoolParts.length ? ' (' + soloPoolParts.join(' · ') + ')' : '')) +
+            '</span>' +
+          '</div>'
+        : '';
       const memHtml = (diag.members || []).length
         ? '<div class="audit-member-grid">' + diag.members.map((m) => {
             const isSuspect = m.riskScore > 0;
@@ -5826,12 +5851,21 @@ async function loadAdmin() {
                     : 'During 14d drops: mismatch ' + (m.dropBreakdown?.mismatch || 0) + ', ghost ' + (m.dropBreakdown?.ghost || 0) + ', offline ' + (m.dropBreakdown?.offline || 0)) +
                 '">' + esc((lang === 'zh' ? '掉额重合 ' : 'Overlap ') + m.dropHits + '/' + m.dropTotal + ' (' + m.dropCorrelationPct + '%)') + '</span>'
               : '';
+            const sr = m.soloRate || null;
+            const soloPill = sr && sr.samples >= 2 && sr.peerUsdPerPct > 0
+              ? '<span class="ntag ' + (sr.flagged ? (sr.severity === 'high' ? 'ntag-over' : 'ntag-warn') : 'ntag-good') + ' mono" title="' +
+                  esc(lang === 'zh'
+                    ? (sr.pool === 'gemini' ? 'Gemini 池' : 'Claude 池') + '单人掉额换算：中位 $' + Number(sr.usdPerPct).toFixed(2) + '/1% vs 同组基准 $' + Number(sr.peerUsdPerPct).toFixed(2) + '/1%（' + sr.samples + ' 次样本，累计 -' + sr.dropPctTotal + '%）'
+                    : (sr.pool === 'gemini' ? 'Gemini' : 'Claude') + ' solo rate: $' + Number(sr.usdPerPct).toFixed(2) + '/1% vs peer $' + Number(sr.peerUsdPerPct).toFixed(2) + '/1% (' + sr.samples + ' samples, -' + sr.dropPctTotal + '%)') +
+                '">' + esc((sr.flagged ? (lang === 'zh' ? '换算偏低 ' : 'Low rate ') : (lang === 'zh' ? '单人 ' : 'Solo ')) + '$' + Number(sr.usdPerPct).toFixed(2) + '/1% (' + Number(sr.ratio || 0).toFixed(2) + '× · ' + sr.samples + (lang === 'zh' ? '次)' : ')')) + '</span>'
+              : '';
             return '<div class="audit-member-row' + (isSuspect ? ' is-suspect' : '') + '">' +
               '<div style="min-width:0;flex:1">' +
                 '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
                   '<strong style="color:var(--ink)">' + esc(m.name) + '</strong>' +
                   '<span class="ntag ' + badgeCls + '">' + esc(badgeTxt) + '</span>' +
                   corrPill +
+                  soloPill +
                   '<span class="mono" style="font-size:10.5px;color:var(--muted)">' + esc(metaTxt) + '</span>' +
                 '</div>' +
                 '<div style="font-size:11px;color:var(--body);margin-top:2px">' + esc(reasonTxt) + '</div>' +
@@ -5848,6 +5882,7 @@ async function loadAdmin() {
           '</div>' +
           poolHtml +
           corrHtml +
+          soloHtml +
           memHtml +
         '</div>';
     }

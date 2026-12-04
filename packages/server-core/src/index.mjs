@@ -7,6 +7,16 @@ import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mj
 import { estimateUsageUsd, isKnownModelRate } from '../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { randomId, randomToken, sha256Hex, timingSafeEqualStr } from './crypto.mjs';
+import {
+  evaluateSoloRateSamples,
+  SOLO_MAX_BASELINE_AGE_MS,
+  SOLO_MAX_DROP_PCT,
+  SOLO_MIN_DROP_PCT,
+  SOLO_OTHER_MAX_STALE_MS,
+  SOLO_OTHER_PRE_GRACE_MS,
+  SOLO_OVERLAP_INVALIDATE_MS,
+  SOLO_RATE_WINDOW_DAYS,
+} from './solo-rate.mjs';
 import { acceptedCoverage, deviceCoverageSql, recordPoolChanges } from './usage-coverage.mjs';
 import { ensureSchema, MAX_FAMILY_MEMBERS } from './schema.mjs';
 import {
@@ -33,7 +43,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.45';
+export const SERVER_VERSION = '0.6.46';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -533,6 +543,249 @@ async function reportQuotaChange({ db, board, prevMasterQuota, settings, now, fe
   }
   if (!alerted) {
     await maybeDetectUnattributedQuotaDrop({ db, prevMasterQuota, nextMasterQuota: board.masterSubscriptionQuota, settings, now, fetchFn });
+  }
+  await maybeRecordSoloQuotaSamples({
+    db,
+    nextMasterQuota: board.masterSubscriptionQuota,
+    settings,
+    now,
+    fetchFn,
+  });
+}
+
+function fmtCompactTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)}K`;
+  return String(Math.round(v));
+}
+
+async function invalidateOverlappingSoloSamples(db, { memberId, prevLastSeenAt, pools, now }) {
+  if (!memberId || !Array.isArray(pools) || !pools.length) return;
+  const cutoff = now - SOLO_OVERLAP_INVALIDATE_MS;
+  const prevSeen = Number(prevLastSeenAt) || 0;
+  try {
+    for (const poolKey of pools) {
+      await db.run(
+        'DELETE FROM quota_solo_samples WHERE pool = ? AND member_id != ? AND detected_at >= ? AND window_end_at > ?',
+        [poolKey, memberId, cutoff, prevSeen],
+      );
+    }
+  } catch {
+    // Ignore when migration 0013 has not yet been applied.
+  }
+}
+
+async function maybeRecordSoloQuotaSamples({ db, nextMasterQuota, settings, now, fetchFn }) {
+  if (!nextMasterQuota?.configured) return;
+  if (nextMasterQuota.source === 'manual') return;
+
+  const HOUR_MS = 3_600_000;
+  const DAY_MS = 24 * HOUR_MS;
+
+  let baselineRows = [];
+  try {
+    baselineRows = (await db.all('SELECT pool, remaining_pct, reset_at, observed_at, member_totals_json FROM quota_solo_baselines')) || [];
+  } catch {
+    // Migration 0013 not applied yet on an older database.
+    return;
+  }
+  const baselineMap = new Map(baselineRows.map((r) => [r.pool, r]));
+
+  const activeMembers =
+    (await db.all('SELECT id, name, role, last_seen_at, expected_email_hash, last_account_status FROM members WHERE active = 1')) || [];
+  const activeIdSet = new Set(activeMembers.map((m) => m.id));
+
+  const pools = [
+    { key: 'gemini', winKey: 'gemini-weekly', labelZh: 'Gemini 周池', next: nextMasterQuota.gemini },
+    { key: 'thirdParty', winKey: '3p-weekly', labelZh: 'Claude 周池', next: nextMasterQuota.thirdParty },
+  ];
+
+  for (const p of pools) {
+    const nextPctRaw = p.next?.weeklyPct;
+    if (nextPctRaw === null || nextPctRaw === undefined) continue;
+    const nextPct = Number(nextPctRaw);
+    if (!Number.isFinite(nextPct)) continue;
+    const nextResetAt = p.next?.weeklyResetAt ? Number(p.next.weeklyResetAt) : null;
+    const nextObs = Number(nextMasterQuota.windowObservedAt?.[p.winKey] || nextMasterQuota.observedAt || nextMasterQuota.updatedAt || now);
+    const cycleStartMs = Math.floor(((nextResetAt || nextObs) - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
+
+    const cycleRows =
+      (await db.all(
+        'SELECT member_id, model, input_tokens, output_tokens, cache_read_tokens, steps, est_usd FROM usage_buckets WHERE bucket_hour_ms >= ? AND bucket_hour_ms <= ?',
+        [cycleStartMs, now + HOUR_MS],
+      )) || [];
+    const curTotals = {};
+    for (const r of cycleRows) {
+      if (!activeIdSet.has(r.member_id)) continue;
+      if (classifyQuotaPoolForModel(normalizeModelName(r.model)) !== p.key) continue;
+      const usd = computeBucketUsdServer(r, settings);
+      const tok =
+        Math.max(0, Number(r.input_tokens) || 0) +
+        Math.max(0, Number(r.output_tokens) || 0) +
+        Math.max(0, Number(r.cache_read_tokens) || 0);
+      const st = Math.max(0, Number(r.steps) || 0);
+      if (!curTotals[r.member_id]) curTotals[r.member_id] = { usd: 0, tokens: 0, steps: 0 };
+      curTotals[r.member_id].usd = roundUsd(curTotals[r.member_id].usd + usd);
+      curTotals[r.member_id].tokens += tok;
+      curTotals[r.member_id].steps += st;
+    }
+
+    const saveBaseline = async () => {
+      await db.run(
+        `INSERT INTO quota_solo_baselines (pool, remaining_pct, reset_at, observed_at, member_totals_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(pool) DO UPDATE SET
+           remaining_pct = excluded.remaining_pct,
+           reset_at = excluded.reset_at,
+           observed_at = excluded.observed_at,
+           member_totals_json = excluded.member_totals_json,
+           updated_at = excluded.updated_at`,
+        [p.key, nextPct, nextResetAt, nextObs, JSON.stringify(curTotals), now],
+      );
+    };
+
+    const base = baselineMap.get(p.key);
+    if (!base) {
+      await saveBaseline();
+      continue;
+    }
+
+    const basePct = Number(base.remaining_pct);
+    const baseReset = base.reset_at ? Number(base.reset_at) : null;
+    const baseObs = Number(base.observed_at) || 0;
+    const sameCycle =
+      (baseReset && nextResetAt && Math.abs(baseReset - nextResetAt) <= 15 * 60_000) ||
+      (basePct >= 99.5 && !baseReset && nextResetAt && nextResetAt > now) ||
+      (!baseReset && !nextResetAt && nextObs >= baseObs && nextObs - baseObs < 7 * DAY_MS);
+
+    if (!sameCycle || nextPct > basePct + 0.5) {
+      await saveBaseline();
+      continue;
+    }
+
+    const dropPct = Math.round((basePct - nextPct) * 10) / 10;
+    if (dropPct <= 0) continue;
+
+    let prevTotals = {};
+    try {
+      prevTotals = JSON.parse(base.member_totals_json || '{}') || {};
+    } catch {
+      prevTotals = {};
+    }
+
+    const deltas = activeMembers.map((m) => {
+      const cur = curTotals[m.id] || { usd: 0, tokens: 0, steps: 0 };
+      const prev = prevTotals[m.id] || { usd: 0, tokens: 0, steps: 0 };
+      return {
+        member: m,
+        deltaUsd: roundUsd(Math.max(0, (Number(cur.usd) || 0) - (Number(prev.usd) || 0))),
+        deltaTokens: Math.max(0, (Number(cur.tokens) || 0) - (Number(prev.tokens) || 0)),
+        deltaSteps: Math.max(0, (Number(cur.steps) || 0) - (Number(prev.steps) || 0)),
+      };
+    });
+    const activeReporters = deltas.filter((d) => d.deltaUsd >= 0.05 || d.deltaTokens >= 1000);
+
+    if (dropPct < SOLO_MIN_DROP_PCT) {
+      // Allow small 1%–2% single-member drops to accumulate until >=3%; reset immediately if mixed or stale.
+      if (activeReporters.length >= 2 || nextObs - baseObs > SOLO_MAX_BASELINE_AGE_MS) {
+        await saveBaseline();
+      }
+      continue;
+    }
+
+    // Meaningful drop (>= 3%): qualify as a clean solo window if strictly 1 member reported new usage
+    // and every other active member was online & not mismatch during the window.
+    if (dropPct <= SOLO_MAX_DROP_PCT && nextObs > baseObs && activeMembers.length >= 2 && activeReporters.length === 1) {
+      const solo = activeReporters[0];
+      const others = activeMembers.filter((m) => m.id !== solo.member.id);
+      const allOthersIdle = others.every((o) => {
+        const isMismatch = Boolean(o.expected_email_hash && o.last_account_status === 'mismatch');
+        if (isMismatch) return false;
+        const seen = Number(o.last_seen_at) || 0;
+        if (!seen) return false;
+        return seen >= baseObs - SOLO_OTHER_PRE_GRACE_MS && nextObs - seen <= SOLO_OTHER_MAX_STALE_MS;
+      });
+
+      if (allOthersIdle && solo.deltaUsd >= 0.05) {
+        const usdPerPct = Math.round((solo.deltaUsd / dropPct) * 1000) / 1000;
+        const tokensPerPct = Math.round(solo.deltaTokens / dropPct);
+        await db.run(
+          `INSERT INTO quota_solo_samples
+            (id, pool, member_id, member_name, drop_pct, delta_usd, delta_tokens, usd_per_pct, tokens_per_pct, window_start_at, window_end_at, detected_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            randomId('solo'),
+            p.key,
+            solo.member.id,
+            solo.member.name,
+            dropPct,
+            solo.deltaUsd,
+            solo.deltaTokens,
+            usdPerPct,
+            tokensPerPct,
+            baseObs,
+            nextObs,
+            now,
+          ],
+        );
+        await db.run('DELETE FROM quota_solo_samples WHERE detected_at < ?', [now - SOLO_RATE_WINDOW_DAYS * DAY_MS]);
+
+        // Evaluate solo-rate peer baseline immediately and emit deduped alert when member is flagged
+        const poolSamples =
+          (await db.all(
+            'SELECT pool, member_id, member_name, drop_pct, delta_usd, delta_tokens, usd_per_pct, tokens_per_pct, detected_at FROM quota_solo_samples WHERE pool = ? AND detected_at >= ? ORDER BY detected_at DESC LIMIT 200',
+            [p.key, now - SOLO_RATE_WINDOW_DAYS * DAY_MS],
+          )) || [];
+        const evalRes = evaluateSoloRateSamples(poolSamples, { windowDays: SOLO_RATE_WINDOW_DAYS });
+        const rec = evalRes.byPoolMember.get(`${p.key}|${solo.member.id}`);
+        if (rec?.flagged) {
+          const recentEv = await db.get(
+            `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'rate.underreport' AND detected_at >= ? LIMIT 1`,
+            [solo.member.id, `pool:${p.key}`, now - DAY_MS],
+          );
+          const pctOfPeer = Math.round(rec.ratio * 100);
+          const summary = `${solo.member.name} 在 ${p.labelZh} 近 ${SOLO_RATE_WINDOW_DAYS} 天的 ${rec.samples} 次单人活跃掉额（累计 -${rec.dropPctTotal}%）中，中位换算仅 $${rec.usdPerPct.toFixed(2)}/1%（约 ${fmtCompactTokens(rec.tokensPerPct)} tok/1%），仅为同组其他成员基准（$${rec.peerUsdPerPct.toFixed(2)}/1%）的 ${pctOfPeer}%（${rec.ratio.toFixed(2)}×），疑似存在按比例缩水上报。`;
+          if (!recentEv) {
+            await db.run(
+              'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              [
+                randomId('int'),
+                solo.member.id,
+                solo.member.name,
+                `pool:${p.key}`,
+                'rate.underreport',
+                rec.severity || 'warn',
+                summary.slice(0, 400),
+                now,
+              ],
+            );
+          }
+          await sendDedupedAlert({
+            db,
+            alertKey: `integrity:solo-rate:${solo.member.id}:${p.key}:${Math.floor(now / DAY_MS)}`,
+            kind: 'integrity.rate_underreport',
+            title: `[${settings.boardTitle}] 检测到单人掉额换算率显著偏低`,
+            message: summary,
+            settings,
+            payload: {
+              pool: p.key,
+              memberId: solo.member.id,
+              memberName: solo.member.name,
+              samples: rec.samples,
+              usdPerPct: rec.usdPerPct,
+              peerUsdPerPct: rec.peerUsdPerPct,
+              ratio: rec.ratio,
+              tokensRatio: rec.tokensRatio,
+            },
+            now,
+            fetchFn,
+          });
+        }
+      }
+    }
+
+    await saveBaseline();
   }
 }
 
@@ -1967,6 +2220,8 @@ export function createApp({
 
         const writeStmts = [];
         const rollbackFindings = [];
+        const increasedPools = new Set();
+        const prevMemberLastSeenAt = Number(member.last_seen_at) || 0;
 
         // Check existing buckets for monotonic rollback attempts (1 SELECT covering the sync range)
         if (normalizedBuckets.length > 0) {
@@ -1981,6 +2236,14 @@ export function createApp({
 
           for (const nb of normalizedBuckets) {
             const ex = existingMap.get(`${nb.normalizedHour}|${nb.source}|${nb.model}`);
+            const prevTok = ex
+              ? Number(ex.input_tokens || 0) + Number(ex.output_tokens || 0) + Number(ex.cache_read_tokens || 0)
+              : 0;
+            const curTok = nb.inputTokens + nb.outputTokens + nb.cacheReadTokens;
+            if (curTok >= prevTok + 1000 || nb.estUsd >= (ex ? Number(ex.est_usd || 0) : 0) + 0.05) {
+              const pk = classifyQuotaPoolForModel(normalizeModelName(nb.model));
+              if (pk) increasedPools.add(pk);
+            }
             if (ex) {
               const stepDrop = nb.steps < Number(ex.steps || 0);
               const inDrop = nb.inputTokens < Number(ex.input_tokens || 0);
@@ -2361,6 +2624,15 @@ export function createApp({
         const prevMasterQuota = masterQuotaUpdated ? await loadMasterSubscriptionQuota(db, now) : null;
         await runBatchedWrites(db, writeStmts);
         const accepted = normalizedBuckets.length;
+
+        if (!masterQuotaUpdated && accountStatus !== 'mismatch' && increasedPools.size > 0) {
+          await invalidateOverlappingSoloSamples(db, {
+            memberId: member.id,
+            prevLastSeenAt: prevMemberLastSeenAt,
+            pools: [...increasedPools],
+            now,
+          });
+        }
 
         if (masterQuotaUpdated) {
           const { masterSubscriptionQuota, outliers } = await loadAllSubscriptionQuotas(db, now);
@@ -2880,6 +3152,11 @@ export function createApp({
               { sql: 'DELETE FROM integrity_events WHERE member_id = ?', params: [id] },
               { sql: 'DELETE FROM members WHERE id = ?', params: [id] },
             ]);
+            try {
+              await db.run('DELETE FROM quota_solo_samples WHERE member_id = ?', [id]);
+            } catch {
+              // Ignore when table not yet created.
+            }
             return adminJsonRes({ ok: true, deleted: id });
           }
         }
@@ -2922,7 +3199,7 @@ export function createApp({
             } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
               body.minClientVersion = rawMin;
             } else {
-              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.45 or empty).' }, 400);
+              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.46 or empty).' }, 400);
             }
           }
           const stmts = [];
@@ -3000,6 +3277,11 @@ export function createApp({
 
         if (request.method === 'DELETE' && path === '/api/admin/master-quota') {
           await runBatchedWrites(db, [{ sql: 'DELETE FROM subscription_quotas' }, { sql: 'DELETE FROM quota_pool_changes' }]);
+          try {
+            await db.run('DELETE FROM quota_solo_baselines');
+          } catch {
+            // Ignore when table not yet created.
+          }
           const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now);
           return adminJsonRes({ ok: true, masterSubscriptionQuota });
         }
@@ -3065,6 +3347,12 @@ export function createApp({
           await db.run('DELETE FROM integrity_events');
           try {
             await db.run('DELETE FROM quota_drop_snapshots');
+          } catch {
+            // Ignore when table not yet created.
+          }
+          try {
+            await db.run('DELETE FROM quota_solo_samples');
+            await db.run('DELETE FROM quota_solo_baselines');
           } catch {
             // Ignore when table not yet created.
           }

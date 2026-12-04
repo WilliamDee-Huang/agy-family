@@ -16,6 +16,7 @@ import {
 import { normalizeModelName } from '../../core/src/protobuf.mjs';
 import { clampSyncIntervalSeconds } from '../../core/src/sync-interval-policy.mjs';
 import { DEFAULT_SETTINGS, MAX_FAMILY_MEMBERS } from './schema.mjs';
+import { evaluateSoloRateSamples, SOLO_RATE_WINDOW_DAYS } from './solo-rate.mjs';
 import { assessQuotaWindows, deviceCoverageSql } from './usage-coverage.mjs';
 import { sendDedupedAlert } from './webhooks.mjs';
 
@@ -2673,6 +2674,19 @@ export async function buildAdminAuditDiagnostics(
   }
   const totalDropSnapshots = dropSnapRows.length;
 
+  // Single-member active-window drop-rate calibration over the past 30 days (catches Day-1 proportional scaling like x0.6).
+  let soloSampleRows = [];
+  try {
+    soloSampleRows =
+      (await db.all(
+        'SELECT pool, member_id, member_name, drop_pct, delta_usd, delta_tokens, usd_per_pct, tokens_per_pct, detected_at FROM quota_solo_samples WHERE detected_at >= ? ORDER BY detected_at DESC LIMIT 200',
+        [now - SOLO_RATE_WINDOW_DAYS * DAY_MS],
+      )) || [];
+  } catch {
+    soloSampleRows = [];
+  }
+  const soloRateEval = evaluateSoloRateSamples(soloSampleRows, { windowDays: SOLO_RATE_WINDOW_DAYS });
+
   const memberAudit = activeMembers.map((m) => {
     const st = memberStats.get(m.id) || { geminiUsd: 0, thirdPartyUsd: 0, totalUsd: 0, steps: 0, tokens: 0 };
     const lastSeen = Number(m.last_seen_at) || 0;
@@ -2685,6 +2699,7 @@ export async function buildAdminAuditDiagnostics(
     const cycleUsd = roundUsd(st.geminiUsd + st.thirdPartyUsd);
     const dCorr = dropCorrByMember.get(m.id) || { hits: 0, total: 0, mismatch: 0, ghost: 0, offline: 0, reported: 0 };
     const dropCorrelationPct = dCorr.total > 0 ? Math.round((dCorr.hits / dCorr.total) * 100) : 0;
+    const soloRate = soloRateEval.byMemberId.get(m.id) || null;
 
     let status = 'ok';
     let riskScore = flags7d * 30;
@@ -2744,6 +2759,22 @@ export async function buildAdminAuditDiagnostics(
       reasonEn = reasonEn ? `${reasonEn}; ${corrNoteEn}` : corrNoteEn;
     }
 
+    // Boost suspect ranking when single-member window $/1% rate is systematically far below peer baseline (e.g. x0.6).
+    if (soloRate?.flagged) {
+      riskScore += soloRate.severity === 'high' ? 60 : 45;
+      if (status === 'ok') {
+        status = soloRate.severity === 'high' ? 'alert' : 'ghost';
+        statusLabelZh = `换算偏低 (${soloRate.ratio.toFixed(2)}×)`;
+        statusLabelEn = `Low solo rate (${soloRate.ratio.toFixed(2)}x)`;
+      }
+      const poolLblZh = soloRate.pool === 'gemini' ? 'Gemini 池' : 'Claude 池';
+      const poolLblEn = soloRate.pool === 'gemini' ? 'Gemini pool' : 'Claude pool';
+      const rateNoteZh = `${poolLblZh} ${soloRate.samples} 次单人掉额换算仅 $${soloRate.usdPerPct.toFixed(2)}/1%（基准 $${soloRate.peerUsdPerPct.toFixed(2)}/1%，${soloRate.ratio.toFixed(2)}×）`;
+      const rateNoteEn = `${poolLblEn} ${soloRate.samples} solo drops at $${soloRate.usdPerPct.toFixed(2)}/1% vs peer $${soloRate.peerUsdPerPct.toFixed(2)}/1% (${soloRate.ratio.toFixed(2)}x)`;
+      reasonZh = reasonZh ? `${reasonZh}；${rateNoteZh}` : rateNoteZh;
+      reasonEn = reasonEn ? `${reasonEn}; ${rateNoteEn}` : rateNoteEn;
+    }
+
     return {
       id: m.id,
       name: m.name,
@@ -2769,6 +2800,20 @@ export async function buildAdminAuditDiagnostics(
         offline: dCorr.offline,
         reported: dCorr.reported,
       },
+      soloRate: soloRate
+        ? {
+            pool: soloRate.pool,
+            samples: soloRate.samples,
+            dropPctTotal: soloRate.dropPctTotal,
+            usdPerPct: soloRate.usdPerPct,
+            tokensPerPct: soloRate.tokensPerPct,
+            peerUsdPerPct: soloRate.peerUsdPerPct,
+            ratio: soloRate.ratio,
+            tokensRatio: soloRate.tokensRatio,
+            flagged: soloRate.flagged,
+            severity: soloRate.severity,
+          }
+        : null,
     };
   });
 
@@ -2783,6 +2828,12 @@ export async function buildAdminAuditDiagnostics(
       windowDays: 14,
       totalSnapshots: totalDropSnapshots,
       recentSnapshots,
+    },
+    soloRateAudit: {
+      windowDays: SOLO_RATE_WINDOW_DAYS,
+      totalSamples: soloRateEval.totalSamples,
+      flaggedCount: soloRateEval.flaggedCount,
+      pools: soloRateEval.pools,
     },
   };
 }

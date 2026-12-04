@@ -167,7 +167,7 @@ agy-family update --server              # Upgrade both local CLI & cloud board
 
 - **Zero-Privacy Upload**: Reads local `conversations/*.db` (including live `.db-wal` frames and compacted turns) strictly read-only, extracting only hour buckets, models, tokens, and reference USD. Google credentials stay on-device solely to query official quota endpoints.
 - **Auto-Skip Non-Family Accounts**: Compares member emails via SHA-256 hash only; skips reporting automatically when switched to another account.
-- **Multi-Layer Anti-Tamper**: Server-side `MAX()` monotonic high-water locks prevent undercounting; anonymous per-conversation session odometer (`session.wipe`), 14-day multi-drop time-slice correlation, collaborative quota outlier rejection (`quota.outlier`), anonymized device fingerprint `#xxxx`, and admin-configurable minimum client version gate (`426 Upgrade Required`).
+- **Multi-Layer Anti-Tamper**: Server-side `MAX()` monotonic high-water locks prevent undercounting; anonymous per-conversation session odometer (`session.wipe`), 14-day multi-drop time-slice correlation, **solo-window drop-rate peer calibration** (`rate.underreport` to surface proportional under-reporting), collaborative quota outlier rejection (`quota.outlier`), anonymized device fingerprint `#xxxx`, and admin-configurable minimum client version gate (`426 Upgrade Required`).
 - **Free-Tier Friendly**: Delta-bucket sync + batched D1 writes cut D1 writes by 98%+, keeping a full 6-member group well inside Cloudflare's free tier.
 
 </details>
