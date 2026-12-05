@@ -87,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.48',
+  clientVersion = '0.6.49',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -210,7 +210,7 @@ export async function buildSyncPayload({
     deviceId: effectiveDeviceId,
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.48').slice(0, 24),
+      version: String(clientVersion || '0.6.49').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -266,7 +266,14 @@ async function postSyncBatch(endpoint, token, payload, fetchFn, timeoutMs) {
       json = null;
     }
     if (!res.ok) {
-      throw new Error(json?.error || `Sync failed (HTTP ${res.status}): ${text.slice(0, 200)}`);
+      const err = new Error(json?.error || `Sync failed (HTTP ${res.status}): ${text.slice(0, 200)}`);
+      err.status = res.status;
+      if (json && typeof json === 'object') {
+        if (typeof json.code === 'string') err.code = json.code;
+        if (typeof json.minClientVersion === 'string') err.minClientVersion = json.minClientVersion;
+        if (typeof json.serverVersion === 'string') err.serverVersion = json.serverVersion;
+      }
+      throw err;
     }
     if (json?.ok !== true || !Number.isInteger(json.acceptedBuckets) || json.acceptedBuckets < 0 || json.acceptedBuckets > payload.buckets.length) {
       throw new Error('Invalid sync acknowledgement from board.');

@@ -29,10 +29,17 @@ import { readHostsRegistry, resolveHostEntry, savedBoardCredentials } from './ho
 import { formatPendingWindow } from '../../core/src/quota-display.mjs';
 import { cancelPendingSync, wakePendingSync, withClientSyncLock } from './pending-sync.mjs';
 import { assertCurrentClient, clientConfigDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from './client-state.mjs';
+import {
+  checkPreInvocationVersionReminder,
+  formatInlineVersionNotice,
+  isVersionBlockedError,
+  recordVersionBlockResult,
+} from './version-notice.mjs';
 
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
+export const HOOK_CLIENT_VERSION = '0.6.49';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
 
@@ -433,6 +440,15 @@ function formatStatusMarkdown(board, cfg) {
   if (link) {
     lines.push('', `🔗 看板地址：${link}`);
   }
+  const verNotice = formatInlineVersionNotice({
+    localVersion: HOOK_CLIENT_VERSION,
+    serverVersion: board?.serverVersion || '',
+    minClientVersion: cfg?._lastRes?.minClientVersion || '',
+    blockedByMinVersion: Boolean(cfg?._lastRes?.blockedByMinVersion),
+  });
+  if (verNotice) {
+    lines.push('', verNotice);
+  }
   lines.push('', '`命令：/family [today|7d|cycle|30d] · /family ls · /family open · /family sync · /family audit`');
   return lines.join('\n');
 }
@@ -464,26 +480,44 @@ export async function handlePreInvocation(
 
   const cmd = parseFamilySlashCommand(payload.lastUserInput);
 
-  // Normal prompt (not a bare /family slash command): optionally inject a non-blocking gentle quota/cap reminder.
+  // Normal prompt (not a bare /family slash command): optionally inject a non-blocking gentle quota/cap or version reminder.
   if (!cmd) {
     const cfg = readJsonSafe(cfgPath);
     const lastRes = readJsonSafe(lastResPath);
+    if (!cfg?.url || !lastRes) return {};
+
+    const tryVersionReminder = () => {
+      const verNotice = checkPreInvocationVersionReminder({
+        localVersion: HOOK_CLIENT_VERSION,
+        lastRes,
+        home,
+        now,
+      });
+      return verNotice ? buildGentleReminderResponse(verNotice) : {};
+    };
+
     let member = lastRes?.member;
     const isQuotaOver = member?.quotaStatus === 'over';
     const isLegacyCapOver = !member?.quotaStatus && member?.capStatus === 'over';
-    if (!cfg?.url || !member || (!isQuotaOver && !isLegacyCapOver)) return {};
+    if (!member || (!isQuotaOver && !isLegacyCapOver)) {
+      return tryVersionReminder();
+    }
     const prevRem = readJsonSafe(reminderPath);
     if (prevRem && now - Number(prevRem.sentAt || 0) < OVER_CAP_REMINDER_COOLDOWN_MS) {
-      return {};
+      return tryVersionReminder();
     }
     if (member.quotaMode === 'subscription') {
       // Another device can put the family back into reconciliation since our last sync.
       try {
         const fresh = await fetchBoardSummary({ ...cfg, period: 'today', fetchFn, timeoutMs: 1500 });
         const current = fresh.members?.find((m) => m.id === member.id);
-        if (fresh.summary?.quotaMode !== 'subscription' || current?.quotaStatus !== 'over') return {};
+        if (fresh.summary?.quotaMode !== 'subscription' || current?.quotaStatus !== 'over') {
+          return tryVersionReminder();
+        }
         member = { ...member, ...current };
-      } catch { return {}; }
+      } catch {
+        return tryVersionReminder();
+      }
     }
     writeJsonAtomic(reminderPath, { sentAt: now }, 0o600);
     const link = boardLinkFromConfig(cfg);
@@ -703,9 +737,15 @@ export async function handlePreInvocation(
         ? await syncRunner({ cfg, fullSync: cmd.fullSync, home })
         : await runHeadlessSync({ cfg, fullSync: cmd.fullSync, home, fetchFn });
       const m = res?.member || {};
+      const verNotice = formatInlineVersionNotice({
+        localVersion: HOOK_CLIENT_VERSION,
+        serverVersion: res?.serverVersion || '',
+        minClientVersion: res?.minClientVersion || '',
+      });
+      const verSuffix = verNotice ? `\n\n${verNotice}` : '';
       if (res?.pausedByAccountMismatch || m.accountStatus === 'mismatch') {
         return buildZeroTokenMarkdownResponse(
-          `⏸ **已切换至非家庭组 Google 账号**：本轮对话增量已自动排除免计，不会计入家庭组看板（切回家庭组绑定账号后自动恢复同步）。`,
+          `⏸ **已切换至非家庭组 Google 账号**：本轮对话增量已自动排除免计，不会计入家庭组看板（切回家庭组绑定账号后自动恢复同步）。${verSuffix}`,
         );
       }
       const acctSuffix = m.accountStatus === 'verified' ? ' · `✓ 家庭组号`' : '';
@@ -714,9 +754,18 @@ export async function handlePreInvocation(
           ? `本轮周限额估算已用 \`${numSafe(m.quotaUsedPct)}%\`（占总池 \`${numSafe(m.poolUsedPct)}%\` / 分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
           : `今日占比 \`${numSafe(m.sharePct)}%\`（分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
       return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}`,
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}${verSuffix}`,
       );
     } catch (err) {
+      if (isVersionBlockedError(err)) {
+        const notice = formatInlineVersionNotice({
+          localVersion: HOOK_CLIENT_VERSION,
+          serverVersion: err?.serverVersion || '',
+          minClientVersion: err?.minClientVersion || '',
+          blockedByMinVersion: true,
+        });
+        if (notice) return buildZeroTokenMarkdownResponse(notice);
+      }
       return buildZeroTokenMarkdownResponse(`❌ 同步失败：${err?.message || err}`);
     }
   }
@@ -731,7 +780,8 @@ export async function handlePreInvocation(
       adminKey: effectiveAdminKey,
       fetchFn,
     });
-    return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, cfg));
+    const lastRes = readJsonSafe(lastResPath);
+    return buildZeroTokenMarkdownResponse(formatStatusMarkdown(board, { ...cfg, _lastRes: lastRes }));
   } catch (err) {
     return buildZeroTokenMarkdownResponse(`❌ 无法拉取家庭组看板（${cfg.url}）：${err?.message || err}`);
   }
@@ -758,7 +808,7 @@ async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn
   const { payload, scan, nextSyncedHashes, nextAccountLedger } = await buildSyncPayload({
     deviceId,
     clientKind: 'cli',
-    clientVersion: '0.6.48',
+    clientVersion: HOOK_CLIENT_VERSION,
     home,
     fileCache: cache,
     syncedHashes: prevHashes,
@@ -779,7 +829,15 @@ async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn
   }
   writeJsonAtomic(lastPayloadPath, payload, 0o600);
 
-  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn, assertCurrent: () => assertCurrentClient(cfg, home) });
+  let res;
+  try {
+    res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn, assertCurrent: () => assertCurrentClient(cfg, home) });
+  } catch (err) {
+    if (isVersionBlockedError(err)) {
+      recordVersionBlockResult({ home, err });
+    }
+    throw err;
+  }
   assertCurrentClient(cfg, home);
   writeJsonAtomic(lastResPath, res, 0o600);
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });

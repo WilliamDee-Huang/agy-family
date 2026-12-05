@@ -43,7 +43,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.48';
+export const SERVER_VERSION = '0.6.49';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -2112,6 +2112,7 @@ export function createApp({
               error: `Client version ${incomingClientVer || 'unknown'} is below the family minimum (v${minClientVer}). Run: agy-family update`,
               code: 'CLIENT_VERSION_TOO_OLD',
               minClientVersion: minClientVer,
+              serverVersion: SERVER_VERSION,
               clientVersion: incomingClientVer || null,
             },
             426,
@@ -2818,6 +2819,8 @@ export function createApp({
           usageThroughAt,
           syncMode: body.syncMode === 'delta' ? 'delta' : 'full',
           syncedAt: now,
+          serverVersion: SERVER_VERSION,
+          minClientVersion: minClientVer,
           boardUrl: inferPublicOrigin(request, publicBaseUrl),
           member: {
             id: member.id,
@@ -3215,7 +3218,7 @@ export function createApp({
             } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
               body.minClientVersion = rawMin;
             } else {
-              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.48 or empty).' }, 400);
+              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.49 or empty).' }, 400);
             }
           }
           const stmts = [];

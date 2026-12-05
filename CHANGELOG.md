@@ -2,6 +2,14 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.49] - 2026-12-05
+
+### Added
+- **Zero-extra-request client version-lag reminders (`packages/cli/src/version-notice.mjs`, `packages/cli/src/hook.mjs`, `packages/cli/bin/agy-family.mjs`, `packages/server-core/src/index.mjs`, `packages/core/src/sync.mjs`)**:
+  - `POST /api/sync` now returns `serverVersion` and `minClientVersion` on both `200` and `426` responses with zero extra DB or network requests.
+  - Added strict `X.Y.Z` semver validation and tiered cooldown reminders in Antigravity IDE / `agy` CLI `PreInvocation` hooks (**24h** for normal lag, immediate escalation + **2h** cooldown when blocked by the admin minimum-version gate `426`, automatically silent once upgraded).
+  - Added upgrade hints to `/family`, `/family sync`, and terminal `agy-family sync` / `status` / `open` commands.
+
 ## [0.6.48] - 2026-12-04
 
 ### Improved

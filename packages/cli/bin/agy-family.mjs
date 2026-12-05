@@ -53,6 +53,7 @@ import {
 import { cancelPendingSync, drainPendingSync, wakePendingSync, withClientSyncLock } from '../src/pending-sync.mjs';
 import { formatPendingWindow } from '../../core/src/quota-display.mjs';
 import { assertCurrentClient, clientConfigDir as configBaseDir, joinFamilyBoard, pushClientSync, readJsonSafe, writeJsonAtomic } from '../src/client-state.mjs';
+import { formatCliVersionNotice, isVersionBlockedError, recordVersionBlockResult } from '../src/version-notice.mjs';
 import { startNodeServer } from '../../server-node/src/server.mjs';
 import {
   handlePreInvocation,
@@ -83,7 +84,7 @@ import {
   promptText,
 } from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.48';
+const CLI_VERSION = '0.6.49';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -453,7 +454,15 @@ async function uploadUsage({
     writePrivateJson(accountLedgerPath(home), nextAccountLedger);
   }
   writePrivateJson(lastPayloadPath(home), payload);
-  const res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, assertCurrent: checkSession });
+  let res;
+  try {
+    res = await pushClientSync({ cfg, payload, nextSyncedHashes, home, assertCurrent: checkSession });
+  } catch (err) {
+    if (isVersionBlockedError(err)) {
+      recordVersionBlockResult({ home, err });
+    }
+    throw err;
+  }
   checkSession();
   writePrivateJson(lastResultPath(home), res);
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
@@ -490,10 +499,16 @@ async function uploadUsage({
 
   if (!quiet) {
     const m = res.member || {};
+    const verNotice = formatCliVersionNotice({
+      localVersion: CLI_VERSION,
+      serverVersion: res.serverVersion || '',
+      minClientVersion: res.minClientVersion || '',
+    });
     if (res.pausedByAccountMismatch || m.accountStatus === 'mismatch') {
       console.log(
         `⏸ Paused sync as "${m.name || cfg.memberName || 'member'}": active Google account does not match your bound family email (non-family usage excluded).`,
       );
+      if (verNotice) console.warn(verNotice);
       return res;
     }
     const acctNote = m.accountStatus === 'verified' ? ' [✓ family account]' : '';
@@ -517,6 +532,7 @@ async function uploadUsage({
           : `! Usage share (${m.sharePct ?? 0}%) is approaching/exceeding allocated family quota (${m.quotaPct ?? 100}%).`;
       console.warn(msg);
     }
+    if (verNotice) console.warn(verNotice);
   }
   return res;
 }
@@ -1245,6 +1261,14 @@ async function main() {
     openUrlInSystemBrowser(res.enterUrl);
     console.log(`✓ Opened family board in browser (${roleLabel}, one-time ticket valid ${res.expiresInSec}s)`);
     console.log(`  Board URL : ${targetUrl}`);
+    const lastResOpen = readJsonSafe(lastResultPath());
+    const openVerNotice = formatCliVersionNotice({
+      localVersion: CLI_VERSION,
+      serverVersion: lastResOpen?.serverVersion || '',
+      minClientVersion: lastResOpen?.minClientVersion || '',
+      blockedByMinVersion: Boolean(lastResOpen?.blockedByMinVersion),
+    });
+    if (openVerNotice) console.warn(openVerNotice);
     return;
   }
 
@@ -1318,6 +1342,14 @@ async function main() {
         console.log(`    ${sanitizeCliText(dev.tag, 12)} · usage synced through ${dev.usageThroughAt ? new Date(dev.usageThroughAt).toLocaleString() : 'unknown'}`);
       }
     }
+    const lastResStatus = readJsonSafe(lastResultPath());
+    const statusVerNotice = formatCliVersionNotice({
+      localVersion: CLI_VERSION,
+      serverVersion: board.serverVersion || lastResStatus?.serverVersion || '',
+      minClientVersion: lastResStatus?.minClientVersion || '',
+      blockedByMinVersion: Boolean(lastResStatus?.blockedByMinVersion),
+    });
+    if (statusVerNotice) console.warn(`\n${statusVerNotice}`);
     return;
   }
 
@@ -1331,6 +1363,7 @@ async function main() {
       'last-result.json',
       'last-payload.json',
       'last-reminder.json',
+      'last-version-reminder.json',
     ]) {
       rmSync(join(cfgDir, f), { force: true });
     }

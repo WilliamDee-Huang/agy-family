@@ -83,7 +83,7 @@ export async function joinFamilyBoard(rawInvite, { home = homedir(), now = Date.
   };
   if (!sameMember || previousBinding !== identity.expectedEmailHash) {
     cancelPendingSync(home);
-    for (const file of ['sync-schedule.json', 'account-ledger.json', 'synced-hashes.json', 'last-payload.json', 'last-result.json', 'last-reminder.json']) {
+    for (const file of ['sync-schedule.json', 'account-ledger.json', 'synced-hashes.json', 'last-payload.json', 'last-result.json', 'last-reminder.json', 'last-version-reminder.json']) {
       rmSync(join(dir, file), { force: true });
     }
   }
