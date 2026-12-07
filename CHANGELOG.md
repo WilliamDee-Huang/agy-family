@@ -2,6 +2,15 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.51] - 2026-12-07
+
+### Added
+- **3-tier over-quota client enforcement, manual member locking, and lock-bypass audit alerts (`packages/server-core/src/schema.mjs`, `packages/server-core/src/stats.mjs`, `packages/server-core/src/index.mjs`, `packages/server-core/src/ui.mjs`, `packages/core/src/sync.mjs`, `packages/cli/src/hook.mjs`, `packages/worker/migrations/0014_member_lock_policy.sql`)**:
+  - Added global `overQuotaAction` policy in Admin Console -> Quotas & Rules with 3 modes: **`notify`** (default, warn only), **`auto-lock`** (auto-block clients when confirmed over quota, auto-recovering on reset), and **`manual-lock`** (block manually locked members only).
+  - Added per-member `lock_mode` (`auto` / `locked` / `unlocked`), `lock_reason`, `lock_until`, and `locked_at` with one-click **Lock / Unlock** buttons in Admin Console -> Members (auto-locked unlock grants a cycle-scoped exemption until `resetAt`), board locked badges, and `/family` locked indicators.
+  - Added authenticated `GET /api/member/status` (`allowCors: false`) and IDE / Antigravity 2.0 App / CLI `PreInvocation` enforcement using `terminationBehavior: "terminate"` + sanitized `errorMessage` (0 tokens): blocks bound family accounts while automatically passing through personal non-family accounts (`mismatch`), `/family` slash commands, managers (exempt from auto-lock), and provisional quota estimates, plus mid-turn loop protection (`invocationNum > 0`).
+  - Added `lock.bypassed` high-severity integrity event & deduped Webhook alert (with 3-minute in-flight grace window) when a locked member continues reporting fresh usage on the bound family account.
+
 ## [0.6.50] - 2026-12-07
 
 ### Fixed

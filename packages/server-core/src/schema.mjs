@@ -29,7 +29,11 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     last_client_kind TEXT,
     last_client_version TEXT,
     last_email_hash TEXT,
-    last_account_status TEXT
+    last_account_status TEXT,
+    lock_mode TEXT NOT NULL DEFAULT 'auto',
+    lock_reason TEXT,
+    lock_until INTEGER,
+    locked_at INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS usage_buckets (
     member_id TEXT NOT NULL,
@@ -218,6 +222,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maskPublicEmail: true,
   maskPublicIp: true,
   minClientVersion: '',
+  overQuotaAction: 'notify',
 });
 
 export async function ensureSchema(db) {
@@ -241,6 +246,10 @@ export async function ensureSchema(db) {
     'ALTER TABLE members ADD COLUMN email_address TEXT',
     'ALTER TABLE members ADD COLUMN last_email_hash TEXT',
     'ALTER TABLE members ADD COLUMN last_account_status TEXT',
+    "ALTER TABLE members ADD COLUMN lock_mode TEXT NOT NULL DEFAULT 'auto'",
+    'ALTER TABLE members ADD COLUMN lock_reason TEXT',
+    'ALTER TABLE members ADD COLUMN lock_until INTEGER',
+    'ALTER TABLE members ADD COLUMN locked_at INTEGER',
     'ALTER TABLE device_odometers ADD COLUMN session_watermarks_json TEXT',
   ]) {
     try {

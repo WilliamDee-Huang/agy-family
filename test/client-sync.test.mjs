@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { fetchBoardSummary, pushSyncPayload, requestWebLoginTicket, fetchMemberIdentity, pushMasterQuotaToServer,
+import { fetchBoardSummary, fetchMemberLockStatus, pushSyncPayload, requestWebLoginTicket, fetchMemberIdentity, pushMasterQuotaToServer,
   hashEmailSha256, diffSyncBuckets, encodeInviteUri, HOUR_MS } from '../packages/core/src/index.mjs';
 import { adminApiRequest, savedBoardCredentials, upsertHostEntry } from '../packages/cli/src/host.mjs';
 import { clientConfigDir, joinFamilyBoard, pushClientSync } from '../packages/cli/src/client-state.mjs';
@@ -103,8 +103,9 @@ test('board API clients disallow redirects on every authenticated request', asyn
   await fetchBoardSummary(opts);
   await requestWebLoginTicket(opts);
   await fetchMemberIdentity(opts);
+  await fetchMemberLockStatus(opts);
   await pushSyncPayload({ ...opts, payload: { buckets: [] } });
-  assert.equal(calls, 6);
+  assert.equal(calls, 7);
 });
 
 test('both join commands preserve private offsets across token rotations and reset them for another member', async (t) => {

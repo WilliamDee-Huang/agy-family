@@ -30,20 +30,24 @@ import {
   computeBucketUsdServer,
   computeCreditsReconciliation,
   computeMemberCapsSnapshot,
+  evaluateMemberLockState,
   evaluateQuotaProgress,
   getPeriodWindow,
   loadAllSubscriptionQuotas,
   loadMasterSubscriptionQuota,
   loadSettings,
+  normalizeMemberLockMode,
+  normalizeOverQuotaAction,
   normalizeSubscriptionQuotaPayload,
   resolveFamilyQuotas,
   roundUsd,
+  sanitizeLockReason,
   syncServerPricingCache,
 } from './stats.mjs';
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.50';
+export const SERVER_VERSION = '0.6.51';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -73,6 +77,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'maskPublicEmail',
   'maskPublicIp',
   'minClientVersion',
+  'overQuotaAction',
 ]);
 
 const SESSION_COOKIE_NAME = 'agf_session';
@@ -1199,12 +1204,16 @@ async function maybeAlertMemberQuotaThresholds({
       alertPrefix = `本轮${poolLabel}`;
       modeLabel = poolProgressNote;
     }
+    const autoLockedSuffix =
+      isOver && tm.lock?.locked && tm.lock.source === 'auto-quota'
+        ? '（已自动在客户端锁定该成员，额度重置后自动恢复）'
+        : '';
     await sendDedupedAlert({
       db,
       alertKey,
       kind: isSubQuotaMode ? `quota.subscription.${tm.quotaStatus}` : `quota.today.${tm.quotaStatus}`,
       title: `[${settings.boardTitle}] 家庭成员配额比例${isOver ? '超出' : '预警'}`,
-      message: `${tm.name} ${alertPrefix}${modeLabel}`,
+      message: `${tm.name} ${alertPrefix}${modeLabel}${autoLockedSuffix}`,
       settings,
       payload: { memberName: tm.name, quotaMode: todayBoard.summary.quotaMode, ...tm },
       now,
@@ -2026,6 +2035,79 @@ export function createApp({
         return jsonRes({ ...detail, serverVersion: SERVER_VERSION }, 200, {}, { allowCors: settings.boardAccessMode !== 'cli-only' });
       }
 
+      // Lightweight Member Lock & Quota Status Check (Bearer member token, used by IDE/App/CLI PreInvocation hook)
+      if (request.method === 'GET' && path === '/api/member/status') {
+        const statusClientIp = extractClientIp(request);
+        const statusBlocked = await checkRateLimit('sync-auth', statusClientIp, now);
+        if (statusBlocked) {
+          return jsonRes(
+            { error: `Too many failed auth attempts. Retry in ${statusBlocked.retrySec}s.` },
+            429,
+            { 'Retry-After': String(statusBlocked.retrySec) },
+          );
+        }
+        const token = extractBearer(request);
+        if (!token) {
+          await recordAuthFailure('sync-auth', statusClientIp, now);
+          return jsonRes({ error: 'Missing member Bearer token.' }, 401);
+        }
+        const tokenHash = await sha256Hex(token);
+        const member = await db.get('SELECT * FROM members WHERE token_hash = ? AND active = 1', [tokenHash]);
+        if (!member) {
+          await recordAuthFailure('sync-auth', statusClientIp, now);
+          return jsonRes({ error: 'Invalid or revoked member token.' }, 401);
+        }
+        await clearAuthFailure('sync-auth', statusClientIp);
+
+        const settings = await loadSettings(db, envDefaults);
+        const todayBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
+        const todayMember = (todayBoard.members || []).find((m) => m.id === member.id) || null;
+        const capSnap = await computeMemberCapsSnapshot(db, member, settings, now);
+        const resetAt =
+          todayMember?.subscriptionUsage?.[todayMember?.limitingQuotaPool || 'gemini']?.resetAt ||
+          todayBoard.summary.quotaResetAt ||
+          null;
+        const lock = evaluateMemberLockState({
+          member,
+          settings,
+          quotaMode: todayBoard.summary.quotaMode,
+          quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
+          quotaProvisional: Boolean(todayMember?.quotaProvisional),
+          capStatus: capSnap.capStatus,
+          capReason: capSnap.capReason,
+          resetAt,
+          now,
+        });
+        return jsonRes(
+          {
+            ok: true,
+            checkedAt: now,
+            serverVersion: SERVER_VERSION,
+            minClientVersion: String(settings.minClientVersion || '').trim().replace(/^v/i, ''),
+            overQuotaAction: normalizeOverQuotaAction(settings.overQuotaAction),
+            memberId: member.id,
+            name: member.name,
+            role: member.role === 'manager' ? 'manager' : 'member',
+            expectedEmailHash: member.expected_email_hash ? String(member.expected_email_hash).trim().toLowerCase() : null,
+            accountStatus: member.expected_email_hash ? member.last_account_status || 'unknown' : 'unbound',
+            quotaMode: todayBoard.summary.quotaMode,
+            quotaPct: todayMember ? todayMember.quotaPct : null,
+            poolUsedPct: todayMember ? todayMember.poolUsedPct : 0,
+            quotaUsedPct: todayMember ? todayMember.quotaUsedPct : 0,
+            quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
+            quotaProvisional: Boolean(todayMember?.quotaProvisional),
+            limitingQuotaPool: todayMember ? todayMember.limitingQuotaPool : null,
+            resetAt,
+            capStatus: capSnap.capStatus,
+            capReason: capSnap.capReason,
+            lock,
+          },
+          200,
+          {},
+          { allowCors: false },
+        );
+      }
+
       // Member Usage Sync (Bearer member token)
       if (request.method === 'POST' && path === '/api/sync') {
         const syncClientIp = extractClientIp(request);
@@ -2239,6 +2321,10 @@ export function createApp({
         const rollbackFindings = [];
         const increasedPools = new Set();
         const prevMemberLastSeenAt = Number(member.last_seen_at) || 0;
+        let addedSteps = 0;
+        let addedTokens = 0;
+        let addedUsd = 0;
+        let maxIncreasedBucketHour = 0;
 
         // Check existing buckets for monotonic rollback attempts (1 SELECT covering the sync range)
         if (normalizedBuckets.length > 0) {
@@ -2256,8 +2342,19 @@ export function createApp({
             const prevTok = ex
               ? Number(ex.input_tokens || 0) + Number(ex.output_tokens || 0) + Number(ex.cache_read_tokens || 0)
               : 0;
+            const prevSteps = ex ? Number(ex.steps || 0) : 0;
+            const prevEstUsd = ex ? Number(ex.est_usd || 0) : 0;
             const curTok = nb.inputTokens + nb.outputTokens + nb.cacheReadTokens;
-            if (curTok >= prevTok + 1000 || nb.estUsd >= (ex ? Number(ex.est_usd || 0) : 0) + 0.05) {
+            const deltaSteps = Math.max(0, nb.steps - prevSteps);
+            const deltaTok = Math.max(0, curTok - prevTok);
+            const deltaUsd = Math.max(0, nb.estUsd - prevEstUsd);
+            if (deltaSteps > 0 || deltaTok > 0 || deltaUsd > 0) {
+              addedSteps += deltaSteps;
+              addedTokens += deltaTok;
+              addedUsd += deltaUsd;
+              if (nb.normalizedHour > maxIncreasedBucketHour) maxIncreasedBucketHour = nb.normalizedHour;
+            }
+            if (curTok >= prevTok + 1000 || nb.estUsd >= prevEstUsd + 0.05) {
               const pk = classifyQuotaPoolForModel(normalizeModelName(nb.model));
               if (pk) increasedPools.add(pk);
             }
@@ -2650,6 +2747,76 @@ export function createApp({
           }
         }
 
+        // Detect locked member bypassing local client PreInvocation hook (3-min grace after lock activation)
+        let lockBypassSummary = '';
+        if (
+          accountStatus !== 'mismatch' &&
+          addedSteps >= 1 &&
+          (addedUsd >= 0.05 || addedTokens >= 2000)
+        ) {
+          const LOCK_BYPASS_GRACE_MS = 3 * 60_000;
+          const rawLockMode = normalizeMemberLockMode(member.lock_mode);
+          const lockUntilMs = Number(member.lock_until) || null;
+          const manualLockedNow = rawLockMode === 'locked' && (!lockUntilMs || lockUntilMs > now);
+          const manualUnlockedNow = rawLockMode === 'unlocked' && (!lockUntilMs || lockUntilMs > now);
+          const lockedAtMs = Number(member.locked_at) || 0;
+          let bypassKindLabel = '';
+
+          if (
+            manualLockedNow &&
+            (!lockedAtMs || (now >= lockedAtMs + LOCK_BYPASS_GRACE_MS && maxIncreasedBucketHour + 3_600_000 > lockedAtMs))
+          ) {
+            bypassKindLabel = '管理员手动锁定';
+          } else if (
+            !manualUnlockedNow &&
+            member.role !== 'manager' &&
+            normalizeOverQuotaAction(settings.overQuotaAction) === 'auto-lock' &&
+            prevMemberLastSeenAt > 0 &&
+            now - prevMemberLastSeenAt >= LOCK_BYPASS_GRACE_MS
+          ) {
+            const preBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
+            const preMember = (preBoard.members || []).find((m) => m.id === member.id) || null;
+            const preCaps = await computeMemberCapsSnapshot(db, member, settings, now);
+            const preLock = evaluateMemberLockState({
+              member,
+              settings,
+              quotaMode: preBoard.summary.quotaMode,
+              quotaStatus: preMember ? preMember.quotaStatus : 'ok',
+              quotaProvisional: Boolean(preMember?.quotaProvisional),
+              capStatus: preCaps.capStatus,
+              capReason: preCaps.capReason,
+              resetAt: preBoard.summary.quotaResetAt || null,
+              now,
+            });
+            if (preLock.locked) {
+              bypassKindLabel = preLock.source === 'auto-cap' ? '超限自动锁定' : '超额自动锁定';
+            }
+          }
+
+          if (bypassKindLabel) {
+            const recentBypass = await db.get(
+              `SELECT id FROM integrity_events WHERE member_id = ? AND device_id = ? AND kind = 'lock.bypassed' AND detected_at >= ? LIMIT 1`,
+              [member.id, deviceId, now - 6 * 3_600_000],
+            );
+            if (!recentBypass) {
+              lockBypassSummary = `${member.name} 的设备 #${deviceId.slice(-4)} 在处于「${bypassKindLabel}」状态期间仍新增消费（+${addedSteps} 轮 / +$${roundUsd(addedUsd).toFixed(2)}），疑似手动禁用/删除了本地 Hook 绕过客户端锁定，或通过未安装 Hook 的入口继续使用。`;
+              writeStmts.push({
+                sql: 'INSERT INTO integrity_events (id, member_id, member_name, device_id, kind, severity, summary, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                params: [
+                  randomId('int'),
+                  member.id,
+                  member.name,
+                  deviceId,
+                  'lock.bypassed',
+                  'high',
+                  lockBypassSummary.slice(0, 400),
+                  now,
+                ],
+              });
+            }
+          }
+        }
+
         const prevMasterQuota = masterQuotaUpdated ? await loadMasterSubscriptionQuota(db, now) : null;
         await runBatchedWrites(db, writeStmts);
         const accepted = normalizedBuckets.length;
@@ -2745,6 +2912,37 @@ export function createApp({
             fetchFn,
           });
         }
+        if (lockBypassSummary) {
+          await sendDedupedAlert({
+            db,
+            alertKey: `integrity:lock-bypass:${member.id}:${deviceId}:${capSnap.dateKey}`,
+            kind: 'integrity.lock_bypassed',
+            title: `[${settings.boardTitle}] 被锁定成员绕过客户端拦截继续使用`,
+            message: lockBypassSummary,
+            settings,
+            payload: { memberId: member.id, memberName: member.name, deviceId, addedSteps, addedUsd: roundUsd(addedUsd) },
+            now,
+            fetchFn,
+          });
+        }
+
+        const todayBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
+        const todayMember = (todayBoard.members || []).find((m) => m.id === member.id) || null;
+        const syncResetAt =
+          todayMember?.subscriptionUsage?.[todayMember?.limitingQuotaPool || 'gemini']?.resetAt ||
+          todayBoard.summary.quotaResetAt ||
+          null;
+        const effectiveMemberLock = evaluateMemberLockState({
+          member,
+          settings,
+          quotaMode: todayBoard.summary.quotaMode,
+          quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
+          quotaProvisional: Boolean(todayMember?.quotaProvisional),
+          capStatus: capSnap.capStatus,
+          capReason: capSnap.capReason,
+          resetAt: syncResetAt,
+          now,
+        });
 
         // Fire deduped cap alerts across daily, weekly, and cycle scopes
         const capAlerts = [
@@ -2780,21 +2978,22 @@ export function createApp({
         for (const ca of capAlerts) {
           if (ca.status !== 'over' && ca.status !== 'warn') continue;
           const isOver = ca.status === 'over';
+          const capLockNote =
+            isOver && effectiveMemberLock.locked && effectiveMemberLock.source === 'auto-cap'
+              ? '（已自动在客户端锁定该成员）'
+              : '';
           await sendDedupedAlert({
             db,
             alertKey: `cap:${ca.scope}:${member.id}:${ca.keySuffix}:${ca.status}`,
             kind: `cap.${ca.scope}.${ca.status}`,
             title: `[${settings.boardTitle}] ${ca.labelZh}${isOver ? '已超' : '预警'}`,
-            message: `${member.name} ${ca.labelZh}已消耗 $${ca.used.toFixed(2)} / $${ca.cap.toFixed(2)} (${ca.pct}%)`,
+            message: `${member.name} ${ca.labelZh}已消耗 $${ca.used.toFixed(2)} / $${ca.cap.toFixed(2)} (${ca.pct}%)${capLockNote}`,
             settings,
             payload: { memberName: member.name, scope: ca.scope, ...capSnap },
             now,
             fetchFn,
           });
         }
-
-        const todayBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
-        const todayMember = (todayBoard.members || []).find((m) => m.id === member.id) || null;
 
         // Fire deduped percentage-quota alert when subscription / pool / custom quota triggers warn or over
         // In subscription mode, when a fresh quota snapshot arrives, evaluate all active members so idle
@@ -2833,6 +3032,7 @@ export function createApp({
           syncedAt: now,
           serverVersion: SERVER_VERSION,
           minClientVersion: minClientVer,
+          overQuotaAction: normalizeOverQuotaAction(settings.overQuotaAction),
           boardUrl: inferPublicOrigin(request, publicBaseUrl),
           member: {
             id: member.id,
@@ -2849,6 +3049,8 @@ export function createApp({
             quotaStatus: todayMember ? todayMember.quotaStatus : 'ok',
             quotaProvisional: Boolean(todayMember?.quotaProvisional),
             limitingQuotaPool: todayMember ? todayMember.limitingQuotaPool : null,
+            resetAt: syncResetAt,
+            lock: effectiveMemberLock,
             ...capSnap,
           },
           syncIntervalSeconds: clampSyncIntervalSeconds(settings.syncIntervalSeconds),
@@ -2872,9 +3074,11 @@ export function createApp({
         if (request.method === 'GET' && path === '/api/admin/overview') {
           const settings = await loadSettings(db, envDefaults);
           const membersRows = await db.all(
-            "SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
+            "SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version, lock_mode, lock_reason, lock_until, locked_at FROM members ORDER BY CASE WHEN role = 'manager' THEN 0 ELSE 1 END, created_at ASC",
           );
           const resolvedQuotas = resolveFamilyQuotas((membersRows || []).filter((m) => m.active));
+          const overviewBoard = await buildBoardPayload(db, { period: 'today', envDefaults, now });
+          const boardMemberById = new Map((overviewBoard.members || []).map((bm) => [bm.id, bm]));
           let deviceRows = [];
           try {
             deviceRows = await db.all(
@@ -2901,8 +3105,22 @@ export function createApp({
             devicesByMember.set(d.member_id, list);
           }
 
-          const members = (membersRows || []).map((m) => {
+          const members = await Promise.all((membersRows || []).map(async (m) => {
             const q = resolvedQuotas.get(m.id);
+            const bm = boardMemberById.get(m.id) || null;
+            const mCaps = m.active ? await computeMemberCapsSnapshot(db, m, settings, now) : { capStatus: 'ok', capReason: '' };
+            const mResetAt = bm?.subscriptionUsage?.[bm?.limitingQuotaPool || 'gemini']?.resetAt || overviewBoard.summary.quotaResetAt || null;
+            const lock = evaluateMemberLockState({
+              member: m,
+              settings,
+              quotaMode: overviewBoard.summary.quotaMode,
+              quotaStatus: bm ? bm.quotaStatus : 'ok',
+              quotaProvisional: Boolean(bm?.quotaProvisional),
+              capStatus: mCaps.capStatus,
+              capReason: mCaps.capReason,
+              resetAt: mResetAt,
+              now,
+            });
             return {
               ...m,
               expected_email_hash: m.expected_email_hash || null,
@@ -2910,9 +3128,10 @@ export function createApp({
               account_status: m.expected_email_hash ? m.last_account_status || 'unknown' : 'unbound',
               effective_quota_pct: q ? q.quotaPct : 0,
               is_auto_quota: q ? q.isAutoQuota : m.quota_pct === null || m.quota_pct === undefined,
+              lock,
               devices: devicesByMember.get(m.id) || [],
             };
-          });
+          }));
           const snapshots = await db.all(
             'SELECT id, balance, note, recorded_at FROM credit_snapshots ORDER BY recorded_at DESC LIMIT 20',
           );
@@ -2983,6 +3202,13 @@ export function createApp({
           const token = randomToken('agf');
           const tokenHash = await sha256Hex(token);
 
+          if (body && body.overQuotaAction !== undefined) {
+            const rawAct = String(body.overQuotaAction || '').trim().toLowerCase();
+            if (!['notify', 'auto-lock', 'manual-lock'].includes(rawAct)) {
+              return adminJsonRes({ error: 'Invalid overQuotaAction (expected notify, auto-lock, or manual-lock).' }, 400);
+            }
+            body.overQuotaAction = rawAct;
+          }
           const stmts = [];
           // Google Family Group rule: only one family manager per group.
           if (role === 'manager') {
@@ -3106,6 +3332,47 @@ export function createApp({
             const nextCycle = body.cycleCapUsd === undefined ? existing.cycle_cap_usd : body.cycleCapUsd === null ? null : Math.max(0, Number(body.cycleCapUsd));
             const nextActive = body.active === undefined ? existing.active : body.active ? 1 : 0;
 
+            let nextLockMode = normalizeMemberLockMode(existing.lock_mode);
+            if (body.lockMode !== undefined) {
+              const rawLm = String(body.lockMode || '').trim().toLowerCase();
+              if (!['auto', 'locked', 'unlocked'].includes(rawLm)) {
+                return adminJsonRes({ error: 'Invalid lockMode (expected auto, locked, or unlocked).' }, 400);
+              }
+              nextLockMode = rawLm;
+            }
+            let nextLockReason = existing.lock_reason || null;
+            if (body.lockReason !== undefined) {
+              const cleanedReason = sanitizeLockReason(body.lockReason);
+              nextLockReason = cleanedReason || null;
+            } else if (body.lockMode !== undefined && nextLockMode === 'auto') {
+              nextLockReason = null;
+            }
+            let nextLockUntil = existing.lock_until ? Number(existing.lock_until) : null;
+            if (body.lockDurationHours !== undefined) {
+              const hrs = Number(body.lockDurationHours);
+              nextLockUntil = Number.isFinite(hrs) && hrs > 0 ? Math.round(now + Math.min(8760, hrs) * 3_600_000) : null;
+            } else if (body.lockUntil !== undefined) {
+              if (body.lockUntil === null || body.lockUntil === '') {
+                nextLockUntil = null;
+              } else {
+                const ts = Number(body.lockUntil);
+                if (!Number.isFinite(ts) || ts <= 0) {
+                  return adminJsonRes({ error: 'Invalid lockUntil timestamp.' }, 400);
+                }
+                nextLockUntil = Math.round(ts);
+              }
+            } else if (body.lockMode !== undefined && nextLockMode === 'auto') {
+              nextLockUntil = null;
+            }
+            let nextLockedAt = existing.locked_at ? Number(existing.locked_at) : null;
+            if (nextLockMode === 'locked') {
+              if (normalizeMemberLockMode(existing.lock_mode) !== 'locked' || !nextLockedAt) {
+                nextLockedAt = now;
+              }
+            } else {
+              nextLockedAt = null;
+            }
+
             const emailParsed = await parseMemberEmailInput(body.email);
             let nextExpectedHash = existing.expected_email_hash || null;
             let nextEmailHint = existing.email_hint || null;
@@ -3124,7 +3391,14 @@ export function createApp({
               nextAccountStatus = lastHash ? (lastHash === nextExpectedHash ? 'verified' : 'mismatch') : 'unknown';
             }
 
-            const stmts = [];
+            if (body && body.overQuotaAction !== undefined) {
+            const rawAct = String(body.overQuotaAction || '').trim().toLowerCase();
+            if (!['notify', 'auto-lock', 'manual-lock'].includes(rawAct)) {
+              return adminJsonRes({ error: 'Invalid overQuotaAction (expected notify, auto-lock, or manual-lock).' }, 400);
+            }
+            body.overQuotaAction = rawAct;
+          }
+          const stmts = [];
             if (nextRole === 'manager') {
               stmts.push({
                 sql: "UPDATE members SET role = 'member' WHERE role = 'manager' AND id != ?",
@@ -3132,7 +3406,7 @@ export function createApp({
               });
             }
             stmts.push({
-              sql: 'UPDATE members SET name = ?, role = ?, color = ?, expected_email_hash = ?, email_hint = ?, email_address = ?, last_account_status = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ? WHERE id = ?',
+              sql: 'UPDATE members SET name = ?, role = ?, color = ?, expected_email_hash = ?, email_hint = ?, email_address = ?, last_account_status = ?, quota_pct = ?, daily_cap_usd = ?, weekly_cap_usd = ?, cycle_cap_usd = ?, active = ?, lock_mode = ?, lock_reason = ?, lock_until = ?, locked_at = ? WHERE id = ?',
               params: [
                 nextName,
                 nextRole,
@@ -3146,6 +3420,10 @@ export function createApp({
                 nextWeekly,
                 nextCycle,
                 nextActive,
+                nextLockMode,
+                nextLockReason,
+                nextLockUntil,
+                nextLockedAt,
                 id,
               ],
             });
@@ -3169,6 +3447,10 @@ export function createApp({
               emailAddress: nextEmailAddress,
               accountStatus: nextAccountStatus,
               active: Boolean(nextActive),
+              lockMode: nextLockMode,
+              lockReason: nextLockReason,
+              lockUntil: nextLockUntil,
+              lockedAt: nextLockedAt,
             });
           }
 
@@ -3231,8 +3513,15 @@ export function createApp({
             } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
               body.minClientVersion = rawMin;
             } else {
-              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.50 or empty).' }, 400);
+              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.51 or empty).' }, 400);
             }
+          }
+          if (body && body.overQuotaAction !== undefined) {
+            const rawAct = String(body.overQuotaAction || '').trim().toLowerCase();
+            if (!['notify', 'auto-lock', 'manual-lock'].includes(rawAct)) {
+              return adminJsonRes({ error: 'Invalid overQuotaAction (expected notify, auto-lock, or manual-lock).' }, 400);
+            }
+            body.overQuotaAction = rawAct;
           }
           const stmts = [];
           for (const [k, v] of Object.entries(body || {})) {

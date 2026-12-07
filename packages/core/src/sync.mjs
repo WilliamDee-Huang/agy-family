@@ -87,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.50',
+  clientVersion = '0.6.51',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -210,7 +210,7 @@ export async function buildSyncPayload({
     deviceId: effectiveDeviceId,
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.50').slice(0, 24),
+      version: String(clientVersion || '0.6.51').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
@@ -354,6 +354,40 @@ export async function fetchMemberIdentity({ url, token, deviceId, fetchFn = glob
   const expected = identity.expectedEmailHash;
   if (expected !== null && expected !== '' && !normalizeSha256Hex(expected)) throw new Error('Cannot verify the bound account.');
   return { ...identity, expectedEmailHash: normalizeSha256Hex(expected) };
+}
+
+export async function fetchMemberLockStatus({
+  url,
+  token = '',
+  fetchFn = globalThis.fetch,
+  timeoutMs = 1200,
+} = {}) {
+  if (!url || !token) return { ok: false, status: 0 };
+  const base = normalizeBaseUrl(url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(`${base}/api/member/status`, {
+      method: 'GET',
+      redirect: 'error',
+      headers: {
+        Authorization: `Bearer ${String(token).trim()}`,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (res.status === 404) return { ok: false, unsupported: true, status: 404 };
+    if (!res.ok) return { ok: false, status: res.status };
+    const data = await res.json();
+    if (!data || data.ok !== true || !data.lock || typeof data.lock !== 'object') {
+      return { ok: false, status: res.status };
+    }
+    return { ok: true, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, networkError: true };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchBoardSummary({

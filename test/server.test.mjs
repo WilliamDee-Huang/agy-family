@@ -3905,3 +3905,217 @@ test('quota sync accuracy v0.6.50: verified member snapshot survives later misma
 
   db.close();
 });
+
+test('over-quota lock policy v0.6.51: 3-tier policy, auto-lock with manager/provisional safety, manual lock/unlock, status API, and lock.bypassed alert', async () => {
+  const { sha256Hex } = await import('../packages/server-core/src/crypto.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 7, 10, 0, 0);
+  const webhooks = [];
+  const fetchFn = async (url, init) => {
+    webhooks.push({ url, body: JSON.parse(init.body) });
+    return Response.json({ code: 0 });
+  };
+  const app = createApp({ db, adminKey: 'lock-key', publicBaseUrl: 'https://lock.example.com', nowFn: () => now, fetchFn });
+  const adminHeaders = { 'X-Admin-Key': 'lock-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://lock.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  // 0. Default setting is 'notify' and invalid values return 400
+  const badSet = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { overQuotaAction: 'hard-ban' } });
+  assert.equal(badSet.status, 400);
+  await req('/api/admin/settings', {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/lock-test', webhookType: 'feishu' },
+  });
+
+  const mgr = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Mgr', role: 'manager', email: 'mgr@gmail.com', quotaPct: 50 } })).json();
+  const bob = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'Bob', role: 'member', email: 'bob@gmail.com', quotaPct: 50 } })).json();
+  const mgrHash = await sha256Hex('mgr@gmail.com');
+  const bobHash = await sha256Hex('bob@gmail.com');
+  const personalHash = await sha256Hex('bob-personal@gmail.com');
+  const resetWk = now + 5 * 86_400_000;
+  const resetWkIso = new Date(resetWk).toISOString();
+  const curHour = Math.floor(now / 3_600_000) * 3_600_000;
+
+  // 1. Auth guard on GET /api/member/status
+  assert.equal((await req('/api/member/status')).status, 401);
+  assert.equal((await req('/api/member/status', { headers: { Authorization: 'Bearer invalid-tok' } })).status, 401);
+
+  // 2. Switch global policy to auto-lock
+  const setAuto = await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { overQuotaAction: 'auto-lock' } });
+  assert.equal(setAuto.status, 200);
+  assert.equal((await setAuto.json()).settings.overQuotaAction, 'auto-lock');
+
+  // 3. Bob consumes 60% of shared Gemini weekly pool (100% of reported usage while pool is 40% remaining -> 60% / 50% = 120% over),
+  //    but Mgr hasn't synced yet -> provisional=true -> Bob MUST NOT be auto-locked prematurely!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 5_000_000 },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 5_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 20 }],
+      subscriptionQuota: {
+        emailHash: bobHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: { 'gemini-weekly': { remainingFraction: 0.4, resetTime: resetWkIso } },
+      },
+    },
+  });
+  let bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
+  assert.equal(bobStatus.ok, true);
+  assert.equal(bobStatus.quotaProvisional, true);
+  assert.equal(bobStatus.lock.locked, false, 'Provisional over-quota must NOT trigger auto-lock');
+
+  // 4. Mgr syncs (establishing 2/2 full coverage -> provisional=false) -> Bob is now auto-locked!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'dev_mgr',
+      account: { emailHash: mgrHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 0, allTimeTokens: 0 },
+      buckets: [],
+    },
+  });
+  bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
+  assert.equal(bobStatus.quotaProvisional, false);
+  assert.equal(bobStatus.quotaStatus, 'over');
+  assert.equal(bobStatus.lock.locked, true);
+  assert.equal(bobStatus.lock.source, 'auto-quota');
+  assert.equal(bobStatus.lock.until, resetWk);
+  assert.ok(webhooks.some((w) => w.body.content.text.includes('已自动在客户端锁定该成员')), 'Auto-lock webhook must note client lock');
+
+  // Board & Admin overview both reflect active auto-lock
+  const boardLocked = await (await req('/api/board?period=today')).json();
+  assert.equal(boardLocked.summary.lockedCount, 1);
+  assert.equal(boardLocked.summary.overQuotaAction, 'auto-lock');
+  assert.equal(boardLocked.members.find((m) => m.id === bob.member.id).lock.locked, true);
+  const ovLocked = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovLocked.members.find((m) => m.id === bob.member.id).lock.locked, true);
+
+  // 5. Manager is ALWAYS exempt from auto-lock even when Mgr pushes self over quota
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${mgr.token}` },
+    body: {
+      deviceId: 'dev_mgr',
+      account: { emailHash: mgrHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 100, allTimeTokens: 50_000_000 },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 50_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 100 }],
+    },
+  });
+  const mgrStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${mgr.token}` } })).json();
+  assert.equal(mgrStatus.quotaStatus, 'over');
+  assert.equal(mgrStatus.lock.locked, false, 'Manager must be exempt from auto-lock');
+
+  // 6. Auto-lock bypass detection: restore Bob over quota, advance +5m past grace, Bob syncs fresh usage -> lock.bypassed!
+  await req('/api/admin/members/' + bob.member.id, { method: 'PATCH', headers: adminHeaders, body: { quotaPct: 5 } });
+  bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
+  assert.equal(bobStatus.lock.locked, true);
+
+  now += 5 * 60_000;
+  webhooks.length = 0;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 25, allTimeTokens: 5_200_000 },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 5_200_000, outputTokens: 0, cacheReadTokens: 0, steps: 25 }],
+    },
+  });
+  let ovBypass = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.ok(ovBypass.integrityEvents.some((e) => e.kind === 'lock.bypassed'), 'Auto-lock bypass must record lock.bypassed integrity event');
+  assert.ok(webhooks.some((w) => w.body.content.text.includes('绕过客户端锁定')), 'lock.bypassed must push webhook alert');
+
+  // 7. Admin manual exemption ('unlocked') immediately unlocks Bob
+  await req(`/api/admin/members/${bob.member.id}`, { method: 'PATCH', headers: adminHeaders, body: { lockMode: 'unlocked' } });
+  bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
+  assert.equal(bobStatus.lock.locked, false);
+  assert.equal(bobStatus.lock.source, 'exempt');
+
+  // 8. Switch policy to 'manual-lock' + manual lock with 2h duration + 3-min grace window test + auto-expiry
+  await req('/api/admin/settings', { method: 'PATCH', headers: adminHeaders, body: { overQuotaAction: 'manual-lock' } });
+  await req('/api/admin/integrity/clear', { method: 'POST', headers: adminHeaders });
+  await req(`/api/admin/members/${bob.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { lockMode: 'locked', lockReason: '临时冻结测试', lockDurationHours: 2 },
+  });
+  bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
+  assert.equal(bobStatus.lock.locked, true);
+  assert.equal(bobStatus.lock.source, 'manual');
+  assert.equal(bobStatus.lock.reason, '临时冻结测试');
+
+  // Within 3-min grace (+60s): in-flight turn must NOT false-alert lock.bypassed
+  now += 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 5_300_000, outputTokens: 0, cacheReadTokens: 0, steps: 26 }],
+    },
+  });
+  ovBypass = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovBypass.integrityEvents.filter((e) => e.kind === 'lock.bypassed').length, 0, 'In-flight sync within 3-min grace must not alert');
+
+  // Mismatch personal account sync after grace (+5m) must NOT alert lock.bypassed
+  now += 5 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: personalHash, status: 'mismatch' },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 6_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 40 }],
+    },
+  });
+  ovBypass = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovBypass.integrityEvents.filter((e) => e.kind === 'lock.bypassed').length, 0, 'Personal account mismatch sync must not trigger lock.bypassed');
+
+  // Verified family account sync after grace (+1m more) DOES trigger lock.bypassed!
+  now += 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bob.token}` },
+    body: {
+      deviceId: 'dev_bob',
+      account: { emailHash: bobHash },
+      buckets: [{ hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 5_500_000, outputTokens: 0, cacheReadTokens: 0, steps: 29 }],
+    },
+  });
+  ovBypass = await (await req('/api/admin/overview', { headers: adminHeaders })).json();
+  assert.equal(ovBypass.integrityEvents.filter((e) => e.kind === 'lock.bypassed').length, 1, 'Post-grace manual lock bypass must alert');
+
+  // Advancing past 2h lockDurationHours auto-expires the manual lock!
+  now += 2 * 3_600_000;
+  bobStatus = await (await req('/api/member/status', { headers: { Authorization: `Bearer ${bob.token}` } })).json();
+  assert.equal(bobStatus.lock.locked, false, 'Expired manual lock must auto-release');
+
+  db.close();
+});

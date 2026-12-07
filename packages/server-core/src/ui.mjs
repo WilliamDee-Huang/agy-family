@@ -2872,7 +2872,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
   <div class="brand-cluster">
     <div class="brand-mark" aria-hidden="true">${FAVICON_SVG}</div>
     <h1 class="brand-title" id="boardTitle">${safeTitle}</h1>
-    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.50 · 点击查看更新方式">v0.6.50</button>
+    <button type="button" class="version-pill mono" id="boardVersionBadge" title="当前版本 v0.6.51 · 点击查看更新方式">v0.6.51</button>
     <span class="sync-pill">
       <span class="sync-dot" id="syncDot"></span>
       <span id="updatedLine">--:--</span>
@@ -3077,7 +3077,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
     <span class="foot-right mono">
       <a class="foot-link" id="footerGithubLink" href="https://github.com/xy-tuoren/agy-family" target="_blank" rel="noopener noreferrer">GitHub</a>
       <span aria-hidden="true">·</span>
-      <span id="footerVersion">agy-family v0.6.50 · MIT</span>
+      <span id="footerVersion">agy-family v0.6.51 · MIT</span>
     </span>
   </footer>
 </main>
@@ -3112,7 +3112,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
       </div>
       <div>
         <button class="btn btn-sm" id="adminLockBtn" style="width:100%;display:none" data-i18n="lock">锁定退出</button>
-        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.50</div>
+        <div class="sidebar-ver mono" id="adminSidebarVersion">v0.6.51</div>
       </div>
     </aside>
 
@@ -3226,6 +3226,15 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
             </div>
           </div>
           <div class="field">
+            <label data-i18n="overQuotaActionLbl">超额客户端管控策略（IDE / App / CLI 生效）</label>
+            <select id="setOverQuotaAction">
+              <option value="notify">仅通知（超额发提醒，不自动拦截 · 默认）</option>
+              <option value="auto-lock">超额自动锁（超额后在客户端拦截停用，重置自动恢复）</option>
+              <option value="manual-lock">仅手动锁（仅拦截管理员手动锁定的成员）</option>
+            </select>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.45" data-i18n="overQuotaActionHint">仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。</div>
+          </div>
+          <div class="field">
             <label data-i18n="accessModeLbl">看板访问权限</label>
             <select id="setAccessMode">
               <option value="cli-only">仅限 CLI / 成员登录（推荐 · 零密码 · agy-family open）</option>
@@ -3294,7 +3303,7 @@ export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {
               </div>
               <div class="field">
                 <label data-i18n="minClientVerLbl">最低客户端版本门禁（留空不限制 · 防降级绕过检测）</label>
-                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.50（低于该版本的同步将被拒收并提示升级）" />
+                <input id="setMinClientVer" class="mono" placeholder="例如 0.6.51（低于该版本的同步将被拒收并提示升级）" />
               </div>
             </div>
           </details>
@@ -3409,6 +3418,8 @@ const I18N = {
     masterQuickSyncHead: '立即同步订阅额度', copyCmd: '复制',
     rulesNote: '遵循 Google 家庭组规则（最多 6 人：1 位主号 + 最多 5 位家庭成员）。成员总额 100%：支持手动指定单人比例，未指定成员自动继承剩余份额；限额随主号周额度重置自动归零，历史用量永久保留。',
     boardNameLbl: '家庭组看板名称', accessModeLbl: '看板访问权限',
+    overQuotaActionLbl: '超额客户端管控策略（IDE / App / CLI 生效）',
+    overQuotaActionHint: '仅作用于家庭组绑定账号（切个人号自动放行、主号/管理员默认豁免）；绕过本地拦截继续消耗将触发 lock.bypassed 高危告警。',
     maskEmailLbl: '页面邮箱显示', maskIpLbl: '页面 IP 显示',
     warnPct: '份额预警比例 (%)', offlineHrs: '离线判定 (h)',
     syncIntervalLbl: '组员同步间隔（秒）',
@@ -3423,6 +3434,8 @@ const I18N = {
     integrityTitle: '防篡改审计与离线巡检', checkOffline: '立即检查离线', clearIntegrity: '清空记录',
     alertsTitle: '近期通知记录',
     save: '保存配置', testWebhook: '发送测试通知', edit: '编辑', pause: '停用', resume: '恢复',
+    lockMember: '锁定', unlockMember: '解锁', lockedTag: '已锁定', autoLockedTag: '自动锁定', exemptTag: '已豁免',
+    lockModeLbl: '客户端锁定状态', lockReasonLbl: '锁定原因（选填，将展示给成员）',
     rotate: '重置码', del: '移除', saveMember: '保存', cancel: '取消',
     copyInvite: '复制邀请码', copied: '已复制', pausedTag: '已停用',
     guideTitle: '30 秒加入家庭组（零隐私泄露）',
@@ -3454,6 +3467,8 @@ const I18N = {
     masterQuickSyncHead: 'Sync Quota Now', copyCmd: 'Copy',
     rulesNote: 'Follows Google Family Group rules (up to 6: 1 master + 5 members). Total share is 100%: pin custom % per member and unassigned members auto-inherit the remainder; limits auto-reset with the master weekly quota while usage history stays recorded.',
     boardNameLbl: 'Board title', accessModeLbl: 'Board access mode',
+    overQuotaActionLbl: 'Over-quota client enforcement (IDE / App / CLI)',
+    overQuotaActionHint: 'Applies only to bound family accounts (personal accounts pass through; manager is exempt from auto-lock). Continuing usage while locked raises a lock.bypassed alert.',
     maskEmailLbl: 'Board email visibility', maskIpLbl: 'Board IP visibility',
     warnPct: 'Share warn %', offlineHrs: 'Offline hours',
     syncIntervalLbl: 'Member sync interval (seconds)',
@@ -3468,6 +3483,8 @@ const I18N = {
     integrityTitle: 'Integrity audit & offline check', checkOffline: 'Check offline now', clearIntegrity: 'Clear log',
     alertsTitle: 'Recent alerts',
     save: 'Save changes', testWebhook: 'Send test alert', edit: 'Edit', pause: 'Pause', resume: 'Resume',
+    lockMember: 'Lock', unlockMember: 'Unlock', lockedTag: 'Locked', autoLockedTag: 'Auto-locked', exemptTag: 'Exempt',
+    lockModeLbl: 'Client lock status', lockReasonLbl: 'Lock reason (optional, shown to member)',
     rotate: 'Rotate', del: 'Remove', saveMember: 'Save', cancel: 'Cancel',
     copyInvite: 'Copy invite', copied: 'Copied', pausedTag: 'Paused',
     guideTitle: 'Join family group in 30 seconds',
@@ -3725,12 +3742,12 @@ function applyI18n() {
   syncCustomSelects();
   updateRangeTriggerLabel(lastBoardData?.window || null);
   updateAdminHeaderTitle();
-  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.50');
+  syncDisplayedVersion(boardServerVersion || adminServerVersion || '0.6.51');
   renderGuideBody();
 }
 
 function syncDisplayedVersion(ver) {
-  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.50';
+  const clean = String(ver || '').replace(/^v/i, '').trim() || '0.6.51';
   const badge = document.getElementById('boardVersionBadge');
   if (badge) {
     badge.textContent = 'v' + clean;
@@ -3747,7 +3764,7 @@ function syncDisplayedVersion(ver) {
 function renderGuideBody() {
   const el = document.getElementById('guideBody');
   if (!el) return;
-  const curVer = String(boardServerVersion || adminServerVersion || '0.6.50').replace(/^v/i, '').trim();
+  const curVer = String(boardServerVersion || adminServerVersion || '0.6.51').replace(/^v/i, '').trim();
   const upgradeCmd = 'agy-family update';
   if (lang === 'zh') {
     el.innerHTML =
@@ -4336,6 +4353,14 @@ function describeIntegrityEvent(ev) {
       fallbackZh: '系统仅统计「仅该成员有新增上报、其他成员在线且无新增」的干净单人窗口，其每掉 1% 对应上报的金额与 Token 均明显低于同组其他成员均值，疑似存在按比例缩水上报。',
       fallbackEn: 'Across clean solo-active quota drop windows (peers online & idle), this member reported far less USD and tokens per 1% pool drop than peers.',
     },
+    'lock.bypassed': {
+      tagZh: '绕过锁定',
+      tagEn: 'Lock bypassed',
+      titleZh: '被锁定成员绕过客户端拦截继续使用',
+      titleEn: 'Locked member bypassed client block',
+      fallbackZh: '该成员在锁定期间仍有新增消费上报，疑似手动禁用了本地 Hook 或通过未安装 Hook 的客户端继续消耗共享额度。',
+      fallbackEn: 'Member reported fresh usage while locked; likely disabled local hooks or used an unhooked client.',
+    },
   };
   const info = catalog[kind] || {
     tagZh: kind || '风险提示',
@@ -4910,6 +4935,15 @@ function renderMemberRows(d) {
     const integrityTag = m.integrityFlags7d > 0
       ? '<span class="ntag ntag-over" title="' + esc(lang === 'zh' ? '近 7 天检测到 ' + m.integrityFlags7d + ' 条异常风险记录，点击该行展开查看具体说明' : m.integrityFlags7d + ' risk event(s) detected in the past 7 days — click row for details') + '">' + (lang === 'zh' ? '风险 ' : 'Risk ') + m.integrityFlags7d + '</span>'
       : '';
+    const lockInfo = m.lock || null;
+    const lockTag = lockInfo?.locked
+      ? '<span class="ntag ntag-over" title="' + esc(
+          (lockInfo.source === 'manual'
+            ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked by manager')
+            : (lang === 'zh' ? '超额自动锁定（重置后自动恢复）' : 'Auto-locked due to quota limit')) +
+          (lockInfo.reason ? ' · ' + lockInfo.reason : '')
+        ) + '">' + esc(lockInfo.source === 'manual' ? t('lockedTag') : t('autoLockedTag')) + '</span>'
+      : '';
     // Only surface non-normal account states as loud pills on Row 1; verified accounts show a clean green check beside email on Row 2.
     const acctAlertTag = m.accountStatus === 'mismatch'
       ? '<span class="ntag ntag-warn" title="' + esc(lang === 'zh' ? '当前已切换到其他 Google 账号，期间用量自动免计' : 'Switched to a non-family Google account; usage excluded') + '">' + esc(t('acctMismatch')) + '</span>'
@@ -5077,7 +5111,7 @@ function renderMemberRows(d) {
       '<td><div class="member-cell">' +
         '<span class="toggle-tri' + (isExpanded ? ' open' : '') + '">' + triSvg + '</span>' +
         '<div class="member-info">' +
-          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + clientVerTag + statusTag + acctAlertTag + integrityTag + '</div>' +
+          '<div class="member-name-row"><span class="dot" style="background:' + esc(m.color) + '"></span><span class="member-name">' + esc(m.name) + '</span>' + roleTag + meTag + clientVerTag + lockTag + statusTag + acctAlertTag + integrityTag + '</div>' +
           '<div class="member-sub"><span class="meta-chunk"><span class="live-dot ' + (m.online ? 'on' : 'off') + '"></span><span>' + esc(m.online ? t('online') : t('offline')) + ' ' + esc(fmtAgo(m.lastSeenAt)) + '</span></span>' + emailRowItem + '</div>' +
           devRowHtml +
         '</div>' +
@@ -5634,6 +5668,8 @@ async function loadAdmin() {
   updateAdminHeaderTitle();
 
   document.getElementById('setBoardTitle').value = data.settings.boardTitle || '';
+  const oqaSel = document.getElementById('setOverQuotaAction');
+  if (oqaSel) oqaSel.value = ['auto-lock', 'manual-lock', 'notify'].includes(data.settings.overQuotaAction) ? data.settings.overQuotaAction : 'notify';
   const amSel = document.getElementById('setAccessMode');
   if (amSel) amSel.value = data.settings.boardAccessMode === 'cli-only' ? 'cli-only' : 'public';
   const meSel = document.getElementById('setMaskEmail');
@@ -5791,6 +5827,21 @@ async function loadAdmin() {
           }).join('') + '</div>'
         : '';
 
+      const lockInfo = m.lock || { locked: false, source: 'none', mode: 'auto', rawMode: 'auto', reason: '' };
+      const isLockedNow = Boolean(lockInfo.locked);
+      const lockAdminTag = isLockedNow
+        ? ' <span class="ntag ntag-over" title="' + esc(lockInfo.reason || (lockInfo.source === 'manual' ? (lang === 'zh' ? '管理员手动锁定' : 'Manually locked') : (lang === 'zh' ? '超额自动锁定' : 'Auto-locked'))) + '">' + esc(lockInfo.source === 'manual' ? t('lockedTag') : t('autoLockedTag')) + '</span>'
+        : lockInfo.mode === 'unlocked'
+          ? ' <span class="ntag ntag-good">' + esc(t('exemptTag')) + '</span>'
+          : '';
+      const curLockMode = lockInfo.rawMode || m.lock_mode || 'auto';
+      const curLockReason = m.lock_reason || '';
+      const lockActionBtn = !isMgr
+        ? (isLockedNow
+            ? '<button class="btn btn-sm" data-act="unlock" data-id="' + esc(m.id) + '" data-lock-src="' + esc(lockInfo.source || 'manual') + '" data-lock-until="' + esc(String(Number(lockInfo.until) || 0)) + '">' + esc(t('unlockMember')) + '</button>'
+            : '<button class="btn btn-sm" data-act="lock" data-id="' + esc(m.id) + '">' + esc(t('lockMember')) + '</button>')
+        : '';
+
       return '<div class="member-admin-card" data-mid="' + esc(m.id) + '">' +
         '<div class="member-admin-row">' +
           '<div class="member-admin-info">' +
@@ -5798,14 +5849,16 @@ async function loadAdmin() {
               '<span class="dot" style="background:' + esc(m.color) + '"></span>' +
               '<strong style="font-weight:600">' + esc(m.name) + '</strong>' +
               (isMgr ? '<span class="ntag ntag-gray">' + esc(t('roleManagerShort')) + '</span>' : '') +
+              lockAdminTag +
               acctAdminTag +
               verTag +
               multiDevTag +
               (paused ? '<span class="ntag ntag-warn">' + esc(t('pausedTag')) + '</span>' : '') +
             '</div>' +
-            '<div class="member-admin-meta mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + '</div>' +
+            '<div class="member-admin-meta mono">' + esc(fmtAgo(m.last_seen_at)) + (qHint ? ' · ' + esc(qHint) : '') + esc(emailInfo) + (curLockReason ? ' · ' + esc(curLockReason) : '') + '</div>' +
           '</div>' +
           '<div class="member-admin-actions">' +
+            lockActionBtn +
             '<button class="btn btn-sm" data-act="edit" data-id="' + esc(m.id) + '">' + esc(t('edit')) + '</button>' +
             '<button class="btn btn-sm" data-act="toggle" data-id="' + esc(m.id) + '" data-active="' + (m.active ? '1' : '0') + '">' + esc(paused ? t('resume') : t('pause')) + '</button>' +
             '<button class="btn btn-sm" data-act="rotate" data-id="' + esc(m.id) + '">' + esc(t('rotate')) + '</button>' +
@@ -5821,6 +5874,10 @@ async function loadAdmin() {
           '<div class="row-2">' +
             '<div class="field"><label>' + esc(t('quotaPctLbl')) + '</label><input data-f="quotaPct" class="mono" type="number" min="1" max="100" step="0.5" placeholder="' + esc(lang === 'zh' ? '留空 = 自动均分剩余份额' : 'Blank = auto-equal split') + '" value="' + (m.quota_pct ?? '') + '" /></div>' +
             '<div class="field"><label>' + esc(t('color')) + '</label><input data-f="color" type="color" value="' + esc(m.color || '#f54e00') + '" style="height:34px;padding:3px" /></div>' +
+          '</div>' +
+          '<div class="row-2">' +
+            '<div class="field"><label>' + esc(t('lockModeLbl')) + '</label><select data-f="lockMode"><option value="auto"' + (curLockMode === 'auto' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '跟随全局策略（默认）' : 'Follow group policy') + '</option><option value="locked"' + (curLockMode === 'locked' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '手动锁定（客户端拦截）' : 'Manual lock (block client)') + '</option><option value="unlocked"' + (curLockMode === 'unlocked' ? ' selected' : '') + '>' + esc(lang === 'zh' ? '豁免自动锁（允许继续用）' : 'Exempt from auto-lock') + '</option></select></div>' +
+            '<div class="field"><label>' + esc(t('lockReasonLbl')) + '</label><input data-f="lockReason" maxlength="160" placeholder="' + esc(lang === 'zh' ? '如：本周已超额，周日重置后恢复' : 'e.g. Over weekly share until Sunday reset') + '" value="' + esc(curLockReason) + '" /></div>' +
           '</div>' +
           '<div class="field"><label>' + esc(t('emailLbl')) + '</label><input data-f="email" class="mono" autocomplete="off" placeholder="' + esc(editEmailPh) + '" value="" /></div>' +
           '<div style="display:flex;gap:6px;align-items:center">' +
@@ -6230,6 +6287,8 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
       role: val('role'),
       color: val('color'),
       quotaPct: numOrNull('quotaPct'),
+      lockMode: val('lockMode'),
+      lockReason: val('lockReason').trim(),
     };
     if (emailInput !== '') patchBody.email = emailInput;
     await withBtnLoading(btn, async () => {
@@ -6244,6 +6303,36 @@ document.getElementById('adminMemberList').addEventListener('click', async (e) =
       } catch (err) {
         if (errSpan) errSpan.textContent = err.message;
       }
+    });
+    return;
+  }
+  if (act === 'lock' || act === 'unlock') {
+    const lockSrc = btn.getAttribute('data-lock-src') || 'manual';
+    const rawLockUntil = Number(btn.getAttribute('data-lock-until') || 0);
+    const nextLockMode = act === 'lock'
+      ? 'locked'
+      : (lockSrc === 'auto-quota' || lockSrc === 'auto-cap' ? 'unlocked' : 'auto');
+    const cycleExemptUntil = nextLockMode === 'unlocked' && rawLockUntil > Date.now() ? rawLockUntil : null;
+    await withBtnLoading(btn, async () => {
+      await adminReq('/api/admin/members/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify({
+          lockMode: nextLockMode,
+          ...(nextLockMode === 'auto' ? { lockReason: '', lockUntil: null } : {}),
+          ...(nextLockMode === 'unlocked' ? { lockUntil: cycleExemptUntil } : {}),
+        }),
+      });
+      showToast(
+        act === 'lock'
+          ? (lang === 'zh' ? '已锁定该成员（客户端将在约 1 分钟内生效拦截）' : 'Member locked (client blocks within ~1 min)')
+          : nextLockMode === 'unlocked'
+            ? (lang === 'zh'
+                ? (cycleExemptUntil ? '已解锁并豁免本轮自动锁（重置后自动恢复）' : '已解锁并豁免自动锁')
+                : (cycleExemptUntil ? 'Unlocked for this cycle (auto-restores on reset)' : 'Unlocked and exempted from auto-lock'))
+            : (lang === 'zh' ? '已解除锁定' : 'Member unlocked'),
+      );
+      await loadAdmin();
+      await fetchBoard({ silent: true });
     });
     return;
   }
@@ -7153,6 +7242,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
         method: 'PATCH',
         body: JSON.stringify({
           boardTitle: document.getElementById('setBoardTitle').value.trim(),
+          overQuotaAction: document.getElementById('setOverQuotaAction')?.value || 'notify',
           boardAccessMode: document.getElementById('setAccessMode')?.value === 'cli-only' ? 'cli-only' : 'public',
           maskPublicEmail: document.getElementById('setMaskEmail')?.value === 'true',
           maskPublicIp: document.getElementById('setMaskIp')?.value === 'true',

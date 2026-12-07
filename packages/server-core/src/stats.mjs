@@ -1166,6 +1166,120 @@ export function resolveMemberCap(member, period, settings) {
     : Number(settings.defaultCycleCapUsd || 0);
 }
 
+export function normalizeOverQuotaAction(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'auto-lock' || s === 'manual-lock' || s === 'notify') return s;
+  return 'notify';
+}
+
+export function normalizeMemberLockMode(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'locked' || s === 'unlocked' || s === 'auto') return s;
+  return 'auto';
+}
+
+export function sanitizeLockReason(raw) {
+  return String(raw ?? '')
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+/**
+ * Evaluate effective client lock state for a member.
+ * - Manual `locked` always blocks the bound family account until unlocked or `lock_until` expires.
+ * - Manual `unlocked` explicitly exempts the member from `auto-lock` until cleared or `lock_until` expires.
+ * - Under global `overQuotaAction === 'auto-lock'`, non-manager members reaching confirmed `over` quota
+ *   (never provisional) or explicit USD cap `over` are automatically locked until `resetAt`.
+ */
+export function evaluateMemberLockState({
+  member = {},
+  settings = {},
+  quotaMode = 'relative',
+  quotaStatus = 'ok',
+  quotaProvisional = false,
+  capStatus = 'ok',
+  capReason = '',
+  resetAt = null,
+  now = Date.now(),
+} = {}) {
+  const policy = normalizeOverQuotaAction(settings?.overQuotaAction);
+  const rawMode = normalizeMemberLockMode(member?.lock_mode ?? member?.lockMode);
+  const rawUntil = member?.lock_until ?? member?.lockUntil;
+  const parsedUntil = rawUntil !== null && rawUntil !== undefined && rawUntil !== '' ? Number(rawUntil) : NaN;
+  const lockUntil = Number.isFinite(parsedUntil) && parsedUntil > 0 ? Math.round(parsedUntil) : null;
+  const lockExpired = Boolean(lockUntil && lockUntil <= now);
+  const mode = lockExpired ? 'auto' : rawMode;
+  const reason = sanitizeLockReason(member?.lock_reason ?? member?.lockReason ?? '');
+  const rawLockedAt = member?.locked_at ?? member?.lockedAt;
+  const parsedLockedAt = rawLockedAt !== null && rawLockedAt !== undefined && rawLockedAt !== '' ? Number(rawLockedAt) : NaN;
+  const lockedAt = Number.isFinite(parsedLockedAt) && parsedLockedAt > 0 ? Math.round(parsedLockedAt) : null;
+
+  if (mode === 'locked') {
+    return {
+      locked: true,
+      source: 'manual',
+      mode: 'locked',
+      rawMode,
+      reason,
+      until: lockUntil,
+      lockedAt,
+      policy,
+    };
+  }
+
+  if (mode === 'unlocked') {
+    return {
+      locked: false,
+      source: 'exempt',
+      mode: 'unlocked',
+      rawMode,
+      reason,
+      until: lockUntil,
+      lockedAt: null,
+      policy,
+    };
+  }
+
+  const isManager = member?.role === 'manager';
+  if (policy === 'auto-lock' && !isManager) {
+    const confirmedQuotaOver = quotaStatus === 'over' && !quotaProvisional;
+    const hasExplicitMemberCap = Boolean(
+      (Number(member?.daily_cap_usd) || 0) > 0 ||
+        (Number(member?.weekly_cap_usd) || 0) > 0 ||
+        (Number(member?.cycle_cap_usd) || 0) > 0,
+    );
+    // In subscription/pool quota modes, ignore legacy defaultDailyCapUsd ($10) unless the admin set an explicit per-member cap.
+    const confirmedCapOver =
+      capStatus === 'over' && (quotaMode === 'relative' || hasExplicitMemberCap);
+    if (confirmedQuotaOver || confirmedCapOver) {
+      return {
+        locked: true,
+        source: confirmedQuotaOver ? 'auto-quota' : 'auto-cap',
+        mode: 'auto',
+        rawMode,
+        reason: '',
+        until: confirmedQuotaOver && resetAt && Number(resetAt) > now ? Number(resetAt) : null,
+        lockedAt: null,
+        capReason: confirmedCapOver ? String(capReason || '') : '',
+        policy,
+      };
+    }
+  }
+
+  return {
+    locked: false,
+    source: 'none',
+    mode: 'auto',
+    rawMode,
+    reason: '',
+    until: null,
+    lockedAt: null,
+    policy,
+  };
+}
+
 export function evaluateCapStatus(usedUsd, capUsd, warnPct = 80) {
   if (!capUsd || capUsd <= 0) return { pct: 0, status: 'ok' };
   const pct = Math.round((usedUsd / capUsd) * 1000) / 10;
@@ -1462,7 +1576,7 @@ export async function buildBoardPayload(
   }
 
   const membersRaw = await db.all(
-    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE active = 1 ORDER BY created_at ASC',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version, lock_mode, lock_reason, lock_until, locked_at FROM members WHERE active = 1 ORDER BY created_at ASC',
   );
   const quotasMap = resolveFamilyQuotas(membersRaw);
 
@@ -1765,6 +1879,17 @@ export async function buildBoardPayload(
     const effectivePoolUsedPct = subMember ? subMember.poolUsedPct : qEval.poolUsedPct;
     const effectiveQuotaUsedPct = subMember ? subMember.quotaUsedPct : qEval.quotaUsedPct;
     const effectiveQuotaStatus = subMember ? subMember.quotaStatus : qEval.quotaStatus;
+    const memberLock = evaluateMemberLockState({
+      member: raw,
+      settings,
+      quotaMode,
+      quotaStatus: effectiveQuotaStatus,
+      quotaProvisional: Boolean(subMember?.provisional),
+      capStatus: capEval.status,
+      capReason: win.period,
+      resetAt: subMember?.resetAt || null,
+      now,
+    });
     const sharePct = qEval.sharePct;
     const isOffline = !agg.lastSeenAt || now - agg.lastSeenAt > offlineThresholdMs;
     const cacheDenom = agg.inputTokens + agg.cacheReadTokens;
@@ -1860,6 +1985,7 @@ export async function buildBoardPayload(
       email: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
       emailHint: formatBoardEmail(raw.email_address, raw.email_hint, maskPublicEmail),
       accountStatus: raw.expected_email_hash ? raw.last_account_status || 'unknown' : 'unbound',
+      lock: memberLock,
       integrityFlags7d: integrityByMember.get(raw.id) || 0,
       subscriptionQuota: (() => {
         const mq = memberQuotasById.get(raw.id);
@@ -1998,6 +2124,7 @@ export async function buildBoardPayload(
       maskPublicEmail,
       maskPublicIp,
       minClientVersion: String(settings.minClientVersion || '').trim().replace(/^v/i, ''),
+      overQuotaAction: normalizeOverQuotaAction(settings.overQuotaAction),
     },
     cycleInfo: {
       ...cycleInfo,
@@ -2028,6 +2155,8 @@ export async function buildBoardPayload(
       isLowSampleRelative,
       warnQuotaCount,
       overQuotaCount,
+      lockedCount: members.filter((m) => m.lock?.locked).length,
+      overQuotaAction: normalizeOverQuotaAction(settings.overQuotaAction),
       pendingQuotaCount,
       warnCapCount,
       overCapCount,
@@ -2132,7 +2261,7 @@ export async function buildMemberDetailPayload(
   { period = 'today', from = '', to = '', envDefaults = {}, now = Date.now() } = {},
 ) {
   const member = await db.get(
-    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version FROM members WHERE id = ? AND active = 1',
+    'SELECT id, name, role, color, quota_pct, expected_email_hash, email_hint, email_address, last_account_status, daily_cap_usd, weekly_cap_usd, cycle_cap_usd, active, created_at, last_seen_at, last_client_kind, last_client_version, lock_mode, lock_reason, lock_until, locked_at FROM members WHERE id = ? AND active = 1',
     [memberId],
   );
   if (!member) return null;
@@ -2437,6 +2566,17 @@ export async function buildMemberDetailPayload(
 
   const offlineThresholdMs = Math.max(1, Number(settings.offlineAlertHours) || 48) * HOUR_MS;
   const online = Boolean(member.last_seen_at && now - member.last_seen_at <= offlineThresholdMs);
+  const memberLock = evaluateMemberLockState({
+    member,
+    settings,
+    quotaMode: quota.quotaMode,
+    quotaStatus: subDetailMember ? subDetailMember.quotaStatus : quota.today.quotaStatus,
+    quotaProvisional: Boolean(subDetailMember?.provisional),
+    capStatus: caps.capStatus,
+    capReason: caps.capReason,
+    resetAt: subDetailMember?.resetAt || null,
+    now,
+  });
 
   return {
     id: member.id,
@@ -2449,6 +2589,7 @@ export async function buildMemberDetailPayload(
     email: formatBoardEmail(member.email_address, member.email_hint, maskPublicEmail),
     emailHint: formatBoardEmail(member.email_address, member.email_hint, maskPublicEmail),
     accountStatus: member.expected_email_hash ? member.last_account_status || 'unknown' : 'unbound',
+    lock: memberLock,
     lastSeenAt: member.last_seen_at || null,
     lastClientKind: member.last_client_kind || null,
     lastClientVersion: member.last_client_version || null,

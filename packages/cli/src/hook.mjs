@@ -12,8 +12,10 @@ import { pathToFileURL } from 'node:url';
 import {
   buildSyncPayload,
   buildWindowsNodeInvocation,
+  detectLocalActiveAccountHash,
   extractEmailFromHookPayload,
   fetchBoardSummary,
+  fetchMemberLockStatus,
   getOrCreateSharedDeviceId,
   hashEmailSha256,
   inspectStatusLineTap,
@@ -39,8 +41,12 @@ import {
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
-export const HOOK_CLIENT_VERSION = '0.6.50';
+export const HOOK_CLIENT_VERSION = '0.6.51';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
+const LOCK_CHECK_TTL_UNLOCKED_MS = 60 * 1000;
+const LOCK_CHECK_TTL_LOCKED_MS = 15 * 1000;
+const LOCK_UNSUPPORTED_TTL_MS = 10 * 60 * 1000;
+const LOCK_ERROR_BACKOFF_MS = 30 * 1000;
 const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
 
 export const FAMILY_SKILL_MD = `---
@@ -318,6 +324,169 @@ function makeBar(pct, width = 10) {
   return '█'.repeat(filled) + '░'.repeat(width - filled);
 }
 
+function sanitizePlainInline(val, maxLen = 160) {
+  return String(val ?? '')
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function buildLockBlockedResponse(plainMessage) {
+  return {
+    injectSteps: [
+      {
+        errorMessage: {
+          userMessage: plainMessage,
+        },
+      },
+    ],
+    terminationBehavior: 'terminate',
+  };
+}
+
+function detectHookSurface(payload) {
+  const hint = `${String(payload?.transcriptPath || '')} ${String(payload?.artifactDirectoryPath || '')}`.toLowerCase();
+  if (/[\\/]antigravity-ide[\\/]/.test(hint)) return 'desktop';
+  if (/[\\/]antigravity-cli[\\/]/.test(hint)) return 'cli';
+  if (/[\\/]antigravity[\\/]/.test(hint)) return 'desktop';
+  return 'cli';
+}
+
+async function isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now }) {
+  const expected = normalizeSha256Hex(cfg?.expectedEmailHash || '');
+  if (!expected) return false;
+  if (hookEmailHash) return hookEmailHash !== expected;
+  const surface = detectHookSurface(payload);
+  try {
+    const detected = await detectLocalActiveAccountHash({
+      home,
+      clientKind: surface === 'desktop' ? 'extension' : 'cli',
+      expectedEmailHash: expected,
+      now,
+    });
+    const slotHash = normalizeSha256Hex(
+      surface === 'desktop'
+        ? detected?.bySource?.desktop || detected?.emailHash || ''
+        : detected?.bySource?.cli || detected?.emailHash || '',
+    );
+    return Boolean(slotHash && slotHash !== expected);
+  } catch {
+    return false;
+  }
+}
+
+function isEffectiveLockActive(lock, now) {
+  if (!lock || lock.locked !== true) return false;
+  const until = Number(lock.until) || 0;
+  if (until > 0 && until <= now) return false;
+  return true;
+}
+
+function formatLockBlockedMessage({ lock, statusSnapshot, cfg, now }) {
+  const parts = [];
+  const src = String(lock?.source || 'manual');
+  const reason = sanitizePlainInline(lock?.reason || '', 160);
+  if (src === 'manual') {
+    parts.push(`家庭组管理员已手动锁定当前成员${reason ? `（原因：${reason}）` : ''}。`);
+  } else if (src === 'auto-quota') {
+    const qUsed = statusSnapshot?.quotaUsedPct;
+    const pUsed = statusSnapshot?.poolUsedPct;
+    const qPct = statusSnapshot?.quotaPct;
+    const detail =
+      qUsed != null && pUsed != null && qPct != null
+        ? `（已用个人限额 ${numSafe(qUsed)}%，占共享池 ${numSafe(pUsed)}% / 分配份额 ${numSafe(qPct)}%）`
+        : '';
+    parts.push(`本轮家庭组共享额度已达到约定上限${detail}，已按管理员策略自动暂停使用。`);
+  } else if (src === 'auto-cap') {
+    parts.push('已达到家庭组管理员设置的消费上限，已按策略自动暂停使用。');
+  } else {
+    parts.push('当前成员已被家庭组管理员暂停使用。');
+  }
+  const until = Number(lock?.until || statusSnapshot?.resetAt || 0);
+  if (until > now) {
+    parts.push(`预计 ${fmtResetCdShort(until - now)} 后自动恢复。`);
+  }
+  const link = boardLinkFromConfig(cfg);
+  parts.push(
+    `如需继续使用，请切换到自己的非家庭组 Google 账号（切号后自动放行），或联系管理员在后台解锁；输入 /family 可查看详情${link ? `（${link}）` : ''}。`,
+  );
+  return `🔒 agy-family 已拦截本次请求（0 Tokens）：${parts.join(' ')}`;
+}
+
+async function resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork = true }) {
+  if (!cfg?.url || !cfg?.token) return null;
+  const cached = readJsonSafe(lockStatePath);
+  const cachedMatches =
+    cached &&
+    cached.url === cfg.url &&
+    (!cfg.memberId || !cached.memberId || cached.memberId === cfg.memberId);
+  const cachedSnap = cachedMatches ? cached : null;
+  const cachedAt = Number(cachedSnap?.checkedAt || 0);
+  const cachedSyncedAt = Number(cachedSnap?.syncedAt || 0);
+  const lastResSyncedAt = Number(lastRes?.syncedAt || 0);
+  const lastResLock = lastRes?.member?.lock && typeof lastRes.member.lock === 'object' ? lastRes.member.lock : null;
+
+  let activeSnap = cachedSnap;
+  if (lastResLock && lastResSyncedAt >= cachedSyncedAt) {
+    activeSnap = {
+      ...(cachedSnap || {}),
+      url: cfg.url,
+      syncedAt: lastResSyncedAt,
+      checkedAt: Math.max(cachedAt, lastResSyncedAt),
+      lock: lastResLock,
+      quotaMode: lastRes.member.quotaMode,
+      quotaStatus: lastRes.member.quotaStatus,
+      quotaUsedPct: lastRes.member.quotaUsedPct,
+      poolUsedPct: lastRes.member.poolUsedPct,
+      quotaPct: lastRes.member.quotaPct,
+      resetAt: lastRes.member.resetAt || lastRes.member.lock?.until || null,
+      capStatus: lastRes.member.capStatus,
+      capReason: lastRes.member.capReason,
+    };
+  }
+
+  const currentlyLocked = isEffectiveLockActive(activeSnap?.lock, now);
+  const unsupportedAt = Number(cachedSnap?.unsupportedAt || 0);
+  const errorAt = Number(cachedSnap?.errorAt || 0);
+  const ttlMs = currentlyLocked ? LOCK_CHECK_TTL_LOCKED_MS : LOCK_CHECK_TTL_UNLOCKED_MS;
+  const shouldRefresh =
+    allowNetwork &&
+    now - Math.max(cachedAt, lastResSyncedAt) >= ttlMs &&
+    (!unsupportedAt || now - unsupportedAt >= LOCK_UNSUPPORTED_TTL_MS) &&
+    (!errorAt || now - errorAt >= LOCK_ERROR_BACKOFF_MS);
+
+  if (shouldRefresh) {
+    const res = await fetchMemberLockStatus({ url: cfg.url, token: cfg.token, fetchFn, timeoutMs: 1200 });
+    if (res.ok && res.data?.lock) {
+      const nextSnap = {
+        url: cfg.url,
+        memberId: res.data.memberId || cfg.memberId || null,
+        checkedAt: now,
+        syncedAt: now,
+        lock: res.data.lock,
+        quotaMode: res.data.quotaMode,
+        quotaStatus: res.data.quotaStatus,
+        quotaUsedPct: res.data.quotaUsedPct,
+        poolUsedPct: res.data.poolUsedPct,
+        quotaPct: res.data.quotaPct,
+        resetAt: res.data.resetAt || res.data.lock?.until || null,
+        capStatus: res.data.capStatus,
+        capReason: res.data.capReason,
+      };
+      writeJsonAtomic(lockStatePath, nextSnap, 0o600);
+      return nextSnap;
+    }
+    if (res.unsupported) {
+      writeJsonAtomic(lockStatePath, { ...(activeSnap || {}), url: cfg.url, checkedAt: now, unsupportedAt: now }, 0o600);
+    } else {
+      writeJsonAtomic(lockStatePath, { ...(activeSnap || {}), url: cfg.url, errorAt: now }, 0o600);
+    }
+  }
+
+  return activeSnap;
+}
+
 function buildZeroTokenMarkdownResponse(markdown, plainSummary = 'Displayed agy-family output to user.') {
   return {
     injectSteps: [
@@ -425,8 +594,9 @@ function formatStatusMarkdown(board, cfg) {
         : m.accountStatus === 'verified'
           ? ' · ✓家庭组号'
           : '';
+    const lockBadge = m.lock?.locked ? ' · 🔒已锁定' : '';
     const statusStr =
-      (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + acctBadge;
+      (qStatus === 'over' ? '🔴 超份额' : qStatus === 'warn' ? '🟡 偏高' : m.online ? '🟢 在线' : '⚪ 离线') + lockBadge + acctBadge;
     const progress = qStatus === 'pending' ? `待核对（分配 ${qPct}%）` : `\`${makeBar(Math.min(100, qUsed))}\` 份额 ${qPct}%`;
     lines.push(`| ${nameStr} | ${statusStr} | ${progress} | **${numSafe(m.sharePct)}%** | ${numSafe(m.usedTokens)} / ${numSafe(m.steps)} |`);
   }
@@ -463,28 +633,54 @@ export async function handlePreInvocation(
   } = {},
 ) {
   if (!payload || typeof payload !== 'object') return {};
-  if (typeof payload.invocationNum === 'number' && payload.invocationNum !== 0) {
-    return {};
-  }
 
+  const surface = detectHookSurface(payload);
   const hookEmail = extractEmailFromHookPayload(payload);
-  if (hookEmail) {
-    const h = hashEmailSha256(hookEmail);
-    if (h) writeActiveAccountCache(h, { home, slot: 'cli', source: 'hook', now });
+  const hookEmailHash = hookEmail ? hashEmailSha256(hookEmail) : '';
+  if (hookEmailHash) {
+    writeActiveAccountCache(hookEmailHash, { home, slot: surface, source: 'hook', now });
   }
 
   const cfgPath = join(clientConfigDir(home), 'client.json');
   const lastResPath = join(clientConfigDir(home), 'last-result.json');
   const lastPayloadPath = join(clientConfigDir(home), 'last-payload.json');
   const reminderPath = join(clientConfigDir(home), 'last-reminder.json');
+  const lockStatePath = join(clientConfigDir(home), 'lock-state.json');
+
+  // For subsequent invocations within an active turn (invocationNum > 0), only enforce hard locks
+  // (using cached lock state, refreshing at most once per minute to stop runaway multi-step loops).
+  if (typeof payload.invocationNum === 'number' && payload.invocationNum !== 0) {
+    const cfg = readJsonSafe(cfgPath);
+    if (!cfg?.url || !cfg?.token) return {};
+    const lastRes = readJsonSafe(lastResPath);
+    const lockSnap = await resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork: true });
+    if (isEffectiveLockActive(lockSnap?.lock, now)) {
+      const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
+      if (!personal) {
+        return buildLockBlockedResponse(formatLockBlockedMessage({ lock: lockSnap.lock, statusSnapshot: lockSnap, cfg, now }));
+      }
+    }
+    return {};
+  }
 
   const cmd = parseFamilySlashCommand(payload.lastUserInput);
 
-  // Normal prompt (not a bare /family slash command): optionally inject a non-blocking gentle quota/cap or version reminder.
+  // Normal prompt (not a bare /family slash command): enforce active locks (0 tokens), or inject a non-blocking gentle reminder.
   if (!cmd) {
     const cfg = readJsonSafe(cfgPath);
     const lastRes = readJsonSafe(lastResPath);
-    if (!cfg?.url || !lastRes) return {};
+    if (!cfg?.url) return {};
+
+    const lockSnap = await resolveCurrentLockSnapshot({ cfg, lastRes, lockStatePath, fetchFn, now, allowNetwork: true });
+    if (isEffectiveLockActive(lockSnap?.lock, now)) {
+      const personal = await isSurfaceOnPersonalAccount({ cfg, payload, hookEmailHash, home, now });
+      if (!personal) {
+        return buildLockBlockedResponse(formatLockBlockedMessage({ lock: lockSnap.lock, statusSnapshot: lockSnap, cfg, now }));
+      }
+      return {};
+    }
+
+    if (!lastRes) return {};
 
     const tryVersionReminder = () => {
       const verNotice = checkPreInvocationVersionReminder({
@@ -649,6 +845,7 @@ export async function handlePreInvocation(
     cancelPendingSync(home);
     if (existsSync(cfgPath)) rmSync(cfgPath, { force: true });
     if (existsSync(lastResPath)) rmSync(lastResPath, { force: true });
+    if (existsSync(lockStatePath)) rmSync(lockStatePath, { force: true });
     rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
     return buildZeroTokenMarkdownResponse('✅ 已退出家庭组并清除本地邀请 Token（~/.config/agy-family/client.json）。');
   }
@@ -753,8 +950,11 @@ export async function handlePreInvocation(
         m.quotaMode === 'subscription'
           ? `本轮周限额估算已用 \`${numSafe(m.quotaUsedPct)}%\`（占总池 \`${numSafe(m.poolUsedPct)}%\` / 分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 今日参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`
           : `今日占比 \`${numSafe(m.sharePct)}%\`（分配份额 \`${numSafe(m.quotaPct ?? 100)}%\` · 参考 \`${fmtUsd(m.dailyUsedUsd)}\`）`;
+      const lockSuffix = isEffectiveLockActive(m.lock, now)
+        ? `\n\n🔒 **客户端锁定生效中**：${m.lock.source === 'manual' ? '管理员已手动锁定' : '已触发超额自动锁定'}${m.lock.reason ? `（${sanitizeMdInline(m.lock.reason, 120)}）` : ''}。`
+        : '';
       return buildZeroTokenMarkdownResponse(
-        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}${verSuffix}`,
+        `✅ 同步完成（${cmd.fullSync ? '全量' : '增量'} \`${numSafe(res?.acceptedBuckets)}\` 桶）· **${sanitizeMdInline(m.name || cfg.memberName || '本人', 40)}**${acctSuffix} ${quotaDetail}${lockSuffix}${verSuffix}`,
       );
     } catch (err) {
       if (isVersionBlockedError(err)) {
@@ -840,6 +1040,27 @@ async function uploadHeadless({ cfg, fullSync = false, home = homedir(), fetchFn
   }
   assertCurrentClient(cfg, home);
   writeJsonAtomic(lastResPath, res, 0o600);
+  if (res?.member?.lock && typeof res.member.lock === 'object') {
+    writeJsonAtomic(
+      join(dir, 'lock-state.json'),
+      {
+        url: cfg.url,
+        memberId: res.member.id || cfg.memberId || null,
+        checkedAt: Number(res.syncedAt) || Date.now(),
+        syncedAt: Number(res.syncedAt) || Date.now(),
+        lock: res.member.lock,
+        quotaMode: res.member.quotaMode,
+        quotaStatus: res.member.quotaStatus,
+        quotaUsedPct: res.member.quotaUsedPct,
+        poolUsedPct: res.member.poolUsedPct,
+        quotaPct: res.member.quotaPct,
+        resetAt: res.member.resetAt || res.member.lock?.until || null,
+        capStatus: res.member.capStatus,
+        capReason: res.member.capReason,
+      },
+      0o600,
+    );
+  }
   rememberServerSyncInterval({ home, intervalSeconds: res?.syncIntervalSeconds });
   if (res.usageSyncComplete) noteAutoSyncCompleted({ home });
 

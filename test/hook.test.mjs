@@ -314,17 +314,18 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
     );
 
     let t0 = 10_000_000_000;
-    const r1 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'hello' }, { home, now: t0 });
+    const offlineFetch = async () => new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+    const r1 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'hello' }, { home, fetchFn: offlineFetch, now: t0 });
     assert.ok(!r1.cancelInvocation, 'Version reminder must be non-blocking');
     assert.match(r1.injectSteps[0].systemMessage.metadata.user_markdown, /落后于家庭组看板 `v9\.9\.9`/);
     assert.match(r1.injectSteps[0].systemMessage.metadata.user_markdown, /agy-family update/);
 
     // Silent within 24h
-    const r2 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'still working' }, { home, now: t0 + 12 * 3_600_000 });
+    const r2 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'still working' }, { home, fetchFn: offlineFetch, now: t0 + 12 * 3_600_000 });
     assert.deepEqual(r2, {});
 
     // Fires again after 24h
-    const r3 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'next day' }, { home, now: t0 + OUTDATED_REMINDER_COOLDOWN_MS + 1000 });
+    const r3 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'next day' }, { home, fetchFn: offlineFetch, now: t0 + OUTDATED_REMINDER_COOLDOWN_MS + 1000 });
     assert.match(r3.injectSteps[0].systemMessage.metadata.user_markdown, /v9\.9\.9/);
 
     // Escalation to 426 blocked bypasses 24h cooldown immediately!
@@ -337,14 +338,14 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
     assert.equal(recordVersionBlockResult({ home, err: err426, now: t0 + OUTDATED_REMINDER_COOLDOWN_MS + 5000 }), true);
 
     const tBlocked = t0 + OUTDATED_REMINDER_COOLDOWN_MS + 10_000;
-    const rBlk1 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping' }, { home, now: tBlocked });
+    const rBlk1 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping' }, { home, fetchFn: offlineFetch, now: tBlocked });
     assert.match(rBlk1.injectSteps[0].systemMessage.metadata.user_markdown, /同步已暂停/);
     assert.match(rBlk1.injectSteps[0].systemMessage.metadata.user_markdown, /v9\.5\.0/);
 
     // Blocked silent within 2h, fires again after 2h
-    const rBlk2 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping2' }, { home, now: tBlocked + 3_600_000 });
+    const rBlk2 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping2' }, { home, fetchFn: offlineFetch, now: tBlocked + 3_600_000 });
     assert.deepEqual(rBlk2, {});
-    const rBlk3 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping3' }, { home, now: tBlocked + BLOCKED_REMINDER_COOLDOWN_MS + 1000 });
+    const rBlk3 = await handlePreInvocation({ invocationNum: 0, lastUserInput: 'ping3' }, { home, fetchFn: offlineFetch, now: tBlocked + BLOCKED_REMINDER_COOLDOWN_MS + 1000 });
     assert.match(rBlk3.injectSteps[0].systemMessage.metadata.user_markdown, /同步已暂停/);
 
     // 3. `/family` inline summary appends upgrade notice when board.serverVersion > local
@@ -401,5 +402,102 @@ test('client version-lag reminders: 24h outdated cooldown, 2h 426-block escalati
     );
   } finally {
     db.close();
+  }
+});
+
+test('PreInvocation client lock enforcement across IDE, Antigravity 2.0 App, and CLI: blocks family account, allows personal account & /family, stops mid-turn loops, and releases on unlock', async () => {
+  const { createApp } = await import('../packages/server-core/src/index.mjs');
+  const { createSqliteAdapter } = await import('../packages/server-node/src/db-sqlite.mjs');
+  const { hashEmailSha256 } = await import('../packages/core/src/index.mjs');
+
+  const home = mkdtempSync(join(tmpdir(), 'agf-lock-hook-'));
+  const db = createSqliteAdapter(':memory:');
+  let clock = Date.UTC(2026, 11, 7, 12, 0, 0);
+  try {
+    const app = createApp({ db, adminKey: 'hl-key', publicBaseUrl: 'https://hl.example.com', nowFn: () => clock });
+    const appFetch = (url, init) => app(new Request(url, init));
+    const adminReq = (path, method, body) =>
+      app(new Request(`https://hl.example.com${path}`, {
+        method,
+        headers: { 'X-Admin-Key': 'hl-key', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }));
+
+    const bob = await (await adminReq('/api/admin/members', 'POST', { name: 'Bob', role: 'member', email: 'bob@gmail.com' })).json();
+    const bobHash = hashEmailSha256('bob@gmail.com');
+
+    const cfgDir = join(home, '.config', 'agy-family');
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(
+      join(cfgDir, 'client.json'),
+      JSON.stringify({ url: 'https://hl.example.com', token: bob.token, memberId: bob.member.id, expectedEmailHash: bobHash }),
+      'utf8',
+    );
+
+    // 1. Unlocked initially -> passes through
+    const pass1 = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'Write tests', userEmail: 'bob@gmail.com', transcriptPath: '/u/.gemini/antigravity-ide/brain/1/transcript.jsonl' },
+      { home, fetchFn: appFetch, now: clock },
+    );
+    assert.deepEqual(pass1, {});
+
+    // 2. Admin manually locks Bob with ANSI/newline payload -> must sanitize and block across IDE, App 2.0, and CLI!
+    await adminReq(`/api/admin/members/${bob.member.id}`, 'PATCH', {
+      lockMode: 'locked',
+      lockReason: '\x1b[31m本周额度超标\x1b[0m\n周日恢复',
+      lockDurationHours: 4,
+    });
+    clock += 65_000; // exceed 60s unlocked cache TTL
+
+    for (const [label, transcriptPath] of [
+      ['Antigravity IDE', '/u/.gemini/antigravity-ide/brain/1/transcript.jsonl'],
+      ['Antigravity 2.0 App', '/u/.gemini/antigravity/brain/2/transcript.jsonl'],
+      ['Antigravity CLI', '/u/.gemini/antigravity-cli/brain/3/transcript.jsonl'],
+    ]) {
+      const blocked = await handlePreInvocation(
+        { invocationNum: 0, lastUserInput: 'Refactor module', userEmail: 'bob@gmail.com', transcriptPath },
+        { home, fetchFn: appFetch, now: clock },
+      );
+      assert.equal(blocked.terminationBehavior, 'terminate', `${label} must terminate while locked`);
+      const errMsg = blocked.injectSteps?.[0]?.errorMessage?.userMessage || '';
+      assert.match(errMsg, /已拦截本次请求/, `${label} must show user-facing block errorMessage`);
+      assert.match(errMsg, /本周额度超标 周日恢复/, `${label} must sanitize lock reason`);
+      assert.equal(errMsg.includes('\x1b['), false, `${label} must strip ANSI escapes`);
+      assert.match(errMsg, /3h59m 后自动恢复/, `${label} must show auto-unlock countdown`);
+    }
+
+    // 3. Mid-turn runaway loop (invocationNum > 0) is also terminated while locked!
+    const midBlocked = await handlePreInvocation(
+      { invocationNum: 4, lastUserInput: 'Refactor module', userEmail: 'bob@gmail.com', transcriptPath: '/u/.gemini/antigravity-cli/brain/3/transcript.jsonl' },
+      { home, fetchFn: appFetch, now: clock + 2_000 },
+    );
+    assert.equal(midBlocked.terminationBehavior, 'terminate');
+
+    // 4. Bare /family slash command ALWAYS works even while locked!
+    const slashRes = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: '/family', userEmail: 'bob@gmail.com' },
+      { home, fetchFn: appFetch, now: clock + 3_000 },
+    );
+    assert.equal(slashRes.terminationBehavior, 'terminate');
+    assert.match(slashRes.injectSteps[0].systemMessage.metadata.user_markdown, /🔒已锁定/);
+
+    // 5. Switching to a personal non-family Google account immediately passes through unblocked!
+    const personalPass = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'Personal side project', userEmail: 'bob-personal@gmail.com', transcriptPath: '/u/.gemini/antigravity-ide/brain/9/transcript.jsonl' },
+      { home, fetchFn: appFetch, now: clock + 4_000 },
+    );
+    assert.deepEqual(personalPass, {}, 'Personal non-family account must NEVER be blocked by family lock');
+
+    // 6. Admin clicks Unlock -> within 15s locked TTL, Bob's next family prompt immediately passes through!
+    await adminReq(`/api/admin/members/${bob.member.id}`, 'PATCH', { lockMode: 'auto' });
+    clock += 16_000;
+    const afterUnlock = await handlePreInvocation(
+      { invocationNum: 0, lastUserInput: 'Back to work', userEmail: 'bob@gmail.com', transcriptPath: '/u/.gemini/antigravity-ide/brain/1/transcript.jsonl' },
+      { home, fetchFn: appFetch, now: clock },
+    );
+    assert.deepEqual(afterUnlock, {}, 'Member must unblock within 15s of admin unlock');
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
   }
 });
