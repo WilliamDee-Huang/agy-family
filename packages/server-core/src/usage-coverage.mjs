@@ -54,7 +54,7 @@ export async function recordPoolChanges(db, before, after) {
 export const deviceCoverageSql = `SELECT d.*, c.through_at FROM member_devices d LEFT JOIN device_sync_coverage c
   ON c.member_id=d.member_id AND c.device_id=d.device_id ORDER BY d.last_seen_at DESC`;
 
-export function assessQuotaWindows({ quota, changes, devices, members, buckets, classify, now }) {
+export function assessQuotaWindows({ quota, changes, devices, members, buckets, classify, costOf, now }) {
   const byMember = new Map(members.map((m) => [m.id, new Map()]));
   for (const d of devices) {
     const known = byMember.get(d.member_id);
@@ -78,7 +78,7 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
     const evidenceStart = change?.previous_at ? Math.floor(change.previous_at / HOUR) * HOUR : cycleStartMs;
     const usage = new Map();
     const cycleDevicesByMember = new Map();
-    let tokens = 0, steps = 0, matchingActivity = false;
+    let usd = 0, tokens = 0, steps = 0, matchingActivity = false;
     for (const b of buckets) {
       if (!byMember.has(b.member_id) || b.bucket_hour_ms < cycleStartMs || b.bucket_hour_ms > Math.min(observedAt, now)) continue;
       if (b.device_id) {
@@ -92,11 +92,13 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
       if (classify(b.model) !== family) continue;
       const t = (b.input_tokens || 0) + (b.output_tokens || 0) + (b.cache_read_tokens || 0);
       const s = b.steps || 0;
-      if (!t && !s) continue;
-      const member = usage.get(b.member_id) || { tokens: 0, steps: 0 };
-      member.tokens += t; member.steps += s;
+      const rawUsd = typeof costOf === 'function' ? Number(costOf(b)) : 0;
+      const u = Number.isFinite(rawUsd) && rawUsd > 0 ? rawUsd : 0;
+      if (!u && !t && !s) continue;
+      const member = usage.get(b.member_id) || { usd: 0, tokens: 0, steps: 0 };
+      member.usd += u; member.tokens += t; member.steps += s;
       usage.set(b.member_id, member);
-      tokens += t; steps += s;
+      usd += u; tokens += t; steps += s;
       if (b.bucket_hour_ms >= evidenceStart) matchingActivity = true;
     }
     let coveredMembers = 0;
@@ -116,8 +118,8 @@ export function assessQuotaWindows({ quota, changes, devices, members, buckets, 
     }
     const reason = pct >= 100 ? null : coveredMembers < members.length ? 'coverage' : !matchingActivity ? 'no-matching-usage' : null;
     out[pool] = { info: { pool, remainingPct: pct, previousPct, dropPct: previousPct == null ? null : Math.round((previousPct - pct) * 10) / 10,
-      observedAt, resetAt, cycleStartMs, coveredMembers, memberCount: members.length, tokens, steps,
-      status: reason ? 'pending' : 'ready', reason }, usage };
+      observedAt, resetAt, cycleStartMs, coveredMembers, memberCount: members.length, usd: Math.round(usd * 10_000) / 10_000, tokens, steps,
+      status: reason ? 'pending' : 'ready', reason }, totals: { usd, tokens, steps }, usage };
   }
   return out;
 }

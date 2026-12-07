@@ -545,14 +545,25 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
     if (!r || typeof r.scope !== 'string' || !r.scope.startsWith('member:')) continue;
     const mid = r.scope.slice(7);
     const m = memberById.get(mid);
-    if (!m || m.last_account_status === 'mismatch') continue;
+    if (!m) continue;
     const ev = evaluateSubscriptionQuotaRow(r, now);
     if (!ev.configured) continue;
-    memberQuotasById.set(mid, ev);
+    const isMismatch = m.last_account_status === 'mismatch';
+    if (!isMismatch) {
+      memberQuotasById.set(mid, ev);
+    }
 
+    // Preserve a previously verified family-pool snapshot even if the member later
+    // temporarily switches to a non-family account (`mismatch`) or signs out (`unknown`):
+    // mismatch/unverified syncs never overwrite `subscription_quotas`, and changing a
+    // member's bound email purges their `member:<id>` row.
+    const rowSource = String(r.source || 'sync');
+    const isVerifiedMemberRow =
+      rowSource === 'sync-verified' ||
+      (rowSource !== 'sync-unbound' && (m.last_account_status === 'verified' || isMismatch));
     const isEligible =
-      m.role === 'manager' ||
-      (Boolean(m.expected_email_hash) && m.last_account_status === 'verified');
+      (m.role === 'manager' && rowSource !== 'sync-unbound') ||
+      (Boolean(m.expected_email_hash) && isVerifiedMemberRow);
     if (isEligible) {
       eligibleMembers.push({
         row: r,
@@ -817,8 +828,12 @@ export function computeSubscriptionQuotaAllocation({
   masterSubscriptionQuota, buckets = [], membersRaw = [], devices = [], changes = [], quotasMap = new Map(), settings = {}, now = Date.now(),
 } = {}) {
   const members = membersRaw.filter((m) => m && (m.active === undefined || m.active));
+  const costOf = (b) => {
+    const parts = computeBucketCostParts(b, settings);
+    return parts.inputUsd + parts.outputUsd + parts.cacheReadUsd;
+  };
   const windows = assessQuotaWindows({ quota: masterSubscriptionQuota, changes, devices, members, buckets, now,
-    classify: (model) => classifyQuotaPoolForModel(normalizeModelName(model)) });
+    classify: (model) => classifyQuotaPoolForModel(normalizeModelName(model)), costOf });
   const quotaWindows = Object.values(windows).map((w) => w.info);
   const active = members.length > 0 && quotaWindows.length > 0;
   const weekly = ['gemini-weekly', '3p-weekly'].map((key) => windows[key]?.info).filter(Boolean);
@@ -832,13 +847,14 @@ export function computeSubscriptionQuotaAllocation({
     const evaluatePool = (poolKey, key) => {
       const w = windows[key];
       if (!w) return { available: false, poolKey };
-      const { info, usage } = w;
+      const { info, totals, usage } = w;
       const consumed = roundPct(100 - info.remainingPct);
-      const basis = info.tokens > 0 ? 'tokens' : 'steps';
-      const hasUsage = info[basis] > 0;
+      const denom = totals || info;
+      const basis = denom.usd > 0 ? 'usd' : denom.tokens > 0 ? 'tokens' : 'steps';
+      const hasUsage = denom[basis] > 0;
       const unattributedEmpty = consumed > 0 && !hasUsage;
       const provisional = Boolean(consumed > 0 && info.status === 'pending');
-      const weight = hasUsage ? (usage.get(m.id)?.[basis] || 0) / info[basis] : 0;
+      const weight = hasUsage ? (usage.get(m.id)?.[basis] || 0) / denom[basis] : 0;
       const memberPoolPct = unattributedEmpty ? null : roundPct(consumed * weight);
       const quotaUsedPct = unattributedEmpty ? null : roundPct((memberPoolPct / quota) * 100);
       const status = unattributedEmpty

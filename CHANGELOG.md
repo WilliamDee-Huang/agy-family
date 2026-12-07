@@ -2,6 +2,14 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.50] - 2026-12-07
+
+### Fixed
+- **Preserve verified member quota snapshots across temporary non-family account switches & weight pool shares by pricing-engine USD (`packages/server-core/src/stats.mjs`, `packages/server-core/src/index.mjs`, `packages/server-core/src/usage-coverage.mjs`)**:
+  - Stopped `reconcileFamilySubscriptionQuota` from discarding a bound member's previously verified `member:<id>` snapshot when they later temporarily switch to a non-family personal account (`mismatch`), preventing the shared family pool from rolling back to older `master` snapshots.
+  - Hardened `POST /api/sync` and `PATCH /api/admin/members/:id` so bound member quota rows are written only when verified (`sync-verified`), unbound regular member rows are isolated (`sync-unbound`), and rebinding/clearing a member's email immediately purges their prior `member:<id>` row.
+  - Switched per-member shared-pool share attribution from unweighted raw tokens (`input + output + cacheRead`) to exact pricing-engine USD cost (`inputUsd + outputUsd + cacheReadUsd`, falling back to `tokens`/`steps` only when priced USD is zero), preventing high prompt-cache workloads or cheaper models from being over-blamed for pool drops.
+
 ## [0.6.49] - 2026-12-05
 
 ### Added

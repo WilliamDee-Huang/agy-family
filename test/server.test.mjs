@@ -3690,3 +3690,218 @@ test('AI Pro Claude pool attribution: hour-aligned audit diagnostics, Pro drop f
 
   db.close();
 });
+
+test('quota sync accuracy v0.6.50: verified member snapshot survives later mismatch, purges on email rebind, and weights pool shares by estUsd', async () => {
+  const { sha256Hex } = await import('../packages/server-core/src/crypto.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const app = createApp({ db, adminKey: 'acc-key', publicBaseUrl: 'https://acc.example.com', nowFn: () => now });
+  const adminHeaders = { 'X-Admin-Key': 'acc-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://acc.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const xy = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'xy', role: 'manager', email: 'xy@gmail.com', quotaPct: 50 } })).json();
+  const lkj = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'lkj', role: 'member', email: 'lkj@gmail.com', quotaPct: 50 } })).json();
+  const carol = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'carol', role: 'member' } })).json();
+  const xyHash = await sha256Hex('xy@gmail.com');
+  const lkjHash = await sha256Hex('lkj@gmail.com');
+  const wrongHash = await sha256Hex('personal@gmail.com');
+  const gemResetIso = new Date(Date.UTC(2026, 11, 10, 12, 0, 0)).toISOString();
+  const tpResetIso = new Date(Date.UTC(2026, 11, 11, 9, 0, 0)).toISOString();
+
+  // 1. Manager syncs Day 1 master quota (Gemini 46.9%, Claude 100%)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${xy.token}` },
+    body: {
+      deviceId: 'dev_xy',
+      account: { emailHash: xyHash },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: xyHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.469, resetTime: gemResetIso },
+          '3p-weekly': { remainingFraction: 1.0, resetTime: tpResetIso },
+        },
+      },
+    },
+  });
+
+  // 2. Bound member lkj syncs verified Day 2 quota (Gemini 0.4%, Claude 83.5%)
+  now = Date.UTC(2026, 11, 4, 10, 0, 0);
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'dev_lkj',
+      account: { emailHash: lkjHash },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: lkjHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          'gemini-weekly': { remainingFraction: 0.004, resetTime: gemResetIso },
+          '3p-weekly': { remainingFraction: 0.835, resetTime: tpResetIso },
+        },
+      },
+    },
+  });
+  let board = await (await req('/api/board?period=7d')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 0.4);
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 83.5);
+
+  // 3. On Day 6, lkj switches to a non-family personal account (mismatch) and even sends bogus 99% quota
+  //    -> mismatch quota is ignored AND board MUST NOT roll back 4 days to xy's Day 1 46.9% / 100%!
+  now = Date.UTC(2026, 11, 7, 10, 0, 0);
+  const mismatchRes = await (
+    await req('/api/sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${lkj.token}` },
+      body: {
+        deviceId: 'dev_lkj',
+        account: { emailHash: wrongHash, status: 'mismatch' },
+        buckets: [],
+        subscriptionQuota: {
+          emailHash: wrongHash,
+          planTier: 'Google AI Pro',
+          observedAt: now,
+          buckets: {
+            'gemini-weekly': { remainingFraction: 0.99, resetTime: gemResetIso },
+            '3p-weekly': { remainingFraction: 0.99, resetTime: tpResetIso },
+          },
+        },
+      },
+    })
+  ).json();
+  assert.equal(mismatchRes.masterQuotaUpdated, false);
+  board = await (await req('/api/board?period=7d')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 0.4, 'Must preserve verified member snapshot during later mismatch');
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 83.5, 'Must not roll back Claude weekly pool on later mismatch');
+  const lkjBoardRow = board.members.find((m) => m.id === lkj.member.id);
+  assert.equal(lkjBoardRow.accountStatus, 'mismatch');
+  assert.equal(lkjBoardRow.subscriptionQuota, null, 'Per-member personal quota readout stays hidden while on mismatch');
+
+  // 3b. Legacy pre-v0.6.50 production rows stored with source='sync' also survive mismatch seamlessly
+  await db.run("UPDATE subscription_quotas SET source = 'sync' WHERE scope = ?", [`member:${lkj.member.id}`]);
+  board = await (await req('/api/board?period=7d')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 0.4);
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 83.5);
+
+  // 4. Unbound member carol syncs personal quota (5%), then admin binds carol's email
+  //    -> unbound row is tagged sync-unbound AND purged on email binding change so it never pollutes the pool!
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${carol.token}` },
+    body: {
+      deviceId: 'dev_carol',
+      buckets: [],
+      subscriptionQuota: {
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          '3p-weekly': { remainingFraction: 0.05, resetTime: tpResetIso },
+        },
+      },
+    },
+  });
+  board = await (await req('/api/board?period=7d')).json();
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 83.5, 'Unbound member quota must not affect family pool');
+  const carolRowBeforeBind = await db.get('SELECT source FROM subscription_quotas WHERE scope = ?', [`member:${carol.member.id}`]);
+  assert.equal(carolRowBeforeBind.source, 'sync-unbound');
+
+  await req(`/api/admin/members/${carol.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { email: 'carol@gmail.com' },
+  });
+  const carolRowAfterBind = await db.get('SELECT * FROM subscription_quotas WHERE scope = ?', [`member:${carol.member.id}`]);
+  assert.equal(carolRowAfterBind, null, 'Changing bound email must purge prior member quota row');
+  board = await (await req('/api/board?period=7d')).json();
+  assert.equal(board.masterSubscriptionQuota.thirdParty.weeklyPct, 83.5);
+
+  // 5. Rebinding lkj to a different email purges his previous member:<id> snapshot cleanly
+  await req(`/api/admin/members/${lkj.member.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: { email: 'lkj-new@gmail.com' },
+  });
+  const lkjRowAfterRebind = await db.get('SELECT * FROM subscription_quotas WHERE scope = ?', [`member:${lkj.member.id}`]);
+  assert.equal(lkjRowAfterRebind, null);
+
+  // 6. Pricing-weighted (`usd`) pool share allocation:
+  //    Remove carol so xy (50%) & lkj (50%) cleanly split a 40%-consumed Claude pool and 20%-consumed Gemini pool.
+  await req(`/api/admin/members/${carol.member.id}`, { method: 'DELETE', headers: adminHeaders });
+  const lkjNewHash = await sha256Hex('lkj-new@gmail.com');
+  const curHour = Math.floor(now / 3_600_000) * 3_600_000;
+  // xy: 400k output on Claude Opus 5.5 ($20/1M -> $8.00) + 1M input on Gemini 4 Neon ($3/1M -> $3.00)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${xy.token}` },
+    body: {
+      deviceId: 'dev_xy',
+      account: { emailHash: xyHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 1_400_000 },
+      buckets: [
+        { hourMs: curHour, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 0, outputTokens: 400_000, cacheReadTokens: 0, steps: 10 },
+        { hourMs: curHour, source: 'cli', model: 'Gemini 4 Neon', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 10 },
+      ],
+      subscriptionQuota: {
+        emailHash: xyHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: {
+          '3p-weekly': { remainingFraction: 0.6, resetTime: tpResetIso }, // 40% consumed
+          'gemini-weekly': { remainingFraction: 0.8, resetTime: gemResetIso }, // 20% consumed
+        },
+      },
+    },
+  });
+  // lkj: 10M cacheRead on Claude Opus 5.5 ($0.20/1M -> $2.00, 25x more raw tokens than xy!)
+  //      + 2M input on Gemini 3 Flash ($0.50/1M -> $1.00, 2x more raw tokens than xy!)
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'dev_lkj',
+      account: { emailHash: lkjNewHash },
+      usageThroughAt: now,
+      syncedAt: now,
+      lookbackDays: 31,
+      odometer: { dbFiles: 1, allTimeSteps: 20, allTimeTokens: 12_000_000 },
+      buckets: [
+        { hourMs: curHour, source: 'cli', model: 'Claude Opus 5.5', inputTokens: 0, outputTokens: 0, cacheReadTokens: 10_000_000, steps: 10 },
+        { hourMs: curHour, source: 'cli', model: 'Gemini 3 Flash', inputTokens: 2_000_000, outputTokens: 0, cacheReadTokens: 0, steps: 10 },
+      ],
+    },
+  });
+
+  const weightedBoard = await (await req('/api/board?period=7d')).json();
+  const xyRow = weightedBoard.members.find((m) => m.id === xy.member.id);
+  const lkjRow = weightedBoard.members.find((m) => m.id === lkj.member.id);
+  // Claude pool (40% consumed): xy $8 vs lkj $2 -> 80% / 20% -> xy 32% pool (64% of 50% share), lkj 8% pool (16%)
+  assert.equal(xyRow.subscriptionUsage.thirdParty.basis, 'usd');
+  assert.equal(xyRow.subscriptionUsage.thirdParty.memberPoolPct, 32);
+  assert.equal(xyRow.subscriptionUsage.thirdParty.quotaUsedPct, 64);
+  assert.equal(lkjRow.subscriptionUsage.thirdParty.memberPoolPct, 8);
+  assert.equal(lkjRow.subscriptionUsage.thirdParty.quotaUsedPct, 16);
+  // Gemini pool (20% consumed): xy $3 (Neon) vs lkj $1 (Flash) -> 75% / 25% -> xy 15% pool (30%), lkj 5% pool (10%)
+  assert.equal(xyRow.subscriptionUsage.gemini.basis, 'usd');
+  assert.equal(xyRow.subscriptionUsage.gemini.memberPoolPct, 15);
+  assert.equal(xyRow.subscriptionUsage.gemini.quotaUsedPct, 30);
+  assert.equal(lkjRow.subscriptionUsage.gemini.memberPoolPct, 5);
+  assert.equal(lkjRow.subscriptionUsage.gemini.quotaUsedPct, 10);
+
+  db.close();
+});

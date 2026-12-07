@@ -43,7 +43,7 @@ import {
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
 import { dispatchWebhook, sendDedupedAlert, validateWebhookUrl } from './webhooks.mjs';
 
-export const SERVER_VERSION = '0.6.49';
+export const SERVER_VERSION = '0.6.50';
 const MAX_DEVICES_PER_MEMBER = 8;
 const MAX_TOKENS_PER_BUCKET = 500_000_000;
 const MAX_STEPS_PER_BUCKET = 50_000;
@@ -2615,24 +2615,36 @@ export function createApp({
           const incomingQuotaHash = String(body.subscriptionQuota?.emailHash || '').trim().toLowerCase();
           const validIncomingHash = /^[a-f0-9]{64}$/.test(incomingQuotaHash) ? incomingQuotaHash : '';
           const boundHash = String(member.expected_email_hash || '').trim().toLowerCase();
-          const quotaHashMatchesMember = boundHash
-            ? (validIncomingHash ? validIncomingHash === boundHash : !isMismatch)
-            : (!isMismatch || isExplicitMaster);
+          const quotaVerifiedForBound = Boolean(
+            boundHash && (validIncomingHash ? validIncomingHash === boundHash : accountStatus === 'verified'),
+          );
+          const canWriteMemberQuota = boundHash ? quotaVerifiedForBound : !isMismatch;
+          const canWriteMasterQuota = boundHash ? quotaVerifiedForBound : (!isMismatch || isExplicitMaster);
           const safeLabel = normSubQuota.accountLabel || member.email_hint || member.name || '';
-          const normWithLabel = { ...normSubQuota, accountLabel: safeLabel, source: 'sync' };
-          if (!isMismatch && quotaHashMatchesMember) {
+          const memberRowSource = boundHash ? 'sync-verified' : member.role === 'manager' ? 'sync' : 'sync-unbound';
+          if (canWriteMemberQuota) {
             writeStmts.push({
               sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
-              params: buildSubscriptionQuotaParams(`member:${member.id}`, member.id, normWithLabel, now),
+              params: buildSubscriptionQuotaParams(
+                `member:${member.id}`,
+                member.id,
+                { ...normSubQuota, accountLabel: safeLabel, source: memberRowSource },
+                now,
+              ),
             });
-            if (member.role === 'member' && boundHash && accountStatus === 'verified') {
+            if (member.role === 'member' && quotaVerifiedForBound) {
               masterQuotaUpdated = true;
             }
           }
-          if (member.role === 'manager' && quotaHashMatchesMember) {
+          if (member.role === 'manager' && canWriteMasterQuota) {
             writeStmts.push({
               sql: UPSERT_SUBSCRIPTION_QUOTA_SQL,
-              params: buildSubscriptionQuotaParams('master', member.id, normWithLabel, now),
+              params: buildSubscriptionQuotaParams(
+                'master',
+                member.id,
+                { ...normSubQuota, accountLabel: safeLabel, source: 'sync' },
+                now,
+              ),
             });
             masterQuotaUpdated = true;
           }
@@ -3139,6 +3151,7 @@ export function createApp({
             });
             if (nextExpectedHash !== (existing.expected_email_hash || null)) {
               stmts.push({ sql: 'DELETE FROM device_sync_coverage WHERE member_id = ?', params: [id] });
+              stmts.push({ sql: 'DELETE FROM subscription_quotas WHERE scope = ?', params: [`member:${id}`] });
             }
             if (!nextActive) {
               stmts.push({ sql: 'DELETE FROM web_sessions WHERE member_id = ?', params: [id] });
@@ -3218,7 +3231,7 @@ export function createApp({
             } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
               body.minClientVersion = rawMin;
             } else {
-              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.49 or empty).' }, 400);
+              return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.50 or empty).' }, 400);
             }
           }
           const stmts = [];

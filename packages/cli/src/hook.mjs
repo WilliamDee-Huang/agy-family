@@ -39,7 +39,7 @@ import {
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
-export const HOOK_CLIENT_VERSION = '0.6.49';
+export const HOOK_CLIENT_VERSION = '0.6.50';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const VALID_PERIODS = new Set(['today', '7d', 'cycle', '30d']);
 

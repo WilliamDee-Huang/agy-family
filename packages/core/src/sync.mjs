@@ -87,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.49',
+  clientVersion = '0.6.50',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -210,7 +210,7 @@ export async function buildSyncPayload({
     deviceId: effectiveDeviceId,
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.49').slice(0, 24),
+      version: String(clientVersion || '0.6.50').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {
