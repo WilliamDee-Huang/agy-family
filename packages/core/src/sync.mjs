@@ -12,7 +12,7 @@ import {
 } from './account.mjs';
 import { normalizeBaseUrl } from './invite.mjs';
 import { syncPersonalAccountQuota } from './cloud-quota.mjs';
-import { extractLocalSubscriptionQuota } from './quota.mjs';
+import { extractLocalSubscriptionQuota, readMasterConfig } from './quota.mjs';
 import { scanLocalUsage } from './scanner.mjs';
 
 export function deriveAnonymousDeviceId(seed) {
@@ -87,7 +87,7 @@ export function diffSyncBuckets(buckets, syncedHashes = null, { fullSync = false
 export async function buildSyncPayload({
   deviceId,
   clientKind = 'cli',
-  clientVersion = '0.6.52',
+  clientVersion = '0.6.53',
   home,
   roots = null,
   sourceFilter = 'all',
@@ -106,16 +106,20 @@ export async function buildSyncPayload({
   refreshPersonalQuota = true,
   forcePersonalQuota = false,
   personalQuotaFetch = null,
+  readKeyring = undefined,
 } = {}) {
   if (refreshPersonalQuota !== false) {
     try {
+      const mCfg = !expectedEmailHash ? readMasterConfig({ home }) : null;
+      const quotaExpectedHash = normalizeSha256Hex(expectedEmailHash || mCfg?.emailHash || '');
       await syncPersonalAccountQuota({
         home,
-        expectedEmailHash,
+        expectedEmailHash: quotaExpectedHash,
         now,
         force: forcePersonalQuota === true,
         fetchFn: personalQuotaFetch || undefined,
         env: personalQuotaFetch ? {} : undefined,
+        ...(readKeyring !== undefined ? { readKeyring } : {}),
       });
     } catch {
       // Usage sync must still proceed when the personal quota read fails.
@@ -197,7 +201,10 @@ export async function buildSyncPayload({
         .sort((a, b) => (Number(b.lastTsMs) || 0) - (Number(a.lastTsMs) || 0) || (Number(b.steps) || 0) - (Number(a.steps) || 0))
         .slice(0, 64)
         .map((f) => ({
-          id: createHash('sha256').update(`${effectiveDeviceId}|${f.source}:${f.file}`).digest('hex').slice(0, 12),
+          id: createHash('sha256')
+            .update(`${effectiveDeviceId}|${f.source}${f.rootId ? `:${f.rootId}` : ''}:${f.file}`)
+            .digest('hex')
+            .slice(0, 12),
           steps: Math.max(0, Math.floor(Number(f.steps) || 0)),
           tokens: Math.max(0, Math.floor(Number(f.tokens) || 0)),
           lastTsMs: Math.max(0, Math.floor(Number(f.lastTsMs) || 0)),
@@ -210,7 +217,7 @@ export async function buildSyncPayload({
     deviceId: effectiveDeviceId,
     client: {
       kind: clientKind === 'extension' ? 'extension' : 'cli',
-      version: String(clientVersion || '0.6.52').slice(0, 24),
+      version: String(clientVersion || '0.6.53').slice(0, 24),
       ...(platformLabel ? { platform: platformLabel } : {}),
     },
     account: {

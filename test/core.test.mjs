@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,8 +23,10 @@ import {
   estimateUsageUsd,
   extractLocalSubscriptionQuota,
   extractModelsDevRates,
+  familyQuotaAuthPath,
   fetchPersonalCloudCodeQuota,
   formatCompactStatusLineOutput,
+  hashAgyBarAccountKey,
   hashEmailSha256,
   ingestStatusLineQuotaPayload,
   inspectStatusLineTap,
@@ -42,9 +44,12 @@ import {
   readAntigravitySystemCredentialSecret,
   readLocalActiveEmailHint,
   readLocalAntigravityCredential,
+  readSavedFamilyQuotaCredential,
   rememberServerSyncInterval,
+  removeSavedFamilyQuotaCredentials,
   requestWebLoginTicket,
   resolveModelEnum,
+  scanLocalUsage,
   shouldAutoProbeQuota,
   uninstallStatusLineTap,
   WIN_CONPTY_PROBE_PS1,
@@ -1510,4 +1515,287 @@ test('security audit v0.6.40: ticket enterUrl validation, cross-board master quo
   assert.throws(() => normalizeBaseUrl('http://metadata.google.internal'), /link-local|metadata/i);
   assert.throws(() => decodeInviteInput('agyfam://join?d=bnVsbA'), /JSON object/i);
   assert.throws(() => decodeInviteInput('{invalid'), /Malformed JSON/i);
+});
+
+test('v0.6.53: antigravity-ide scanning, multi-account family quota vault on mismatch, agy-bar read-only cache, and client early-reset fix', async () => {
+  const fakeHome = join(tmpdir(), `agf-v0653-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+  const hour = Date.UTC(2026, 11, 7, 11, 0, 0);
+  const familyEmail = 'family.pool@gmail.com';
+  const personalEmail = 'personal.alt@gmail.com';
+  const familyHash = hashEmailSha256(familyEmail);
+  const personalHash = hashEmailSha256(personalEmail);
+  const agyBarKey = hashAgyBarAccountKey(familyEmail);
+
+  const appConvDir = join(fakeHome, '.gemini', 'antigravity', 'conversations');
+  const ideConvDir = join(fakeHome, '.gemini', 'antigravity-ide', 'conversations');
+  const cliConvDir = join(fakeHome, '.gemini', 'antigravity-cli', 'conversations');
+  mkdirSync(appConvDir, { recursive: true });
+  mkdirSync(ideConvDir, { recursive: true });
+  mkdirSync(cliConvDir, { recursive: true });
+
+  const makeDb = (fp, rows) => {
+    const db = new DatabaseSync(fp);
+    try {
+      db.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+      const ins = db.prepare('INSERT INTO steps VALUES (15, 3, ?)');
+      for (const r of rows) ins.run(makeStepMetadata(r));
+    } finally {
+      db.close();
+    }
+  };
+
+  try {
+    // 1. Standalone Antigravity IDE root (~/.gemini/antigravity-ide/conversations) is scanned
+    //    alongside antigravity/ and antigravity-cli/, and identically named DBs do not collide in sessionWatermarks.
+    makeDb(join(appConvDir, 'same-session.db'), [
+      { tsMs: hour + 10 * 60_000, modelEnum: 1535, input: 10_000, output: 1_000, cacheRead: 20_000 },
+      { tsMs: hour + 11 * 60_000, modelEnum: 1535, input: 5_000, output: 500, cacheRead: 10_000 },
+    ]);
+    makeDb(join(ideConvDir, 'same-session.db'), [
+      { tsMs: hour + 20 * 60_000, modelEnum: 1535, input: 15_000, output: 2_000, cacheRead: 30_000 },
+      { tsMs: hour + 21 * 60_000, modelEnum: 1535, input: 5_000, output: 500, cacheRead: 5_000 },
+    ]);
+    makeDb(join(cliConvDir, 'cli-session.db'), [
+      { tsMs: hour + 30 * 60_000, modelEnum: 1530, input: 5_000, output: 500, cacheRead: 0 },
+      { tsMs: hour + 31 * 60_000, modelEnum: 1530, input: 3_000, output: 300, cacheRead: 0 },
+    ]);
+
+    const scan = await scanLocalUsage({ home: fakeHome });
+    assert.equal(scan.entries.length, 6);
+    assert.equal(scan.odometer.dbFiles, 3);
+    assert.equal(scan.fileSummaries.length, 3);
+    assert.ok(scan.fileSummaries.some((f) => f.source === 'desktop' && f.rootId === 'ide' && f.file === 'same-session.db'));
+    assert.ok(scan.fileSummaries.some((f) => f.source === 'desktop' && !f.rootId && f.file === 'same-session.db'));
+
+    const builtIds = await buildSyncPayload({
+      deviceId: 'ide_dev_1',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      activeEmailHash: familyHash,
+      now,
+      refreshPersonalQuota: false,
+    });
+    const wmIds = builtIds.payload.sessionWatermarks.map((w) => w.id);
+    assert.equal(wmIds.length, 3);
+    assert.equal(new Set(wmIds).size, 3, 'antigravity/ and antigravity-ide/ with same filename must produce distinct watermark IDs');
+    const desktopBucket = builtIds.payload.buckets.find((b) => b.source === 'desktop');
+    assert.equal(desktopBucket.inputTokens, 35_000, 'desktop bucket aggregates both antigravity/ and antigravity-ide/');
+
+    // 2. Multi-account family quota vault: first sync on bound family account saves 0o600 local vault (zero plaintext email);
+    //    switching CLI token to a personal account (mismatch) STILL refreshes verified family quota while skipping personal usage!
+    const tokFile = join(fakeHome, '.gemini', 'jetski-standalone-oauth-token');
+    writeFileSync(
+      tokFile,
+      JSON.stringify({
+        id_token_email: familyEmail,
+        token: {
+          access_token: 'ya29.family-initial',
+          refresh_token: '1//family-refresh-secret',
+          expiry: new Date(now + 1800_000).toISOString(),
+        },
+      }),
+      'utf8',
+    );
+
+    let cloudGeminiWeekly = 0.64;
+    let refreshCalls = 0;
+    const mockCloudFetch = async (url) => {
+      const u = String(url);
+      if (u.includes('oauth2.googleapis.com/token')) {
+        refreshCalls += 1;
+        return new Response(JSON.stringify({ access_token: 'ya29.family-refreshed', expires_in: 3600 }), { status: 200 });
+      }
+      if (u.endsWith('v1internal:loadCodeAssist')) {
+        return new Response(JSON.stringify({ cloudaicompanionProject: 'proj-fam', paidTier: { id: 'GOOGLE_ONE_PRO' } }), { status: 200 });
+      }
+      if (u.endsWith('v1internal:retrieveUserQuotaSummary')) {
+        return new Response(
+          JSON.stringify({
+            groups: [
+              {
+                buckets: [
+                  { bucketId: 'gemini-5h', remainingFraction: 0.9, resetTime: new Date(now + 4 * 3_600_000).toISOString() },
+                  { bucketId: 'gemini-weekly', remainingFraction: cloudGeminiWeekly, resetTime: new Date(now + 5 * 86_400_000).toISOString() },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('nope', { status: 404 });
+    };
+
+    const sync1 = await syncPersonalAccountQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now,
+      force: true,
+      fetchFn: mockCloudFetch,
+      env: {},
+      readKeyring: false,
+    });
+    assert.equal(sync1.captured, true);
+    assert.equal(sync1.quota.buckets['gemini-weekly'].remainingFraction, 0.64);
+
+    const vaultPath = familyQuotaAuthPath(fakeHome);
+    const vaultRaw = readFileSync(vaultPath, 'utf8');
+    assert.equal(vaultRaw.includes(familyEmail), false, 'family-quota-auth.json must never store plaintext email');
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(vaultPath).mode & 0o777, 0o600, 'family-quota-auth.json must be chmod 0600');
+    }
+    const savedVaultCred = readSavedFamilyQuotaCredential({ home: fakeHome, expectedEmailHash: familyHash });
+    assert.equal(savedVaultCred.refreshToken, '1//family-refresh-secret');
+    assert.equal(savedVaultCred.agyBarKey, agyBarKey);
+
+    // Now user switches CLI login to a personal non-family account!
+    writeFileSync(
+      tokFile,
+      JSON.stringify({
+        id_token_email: personalEmail,
+        token: {
+          access_token: 'ya29.personal-only',
+          refresh_token: '1//personal-refresh',
+          expiry: new Date(now + 3600_000).toISOString(),
+        },
+      }),
+      'utf8',
+    );
+    // Simulate expired accessToken in vault so it must refresh via saved family refreshToken
+    cloudGeminiWeekly = 0.58;
+    const t2 = now + 2 * 3_600_000;
+    const builtWhileMismatch = await buildSyncPayload({
+      deviceId: 'ide_dev_1',
+      clientKind: 'cli',
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      activeEmailHash: personalHash,
+      now: t2,
+      forcePersonalQuota: true,
+      personalQuotaFetch: mockCloudFetch,
+      readKeyring: false,
+    });
+    assert.equal(builtWhileMismatch.payload.account.status, 'mismatch');
+    assert.deepEqual(builtWhileMismatch.payload.buckets, [], 'personal account usage must stay excluded on mismatch');
+    assert.equal(refreshCalls, 1, 'saved family refreshToken should refresh the expired family access token');
+    assert.equal(builtWhileMismatch.payload.subscriptionQuota.emailHash, familyHash);
+    assert.equal(builtWhileMismatch.payload.subscriptionQuota.buckets['gemini-weekly'].remainingFraction, 0.58);
+    assert.equal(JSON.stringify(builtWhileMismatch.payload).includes('1//family-refresh-secret'), false);
+    assert.equal(JSON.stringify(builtWhileMismatch.payload).includes('ya29.family-refreshed'), false);
+
+    // Leaving the family group removes the saved vault cleanly
+    assert.equal(removeSavedFamilyQuotaCredentials({ home: fakeHome }), true);
+    assert.equal(readSavedFamilyQuotaCredential({ home: fakeHome, expectedEmailHash: familyHash }), null);
+
+    // 3. Zero-secret read-only agy-bar quota-cache.json fallback when agy-bar has a newer refresh for the same agyBarKey
+    const agyBarDir = join(fakeHome, '.gemini', 'config', 'agy-bar');
+    mkdirSync(join(agyBarDir, 'accounts'), { recursive: true });
+    const t3 = t2 + 10 * 60_000;
+    writeFileSync(
+      join(agyBarDir, 'accounts', 'index.json'),
+      JSON.stringify({
+        accounts: [
+          { emailHash: agyBarKey, tier: 'PRO', maskedEmail: 'fa***@gmail.com' },
+          { emailHash: hashAgyBarAccountKey(personalEmail), tier: 'ULTRA', maskedEmail: 'pe***@gmail.com' },
+        ],
+      }),
+      'utf8',
+    );
+    writeFileSync(
+      join(agyBarDir, 'quota-cache.json'),
+      JSON.stringify({
+        version: 1,
+        accounts: {
+          [agyBarKey]: {
+            updatedAt: t3,
+            buckets: {
+              'gemini-5h': { remaining_fraction: 0.72, reset_time: new Date(t3 + 4 * 3_600_000).toISOString() },
+              'gemini-weekly': { remaining_fraction: 0.51, reset_time: new Date(t3 + 5 * 86_400_000).toISOString() },
+            },
+          },
+          [hashAgyBarAccountKey(personalEmail)]: {
+            updatedAt: t3 + 60_000,
+            buckets: {
+              'gemini-weekly': { remaining_fraction: 0.99 },
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+    const mergedWithAgyBar = extractLocalSubscriptionQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: t3 + 1000,
+    });
+    assert.equal(mergedWithAgyBar.source, 'agy-bar-cache');
+    assert.equal(mergedWithAgyBar.buckets['gemini-weekly'].remainingFraction, 0.51);
+    assert.equal(mergedWithAgyBar.buckets['gemini-5h'].remainingFraction, 0.72);
+    // Personal account's agy-bar slot must NEVER leak to family account
+    assert.notEqual(mergedWithAgyBar.planTier, 'Google AI Ultra');
+
+    // Also works cold (no agy-family quota-cache.json yet) when masterConfig carries bound email/agyBarKey
+    rmSync(localQuotaCachePath(fakeHome), { force: true });
+    writeMasterConfig(
+      { emailHash: familyHash, agyBarKey, maskedEmail: 'fa***@gmail.com', boundAt: t3 },
+      { home: fakeHome },
+    );
+    const coldAgyBar = extractLocalSubscriptionQuota({
+      home: fakeHome,
+      expectedEmailHash: familyHash,
+      now: t3 + 2000,
+    });
+    assert.ok(coldAgyBar);
+    assert.equal(coldAgyBar.source, 'agy-bar-cache');
+    assert.equal(coldAgyBar.isMasterExplicit, true);
+    assert.equal(coldAgyBar.buckets['gemini-weekly'].remainingFraction, 0.51);
+
+    // 4. Client-side early-reset fix in pickFresherQuotaBucket:
+    //    <=5m resetless 100% keeps unexpired cached low value; >5m newer resetless 100% supersedes stale low value!
+    rmSync(localQuotaCachePath(fakeHome), { force: true });
+    const tReset = t3 + 3_600_000;
+    const futureResetIso = new Date(tReset + 2 * 3_600_000).toISOString();
+    ingestStatusLineQuotaPayload(
+      {
+        email: familyEmail,
+        plan_tier: 'Google AI Pro',
+        quota: {
+          'gemini-5h': { remaining_fraction: 0.25, reset_time: futureResetIso },
+          'gemini-weekly': { remaining_fraction: 0.004, reset_time: futureResetIso },
+        },
+      },
+      { home: fakeHome, now: tReset },
+    );
+    // +2 min short race: cached low quota preserved
+    const shortRace = ingestStatusLineQuotaPayload(
+      {
+        email: familyEmail,
+        plan_tier: 'Google AI Pro',
+        quota: {
+          'gemini-5h': { remaining_fraction: 1 },
+          'gemini-weekly': { remaining_fraction: 1 },
+        },
+      },
+      { home: fakeHome, now: tReset + 2 * 60_000 },
+    );
+    assert.equal(shortRace.quota.buckets['gemini-weekly'].remainingFraction, 0.004);
+    // +6 min genuine early reset: incoming 100% supersedes stale cached low quota
+    const earlyReset = ingestStatusLineQuotaPayload(
+      {
+        email: familyEmail,
+        plan_tier: 'Google AI Pro',
+        quota: {
+          'gemini-5h': { remaining_fraction: 1 },
+          'gemini-weekly': { remaining_fraction: 1 },
+        },
+      },
+      { home: fakeHome, now: tReset + 6 * 60_000 },
+    );
+    assert.equal(earlyReset.quota.buckets['gemini-weekly'].remainingFraction, 1);
+    assert.equal(earlyReset.quota.buckets['gemini-5h'].remainingFraction, 1);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });

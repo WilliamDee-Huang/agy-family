@@ -12,8 +12,9 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { hashEmailSha256, normalizeEmail, normalizeSha256Hex } from './account.mjs';
+import { hashEmailSha256, maskEmailHint, normalizeEmail, normalizeSha256Hex } from './account.mjs';
 import {
+  hashAgyBarAccountKey,
   ingestStatusLineQuotaPayload,
   readLocalQuotaCache,
   resolvePowerShellBinary,
@@ -206,6 +207,102 @@ function hasUsableToken(cred) {
   return Boolean(cred && (cred.accessToken || cred.refreshToken));
 }
 
+export function familyQuotaAuthPath(home = homedir()) {
+  return join(home, '.config', 'agy-family', 'family-quota-auth.json');
+}
+
+export function readSavedFamilyQuotaCredential({ home = homedir(), expectedEmailHash = '' } = {}) {
+  const cleanExpected = normalizeSha256Hex(expectedEmailHash);
+  if (!cleanExpected) return null;
+  try {
+    const fp = familyQuotaAuthPath(home);
+    if (!existsSync(fp)) return null;
+    const raw = JSON.parse(readFileSync(fp, 'utf8'));
+    const entry = raw?.accounts && typeof raw.accounts === 'object' ? raw.accounts[cleanExpected] : null;
+    if (!entry || typeof entry !== 'object') return null;
+    const accessToken = String(entry.accessToken || '').trim();
+    const refreshToken = String(entry.refreshToken || '').trim();
+    if (!accessToken && !refreshToken) return null;
+    return {
+      accessToken,
+      refreshToken,
+      expiresAtMs: Number(entry.expiresAtMs) || null,
+      email: '',
+      maskedEmail: String(entry.maskedEmail || '').trim(),
+      agyBarKey: String(entry.agyBarKey || '').trim(),
+      emailHash: cleanExpected,
+      clientId: String(entry.clientId || '').trim(),
+      clientSecret: String(entry.clientSecret || '').trim(),
+      fromSavedVault: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveFamilyQuotaCredential({ home = homedir(), credential, now = Date.now() } = {}) {
+  const cleanHash = normalizeSha256Hex(credential?.emailHash || '');
+  const accessToken = String(credential?.accessToken || '').trim();
+  const refreshToken = String(credential?.refreshToken || '').trim();
+  if (!cleanHash || (!accessToken && !refreshToken)) return false;
+  try {
+    const fp = familyQuotaAuthPath(home);
+    let existing = { version: 1, accounts: {} };
+    if (existsSync(fp)) {
+      try {
+        const parsed = JSON.parse(readFileSync(fp, 'utf8'));
+        if (parsed && typeof parsed === 'object' && parsed.accounts && typeof parsed.accounts === 'object') {
+          existing = { version: 1, accounts: { ...parsed.accounts } };
+        }
+      } catch {}
+    }
+    const prev = existing.accounts[cleanHash] && typeof existing.accounts[cleanHash] === 'object'
+      ? existing.accounts[cleanHash]
+      : {};
+    const maskedEmail =
+      (credential.email ? maskEmailHint(credential.email) : String(credential.maskedEmail || '').trim()) ||
+      prev.maskedEmail ||
+      '';
+    const agyBarKey =
+      (credential.email ? hashAgyBarAccountKey(credential.email) : String(credential.agyBarKey || '').trim()) ||
+      prev.agyBarKey ||
+      '';
+    existing.accounts[cleanHash] = {
+      emailHash: cleanHash,
+      maskedEmail,
+      ...(agyBarKey ? { agyBarKey } : {}),
+      refreshToken: refreshToken || prev.refreshToken || '',
+      accessToken: accessToken || prev.accessToken || '',
+      expiresAtMs: Number(credential.expiresAtMs) || prev.expiresAtMs || null,
+      ...(credential.clientId ? { clientId: String(credential.clientId).trim() } : prev.clientId ? { clientId: prev.clientId } : {}),
+      ...(credential.clientSecret ? { clientSecret: String(credential.clientSecret).trim() } : prev.clientSecret ? { clientSecret: prev.clientSecret } : {}),
+      savedAt: now,
+    };
+    const dir = dirname(fp);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${fp}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(existing, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmp, fp);
+    try {
+      chmodSync(fp, 0o600);
+    } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function removeSavedFamilyQuotaCredentials({ home = homedir() } = {}) {
+  try {
+    const fp = familyQuotaAuthPath(home);
+    if (existsSync(fp)) {
+      rmSync(fp, { force: true });
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 export function readLocalAntigravityCredential({
   home = homedir(),
   platform = process.platform,
@@ -226,7 +323,7 @@ export function readLocalAntigravityCredential({
         if (!cleanExpected || fromFile.emailHash === cleanExpected) {
           return fromFile;
         }
-        // CLI token file belongs to a different account; check OS keychain for the Desktop IDE family account first.
+        // CLI token file belongs to a different account; check OS keychain & saved family vault first.
         fileFallback = fromFile;
       }
     } catch {
@@ -247,6 +344,14 @@ export function readLocalAntigravityCredential({
       }
     } catch {
       // No usable keychain credential.
+    }
+  }
+  // 3. Fall back to the local 0o600 bound-family quota credential cache so switching CLI/IDE to a personal account
+  //    never stalls shared family quota freshness (tokens stay strictly local, never uploaded or logged).
+  if (cleanExpected) {
+    const saved = readSavedFamilyQuotaCredential({ home, expectedEmailHash: cleanExpected });
+    if (hasUsableToken(saved)) {
+      return saved;
     }
   }
   return fileFallback;
@@ -347,7 +452,7 @@ function buildMetadata(platform, arch, projectId) {
     ideName: 'antigravity',
     ideType: 'ANTIGRAVITY',
     ideVersion: DEFAULT_IDE_VERSION,
-    pluginVersion: '0.6.52',
+    pluginVersion: '0.6.53',
     platform: platformEnum(osName, archName),
     updateChannel: 'stable',
     pluginType: 'GEMINI',
@@ -429,7 +534,10 @@ async function refreshAccessToken({ refreshToken, clientId, clientSecret, fetchF
     if (!res.ok) return null;
     const json = await res.json();
     const accessToken = String(json?.access_token || '').trim();
-    return accessToken ? { accessToken } : null;
+    const expiresInSec = Number(json?.expires_in);
+    const expiresAtMs =
+      Number.isFinite(expiresInSec) && expiresInSec > 0 ? Date.now() + Math.round(expiresInSec * 1000) : null;
+    return accessToken ? { accessToken, expiresAtMs } : null;
   } catch {
     return null;
   } finally {
@@ -681,6 +789,7 @@ export async function syncPersonalAccountQuota({
   oauthClientId = '',
   oauthClientSecret = '',
   credential = undefined,
+  readKeyring = true,
 } = {}) {
   const effectiveMinAgeMs =
     minAgeMs !== undefined && minAgeMs !== null
@@ -700,7 +809,7 @@ export async function syncPersonalAccountQuota({
   const cred =
     credential !== undefined
       ? credential
-      : readLocalAntigravityCredential({ home, platform, env, expectedEmailHash: expected });
+      : readLocalAntigravityCredential({ home, platform, env, readKeyring, expectedEmailHash: expected });
   if (!cred || (!cred.accessToken && !cred.refreshToken)) {
     return { captured: false, reason: 'no-local-login', quota: null };
   }
@@ -713,6 +822,7 @@ export async function syncPersonalAccountQuota({
 
   const oauth = resolveOauthClient({ credential: cred, oauthClientId, oauthClientSecret, env });
   let accessToken = cred.accessToken;
+  let nextExpiresAtMs = cred.expiresAtMs || null;
   const refreshIfPossible = async () => {
     if (!cred.refreshToken || !oauth.clientSecret) return '';
     const refreshed = await refreshAccessToken({
@@ -721,6 +831,7 @@ export async function syncPersonalAccountQuota({
       clientSecret: oauth.clientSecret,
       fetchFn,
     });
+    if (refreshed?.expiresAtMs) nextExpiresAtMs = refreshed.expiresAtMs;
     return refreshed?.accessToken || '';
   };
 
@@ -741,6 +852,7 @@ export async function syncPersonalAccountQuota({
     if (fetched.reason === 'unauthorized') {
       const retried = await refreshIfPossible();
       if (retried && retried !== accessToken) {
+        accessToken = retried;
         fetched = await fetchPersonalCloudCodeQuota({
           accessToken: retried,
           fetchFn,
@@ -764,10 +876,23 @@ export async function syncPersonalAccountQuota({
     return { captured: false, reason, quota: null };
   }
 
+  // Persist bound family account's local refresh/access token in 0o600 vault so later personal-account switches
+  // can continue refreshing the shared family pool without ever touching or uploading personal tokens.
+  if (expected && cred.emailHash === expected && (cred.refreshToken || accessToken)) {
+    saveFamilyQuotaCredential({
+      home,
+      credential: { ...cred, accessToken, expiresAtMs: nextExpiresAtMs },
+      now,
+    });
+  }
+
   clearCloudQuotaBackoff(home);
   const ingested = ingestStatusLineQuotaPayload(
     {
       email: cred.email || '',
+      emailHash: cred.emailHash || expected || '',
+      maskedEmail: cred.maskedEmail || '',
+      agyBarKey: cred.agyBarKey || '',
       plan_tier: fetched.planTier || '',
       quota: fetched.buckets,
     },

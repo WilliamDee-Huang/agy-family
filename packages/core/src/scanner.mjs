@@ -19,6 +19,7 @@ const STEP_USAGE_SQL =
 export function defaultConversationRoots(home = homedir()) {
   return [
     { source: 'desktop', dir: join(home, '.gemini', 'antigravity', 'conversations') },
+    { source: 'desktop', rootId: 'ide', dir: join(home, '.gemini', 'antigravity-ide', 'conversations') },
     { source: 'cli', dir: join(home, '.gemini', 'antigravity-cli', 'conversations') },
   ];
 }
@@ -111,7 +112,7 @@ export async function scanLocalUsage({
   let readableRoots = 0;
   let complete = true;
 
-  const recordFileSummary = (source, file, list) => {
+  const recordFileSummary = (source, file, list, rootId = '') => {
     if (!Array.isArray(list) || list.length === 0) return;
     let tokens = 0;
     let lastTsMs = 0;
@@ -120,10 +121,10 @@ export async function scanLocalUsage({
       const ts = Number(item.ts) || 0;
       if (ts > lastTsMs) lastTsMs = ts;
     }
-    fileSummaries.push({ source, file, steps: list.length, tokens, lastTsMs });
+    fileSummaries.push({ source, ...(rootId ? { rootId } : {}), file, steps: list.length, tokens, lastTsMs });
   };
 
-  for (const { source, dir } of targetRoots) {
+  for (const { source, dir, rootId = '' } of targetRoots) {
     let filenames = [];
     try {
       filenames = readdirSync(dir).filter((f) => f.endsWith('.db'));
@@ -168,7 +169,7 @@ export async function scanLocalUsage({
         nextCache[fullPath] = cached;
         cachedDbs += 1;
         for (const item of cached.entries) entries.push(item);
-        recordFileSummary(source, file, cached.entries);
+        recordFileSummary(source, file, cached.entries, rootId);
         continue;
       }
 
@@ -188,7 +189,7 @@ export async function scanLocalUsage({
         if (cached && Array.isArray(cached.entries)) {
           nextCache[fullPath] = cached;
           for (const item of cached.entries) entries.push(item);
-          recordFileSummary(source, file, cached.entries);
+          recordFileSummary(source, file, cached.entries, rootId);
           continue;
         }
       }
@@ -204,7 +205,7 @@ export async function scanLocalUsage({
         };
       }
       for (const item of dbEntries) entries.push(item);
-      recordFileSummary(source, file, dbEntries);
+      recordFileSummary(source, file, dbEntries, rootId);
     }
   }
 

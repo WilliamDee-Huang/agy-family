@@ -4,7 +4,7 @@
 // NEVER reads, stores, or transmits Google OAuth tokens or client secrets.
 
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,9 +14,69 @@ import { normalizeBaseUrl } from './invite.mjs';
 
 const EPOCH_SENTINEL_MS = 86_400_000;
 const RESET_TOLERANCE_MS = 5_000;
+const EARLY_RESET_GRACE_MS = 5 * 60 * 1000;
 const MAX_CACHE_AGE_MS = 6 * 60 * 60 * 1000;
 export const DEFAULT_QUOTA_PROBE_MIN_AGE_MS = 15 * 60 * 1000;
 export const DEFAULT_QUOTA_PROBE_BACKOFF_MS = 10 * 60 * 1000;
+
+export function hashAgyBarAccountKey(rawEmail) {
+  const clean = normalizeEmail(rawEmail);
+  if (!clean) return '';
+  return createHash('sha1').update(clean).digest('hex').slice(0, 12);
+}
+
+function normalizeAgyBarKey(val) {
+  const s = String(val || '').trim().toLowerCase();
+  return /^[a-f0-9]{12}$/.test(s) ? s : '';
+}
+
+function readAgyBarQuotaSlot({ home = homedir(), agyBarKey = '', now = Date.now() } = {}) {
+  const cleanKey = normalizeAgyBarKey(agyBarKey);
+  if (!cleanKey) return null;
+  const agyBarDir = join(home, '.gemini', 'config', 'agy-bar');
+  const qc = readJsonSafe(join(agyBarDir, 'quota-cache.json'));
+  const accounts = qc?.accounts && typeof qc.accounts === 'object' ? qc.accounts : null;
+  if (!accounts) return null;
+
+  let qEntry = accounts[cleanKey] && typeof accounts[cleanKey] === 'object' ? accounts[cleanKey] : null;
+  let planTier = '';
+  let accountLabel = '';
+
+  const idx = readJsonSafe(join(agyBarDir, 'accounts', 'index.json'));
+  const idxList = Array.isArray(idx?.accounts)
+    ? idx.accounts
+    : idx?.accounts && typeof idx.accounts === 'object'
+      ? Object.values(idx.accounts)
+      : [];
+  const meta = idxList.find(
+    (a) =>
+      a &&
+      typeof a === 'object' &&
+      (normalizeAgyBarKey(a.emailHash) === cleanKey || normalizeAgyBarKey(a.quotaKey) === cleanKey),
+  );
+  if (meta) {
+    planTier = normalizePlanTier(meta.tier || '');
+    accountLabel = String(meta.maskedEmail || '').trim().slice(0, 80);
+    if (!qEntry) {
+      const altKey = normalizeAgyBarKey(meta.quotaKey || meta.emailHash || '');
+      if (altKey && accounts[altKey] && typeof accounts[altKey] === 'object') {
+        qEntry = accounts[altKey];
+      }
+    }
+  }
+  if (!qEntry || !qEntry.buckets || typeof qEntry.buckets !== 'object') return null;
+
+  const obs = Number(qEntry.updatedAt || qEntry.observedAt) || 0;
+  if (!obs || now - obs > MAX_CACHE_AGE_MS) return null;
+  return {
+    observedAt: obs,
+    updatedAt: obs,
+    planTier,
+    accountLabel,
+    source: 'agy-bar-cache',
+    buckets: qEntry.buckets,
+  };
+}
 
 export function normalizePlanTier(raw) {
   const s = String(raw || '').trim();
@@ -195,7 +255,12 @@ function pickFresherQuotaBucket(incoming, cached, now) {
     return cached.remainingFraction < incoming.remainingFraction - 1e-6 ? cached : incoming;
   }
   if (!inTs && caTs && caTs > now && incoming.remainingFraction >= 0.999 && cached.remainingFraction < 0.999) {
-    return cached;
+    // Allow genuine early resets (incoming >5 min newer than cached) while still blocking short propagation races.
+    const cachedObs = Number(cached.observedAt) || 0;
+    const incomingObs = Number(incoming.observedAt) || now;
+    if (incomingObs - cachedObs <= EARLY_RESET_GRACE_MS) {
+      return cached;
+    }
   }
   return incoming;
 }
@@ -225,8 +290,9 @@ export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = 
   }
 
   const rawEmail = normalizeEmail(payload.email || payload.account?.email || payload.user_email || '');
-  const emailHash = rawEmail ? hashEmailSha256(rawEmail) : '';
-  const maskedEmail = rawEmail ? maskEmailHint(rawEmail) : '';
+  const emailHash = rawEmail ? hashEmailSha256(rawEmail) : normalizeSha256Hex(payload.emailHash || '');
+  const maskedEmail = rawEmail ? maskEmailHint(rawEmail) : String(payload.maskedEmail || '').trim().slice(0, 80);
+  const agyBarKey = rawEmail ? hashAgyBarAccountKey(rawEmail) : normalizeAgyBarKey(payload.agyBarKey || '');
   const accountKey = emailHash || 'default';
   const planTier = normalizePlanTier(payload.plan_tier || payload.planTier || payload.tier || '');
 
@@ -249,6 +315,7 @@ export function ingestStatusLineQuotaPayload(payload, { home = homedir(), now = 
 
   const nextSlot = {
     emailHash,
+    ...(agyBarKey || prevSlot.agyBarKey ? { agyBarKey: agyBarKey || prevSlot.agyBarKey } : {}),
     accountLabel: maskedEmail || prevSlot.accountLabel || '',
     planTier: planTier || prevSlot.planTier || '',
     source: String(source || 'agy-family-statusline').slice(0, 24) || 'agy-family-statusline',
@@ -292,11 +359,11 @@ export function extractLocalSubscriptionQuota({
   now = Date.now(),
 } = {}) {
   const mCfg = masterConfig !== undefined ? masterConfig : readMasterConfig({ home });
-  const cache = readLocalQuotaCache({ home });
-  if (!cache || typeof cache !== 'object') return null;
+  const rawCache = readLocalQuotaCache({ home });
+  const cache = rawCache && typeof rawCache === 'object' ? rawCache : null;
 
   const pickSlot = (key) => {
-    if (!key || !cache.accounts || typeof cache.accounts !== 'object') return null;
+    if (!key || !cache?.accounts || typeof cache.accounts !== 'object') return null;
     const slot = cache.accounts[key];
     return slot && typeof slot === 'object' ? slot : null;
   };
@@ -310,20 +377,23 @@ export function extractLocalSubscriptionQuota({
   // or master.json's bound account matches expectedEmailHash. Prevents leaking master quota/email
   // to an unrelated third-party board!
   const masterAppliesToBoard = Boolean(mCfg && (!cleanExpected || !mHash || mHash === cleanExpected));
+  const masterAgyBarKey = normalizeAgyBarKey(
+    (masterAppliesToBoard ? mCfg?.agyBarKey || (mCfg?.emailAddress ? hashAgyBarAccountKey(mCfg.emailAddress) : '') : '') || '',
+  );
 
   // Priority 1: Explicitly bound Master Account (when applicable to this board)
-  if (masterAppliesToBoard) {
+  if (masterAppliesToBoard && cache) {
     slot = (mHash && pickSlot(mHash)) || (!mHash && pickSlot(cache.lastAccountKey)) || (!mHash && pickSlot('default')) || null;
     if (slot) isMasterExplicit = true;
   }
 
   // Priority 2: Expected family member emailHash
-  if (!slot && cleanExpected) {
+  if (!slot && cleanExpected && cache) {
     slot = pickSlot(cleanExpected);
   }
 
   // Priority 3: Unbound single-account fallback (legacy flat cache or lastAccountKey when no email hash bound)
-  if (!slot && !cleanExpected && !mHash) {
+  if (!slot && !cleanExpected && !mHash && cache) {
     if (cache.buckets && typeof cache.buckets === 'object') {
       slot = cache;
     } else {
@@ -331,7 +401,39 @@ export function extractLocalSubscriptionQuota({
     }
   }
 
-  if (!slot) return null;
+  if (!slot) {
+    // Even if agy-family's own quota-cache has no entry yet, check agy-bar's zero-secret read-only
+    // multi-account cache when masterConfig carries a verified agyBarKey / emailAddress.
+    const agyBarOnly = masterAgyBarKey ? readAgyBarQuotaSlot({ home, agyBarKey: masterAgyBarKey, now }) : null;
+    if (!agyBarOnly) return null;
+    slot = agyBarOnly;
+    if (masterAppliesToBoard) isMasterExplicit = true;
+  } else {
+    // If agy-bar has a strictly newer quota refresh for the exact same bound account (e.g. user ran
+    // `agy-bar account refresh` while switched to a personal account), merge per-bucket via pickFresherQuotaBucket.
+    const slotAgyBarKey = normalizeAgyBarKey(slot.agyBarKey || masterAgyBarKey || '');
+    if (slotAgyBarKey) {
+      const agyBarSlot = readAgyBarQuotaSlot({ home, agyBarKey: slotAgyBarKey, now });
+      const slotObs = Number(slot.observedAt || slot.updatedAt) || 0;
+      if (agyBarSlot && agyBarSlot.observedAt > slotObs) {
+        const merged = {};
+        for (const key of ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']) {
+          const inc = normalizeBucketEntry(agyBarSlot.buckets?.[key], agyBarSlot.observedAt);
+          const prev = normalizeBucketEntry(slot.buckets?.[key], slotObs || now);
+          const winner = pickFresherQuotaBucket(inc, prev, now);
+          if (winner) merged[key] = winner;
+        }
+        slot = {
+          ...slot,
+          ...agyBarSlot,
+          buckets: Object.keys(merged).length > 0 ? merged : agyBarSlot.buckets,
+          emailHash: slot.emailHash || (isMasterExplicit ? mHash : '') || cleanExpected || '',
+          planTier: agyBarSlot.planTier || slot.planTier || '',
+          accountLabel: agyBarSlot.accountLabel || slot.accountLabel || '',
+        };
+      }
+    }
+  }
   const obs = Number(slot.observedAt || slot.updatedAt) || now;
   const buckets = normalizeBucketsForOutput(slot.buckets, obs);
   if (!buckets) return null;

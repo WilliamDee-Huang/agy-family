@@ -84,7 +84,7 @@ import {
   promptText,
 } from '../src/prompt.mjs';
 
-const CLI_VERSION = '0.6.52';
+const CLI_VERSION = '0.6.53';
 const THIS_CLI_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = resolve(dirname(THIS_CLI_PATH), '..', '..', '..');
 
@@ -1384,6 +1384,9 @@ async function main() {
       'last-result.json',
       'last-payload.json',
       'last-reminder.json',
+      'lock-state.json',
+      'version-reminder.json',
+      'family-quota-auth.json',
       'scan-cache.json',
       'active-account.json',
       'auto-sync.json',

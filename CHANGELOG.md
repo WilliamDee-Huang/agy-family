@@ -2,6 +2,25 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.53] - 2026-12-07
+
+### Added
+- **Standalone Antigravity IDE conversation scanning (`packages/core/src/scanner.mjs`, `packages/core/src/sync.mjs`)**:
+  - Added `~/.gemini/antigravity-ide/conversations` alongside `~/.gemini/antigravity/conversations` and `~/.gemini/antigravity-cli/conversations`, with distinct `rootId: "ide"` session-watermark hashing so identical conversation filenames across App and IDE never collide.
+- **Multi-account shared quota refresh while switched to personal accounts (`packages/core/src/cloud-quota.mjs`, `packages/core/src/quota.mjs`, `packages/core/src/sync.mjs`, `packages/cli/src/hook.mjs`, `packages/cli/bin/agy-family.mjs`)**:
+  - Added a strictly local `0o600` bound-family quota vault (`~/.config/agy-family/family-quota-auth.json`, keyed by `expectedEmailHash`, zero plaintext email, automatically deleted on `/family leave` and `agy-family uninstall`) so members temporarily switched to a personal Google account (`mismatch`) still keep the shared family pool fresh without ever counting or uploading personal usage.
+  - Added zero-secret read-only fallback to `~/.gemini/config/agy-bar/quota-cache.json` matched strictly by `sha1(email).slice(0, 12)` (`agyBarKey`) when `agy-bar` has a newer refresh for the same bound family account.
+
+### Fixed
+- **Client-side early-reset cache guard (`packages/core/src/quota.mjs`)**:
+  - Aligned `pickFresherQuotaBucket` with server-side `reconcileQuotaBucket` so a resetless `100%` observation strictly newer than 5 minutes supersedes a stale unexpired cached low quota instead of holding it on the client.
+
+### Refactored
+- **Modularized core `server-core` monoliths (`packages/server-core/src/`)**:
+  - Split `stats.mjs` (3,033 lines → 8-line re-export barrel) into `stats/{pricing-format,quota-reconcile,caps-lock,board,audit-diagnostics}.mjs`.
+  - Split `index.mjs` (3,719 lines → 198-line router) into `http-utils.mjs`, `quota-alerts.mjs`, and `routes/{auth,sync,admin}.mjs`.
+  - Split `ui.mjs` (7,343 lines → 58-line composer) into `ui/{styles-base,styles-modals,markup,script-core,script-board,script-admin,script-controls}.mjs` with byte-identical HTML output and 100% backward-compatible pure-ESM Cloudflare Worker exports.
+
 ## [0.6.52] - 2026-12-07
 
 ### Fixed

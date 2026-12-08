@@ -41,7 +41,7 @@ import {
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
-export const HOOK_CLIENT_VERSION = '0.6.52';
+export const HOOK_CLIENT_VERSION = '0.6.53';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const LOCK_CHECK_TTL_UNLOCKED_MS = 60 * 1000;
 const LOCK_CHECK_TTL_LOCKED_MS = 15 * 1000;
@@ -846,6 +846,7 @@ export async function handlePreInvocation(
     if (existsSync(cfgPath)) rmSync(cfgPath, { force: true });
     if (existsSync(lastResPath)) rmSync(lastResPath, { force: true });
     if (existsSync(lockStatePath)) rmSync(lockStatePath, { force: true });
+    rmSync(join(clientConfigDir(home), 'family-quota-auth.json'), { force: true });
     rmSync(join(clientConfigDir(home), 'account-ledger.json'), { force: true });
     return buildZeroTokenMarkdownResponse('✅ 已退出家庭组并清除本地邀请 Token（~/.config/agy-family/client.json）。');
   }
