@@ -507,6 +507,25 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs, poolKey = '' }) {
       if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
       return b.rawReset - a.rawReset;
     })[0];
+    // Early-reset guard: when Google resets a pool ahead of an older cached `resetAt` and returns
+    // 100% without a `resetTime`, a strictly newer full-reset observation supersedes the stale
+    // unexpired active window (while still ignoring <=5m/<=15m propagation races).
+    const freshFullResets = annotated.filter(
+      (c) =>
+        !c.rawReset &&
+        c.effPct >= 99.5 &&
+        c.observedAt >
+          newest.observedAt + (c.isMaster || (c.memberId && c.memberId === newest.memberId) ? 5 * 60_000 : 15 * 60_000),
+    );
+    if (freshFullResets.length > 0) {
+      freshFullResets.sort((a, b) => {
+        if (b.observedAt !== a.observedAt) return b.observedAt - a.observedAt;
+        if (a.isMaster !== b.isMaster) return a.isMaster ? -1 : 1;
+        return 0;
+      });
+      const winner = freshFullResets[0];
+      return { pct: winner.effPct, resetAt: null, winner, outliers: [] };
+    }
     const sameWindowRaw = activeFuture.filter((c) => Math.abs(c.rawReset - newest.rawReset) <= 10 * 60_000);
     const { kept: sameWindow, outliers } = filterOutlierCandidates(sameWindowRaw, { now, poolKey });
     sameWindow.sort((a, b) => {

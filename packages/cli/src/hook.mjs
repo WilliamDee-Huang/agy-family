@@ -41,7 +41,7 @@ import {
 export { clientConfigDir };
 
 export const FAMILY_HOOK_NAME = 'agy-family';
-export const HOOK_CLIENT_VERSION = '0.6.51';
+export const HOOK_CLIENT_VERSION = '0.6.52';
 const OVER_CAP_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
 const LOCK_CHECK_TTL_UNLOCKED_MS = 60 * 1000;
 const LOCK_CHECK_TTL_LOCKED_MS = 15 * 1000;

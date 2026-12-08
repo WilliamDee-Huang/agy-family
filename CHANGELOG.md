@@ -2,6 +2,12 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.52] - 2026-12-07
+
+### Fixed
+- **Early quota reset without `resetTime` (`packages/server-core/src/stats.mjs`)**:
+  - Updated `reconcileQuotaBucket` so a strictly newer `100%` (`>= 99.5%`) full-reset observation with `resetTime: null` cleanly supersedes a stale low-remaining snapshot whose cached `resetAt` has not elapsed yet (with a 5-minute master/self and 15-minute peer grace window to keep short propagation races monotonic).
+
 ## [0.6.51] - 2026-12-07
 
 ### Added

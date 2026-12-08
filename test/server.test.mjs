@@ -4119,3 +4119,85 @@ test('over-quota lock policy v0.6.51: 3-tier policy, auto-lock with manager/prov
 
   db.close();
 });
+
+test('quota early-reset guard v0.6.52: newer resetless 100% supersedes stale unexpired low snapshot without breaking short propagation races', async () => {
+  const { sha256Hex } = await import('../packages/server-core/src/crypto.mjs');
+  const db = createSqliteAdapter(':memory:');
+  let now = Date.UTC(2026, 11, 4, 10, 24, 0);
+  const app = createApp({ db, adminKey: 'er-key', publicBaseUrl: 'https://er.example.com', nowFn: () => now });
+  const adminHeaders = { 'X-Admin-Key': 'er-key' };
+  const req = (path, { method = 'GET', headers = {}, body } = {}) =>
+    app(
+      new Request(`https://er.example.com${path}`, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+
+  const xy = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'xy', role: 'manager', email: 'xy@gmail.com' } })).json();
+  const lkj = await (await req('/api/admin/members', { method: 'POST', headers: adminHeaders, body: { name: 'lkj', role: 'member', email: 'lkj@gmail.com' } })).json();
+  const xyHash = await sha256Hex('xy@gmail.com');
+  const lkjHash = await sha256Hex('lkj@gmail.com');
+  const oldResetIso = new Date(Date.UTC(2026, 11, 8, 6, 26, 40)).toISOString();
+
+  // 1. lkj reports 0.4% Gemini weekly with resetTime 4 days out
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${lkj.token}` },
+    body: {
+      deviceId: 'dev_lkj',
+      account: { emailHash: lkjHash },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: lkjHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: { 'gemini-weekly': { remainingFraction: 0.004, resetTime: oldResetIso } },
+      },
+    },
+  });
+
+  // 2. Short propagation race (+2m): xy sends stale 100% without resetTime -> monotonic guard MUST keep 0.4%!
+  now += 2 * 60_000;
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${xy.token}` },
+    body: {
+      deviceId: 'dev_xy',
+      account: { emailHash: xyHash },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: xyHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: { 'gemini-weekly': { remainingFraction: 1.0, resetTime: null } },
+      },
+    },
+  });
+  let board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 0.4, 'Short <=5m propagation race must not roll back active drop');
+
+  // 3. Genuine early reset (Dec 8 01:30 UTC, still ~5h before oldResetIso!): xy reports 100% without resetTime -> MUST reset cleanly to 100%!
+  now = Date.UTC(2026, 11, 8, 1, 30, 0);
+  await req('/api/sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${xy.token}` },
+    body: {
+      deviceId: 'dev_xy',
+      account: { emailHash: xyHash },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: xyHash,
+        planTier: 'Google AI Pro',
+        observedAt: now,
+        buckets: { 'gemini-weekly': { remainingFraction: 1.0, resetTime: null } },
+      },
+    },
+  });
+  board = await (await req('/api/board?period=today')).json();
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyPct, 100, 'Newer resetless 100% after early reset must supersede stale unexpired snapshot');
+  assert.equal(board.masterSubscriptionQuota.gemini.weeklyResetAt, null);
+
+  db.close();
+});
