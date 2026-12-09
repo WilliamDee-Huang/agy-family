@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -295,21 +295,25 @@ test('CLI and hook confirm current binding before sending the first usage reques
     const home = profile(t);
     const cfg = { url: origin, memberId: 'fixture', token: crypto.randomUUID(), expectedEmailHash: '' };
     writeFileSync(join(clientConfigDir(home), 'client.json'), JSON.stringify(cfg));
-    for (const name of ['antigravity-acp', 'antigravity-cli']) {
-      const dir = join(home, '.gemini', name, 'conversations');
+    const hostedDir = join(home, 'orca', 'agy-sessions', 'c'.repeat(32), 'conversations');
+    for (const dir of [hostedDir, join(home, '.gemini', 'antigravity', 'conversations')]) {
       mkdirSync(dir, { recursive: true });
       const db = new DatabaseSync(join(dir, 'sample.db'));
       db.exec('CREATE TABLE steps (step_type INTEGER, status INTEGER, metadata BLOB)');
-      db.prepare('INSERT INTO steps VALUES (15, 3, ?)').run(makeStepMetadata({ tsMs: Date.now() }));
+      const add = db.prepare('INSERT INTO steps VALUES (15, 3, ?)');
+      for (let i = 0; i < (dir === hostedDir ? 8 : 1); i++) add.run(makeStepMetadata({ tsMs: Date.now() }));
       db.close();
     }
+    const native = join(home, '.gemini', 'antigravity-cli');
+    mkdirSync(native, { recursive: true });
+    symlinkSync(hostedDir, join(native, 'conversations'), 'junction');
     requests.length = 0;
     if (hook) await runCli(home, origin, ['hook-run', 'pre-invocation'], JSON.stringify({ lastUserInput: '/family sync', invocationNum: 0 }));
     else await runCli(home, origin, ['sync', '--no-probe']);
     const usage = requests.filter((r) => r.path === '/api/sync');
     assert.equal(requests[0].path, '/api/auth/me');
     assert.equal(usage.length, 1);
-    assert.deepEqual(usage[0].body.buckets.map((b) => b.source), ['cli']);
+    assert.deepEqual(usage[0].body.buckets.map((b) => [b.source, b.steps]), [['desktop', 1]]);
     assert.equal(usage[0].body.odometer, null);
     assert.equal(usage[0].body.sessionWatermarks, undefined);
     assert.equal(usage[0].body.usageThroughAt, undefined);
@@ -321,54 +325,71 @@ test('CLI and hook confirm current binding before sending the first usage reques
   }
 });
 
-test('moving a synced CLI DB and forking its history keeps the original board buckets', async (t) => {
-  const home = profile(t);
-  const key = crypto.randomUUID();
-  const server = await startNodeServer({ dbPath: ':memory:', port: 0, host: '127.0.0.1', adminKey: key });
-  t.after(() => server.close());
-  const url = 'http://127.0.0.1:' + server.port;
-  const member = await adminApiRequest({ url, adminKey: key, path: '/api/admin/members', method: 'POST', body: { name: 'Fixture' } });
-  await joinFamilyBoard(member.inviteUri, { home });
-  const cliDir = join(home, '.gemini', 'antigravity-cli', 'conversations');
-  const orcaDir = join(home, 'orca', 'agy-sessions', 'c'.repeat(32), 'conversations');
-  const forkDir = join(home, 'orca', 'agy-sessions', 'd'.repeat(32), 'conversations');
-  for (const dir of [cliDir, orcaDir, forkDir]) mkdirSync(dir, { recursive: true });
-  const original = join(cliDir, 'original.db');
-  const moved = join(orcaDir, 'original.db');
-  const fork = join(forkDir, 'fork.db');
-  const now = Date.now() - 60_000;
-  function append(file, tsMs, repeats = 1) {
-    const db = new DatabaseSync(file);
-    db.exec('CREATE TABLE IF NOT EXISTS steps (step_type INTEGER, status INTEGER, metadata BLOB)');
-    const insert = db.prepare('INSERT INTO steps VALUES (15, 3, ?)');
-    for (let i = 0; i < repeats; i++) insert.run(makeStepMetadata({ tsMs, input: 100 }));
-    db.close();
-  }
-  async function syncAndCheck(cliSteps, orcaSteps, flags = []) {
-    await runCli(home, url, ['sync', '--no-probe', ...flags]);
-    const rows = await server.db.all('SELECT source, SUM(steps) AS steps FROM usage_buckets GROUP BY source');
-    const totals = Object.fromEntries(rows.map((row) => [row.source, row.steps]));
-    assert.equal(totals.cli, cliSteps);
-    assert.equal(totals.orca || 0, orcaSteps);
-  }
-  append(original, now, 2);
-  await syncAndCheck(2, 0);
+for (const renamed of [false, true]) {
+  test('v3 migration preserves billed steps and session watermark, renamed fork = ' + renamed, async (t) => {
+    const home = profile(t);
+    const key = crypto.randomUUID();
+    const server = await startNodeServer({ dbPath: ':memory:', port: 0, host: '127.0.0.1', adminKey: key });
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.port;
+    const member = await adminApiRequest({ url, adminKey: key, path: '/api/admin/members', method: 'POST', body: { name: 'Fixture' } });
+    await joinFamilyBoard(member.inviteUri, { home });
+    const cliDir = join(home, '.gemini', 'antigravity-cli', 'conversations');
+    const orcaDir = join(home, 'orca', 'agy-sessions', 'c'.repeat(32), 'conversations');
+    const forkDir = join(home, 'orca', 'agy-sessions', 'd'.repeat(32), 'conversations');
+    for (const dir of [cliDir, orcaDir, forkDir]) mkdirSync(dir, { recursive: true });
+    const original = join(cliDir, 'original.db');
+    const moved = join(orcaDir, 'original.db');
+    const fork = join(forkDir, 'fork.db');
+    const now = Date.now() - 60_000;
+    function append(file, tsMs, repeats = 1) {
+      const db = new DatabaseSync(file);
+      db.exec('CREATE TABLE IF NOT EXISTS steps (step_type INTEGER, status INTEGER, metadata BLOB)');
+      const insert = db.prepare('INSERT INTO steps VALUES (15, 3, ?)');
+      for (let i = 0; i < repeats; i++) insert.run(makeStepMetadata({ tsMs, input: 100 }));
+      db.close();
+    }
+    async function syncAndCheck(cliSteps, orcaSteps, flags = []) {
+      await runCli(home, url, ['sync', '--no-probe', ...flags]);
+      const rows = await server.db.all('SELECT source, SUM(steps) AS steps FROM usage_buckets GROUP BY source');
+      const totals = Object.fromEntries(rows.map((row) => [row.source, row.steps]));
+      assert.equal(totals.cli, cliSteps);
+      assert.equal(totals.orca || 0, orcaSteps);
+    }
+    append(original, now, 8);
+    await syncAndCheck(8, 0);
+    const payload = () => JSON.parse(readFileSync(join(clientConfigDir(home), 'last-payload.json'), 'utf8'));
+    const baseline = payload().sessionWatermarks[0];
+    assert.equal(baseline.steps, 8);
 
-  // Simulate a v3 cache immediately before the move and an explicit full rescan.
-  const path = join(clientConfigDir(home), 'scan-cache.json');
-  const cache = JSON.parse(readFileSync(path, 'utf8'));
-  delete cache[original].fingerprints;
-  cache[original].v = 3;
-  writeFileSync(path, JSON.stringify(cache));
-  renameSync(original, moved);
-  append(moved, now + 1);
-  await syncAndCheck(2, 1, ['--full']);
+    // Simulate a v3 cache immediately before the move and an explicit full rescan.
+    const path = join(clientConfigDir(home), 'scan-cache.json');
+    const cache = JSON.parse(readFileSync(path, 'utf8'));
+    delete cache[original].fingerprints;
+    delete cache[original].session;
+    cache[original].v = 3;
+    writeFileSync(path, JSON.stringify(cache));
+    renameSync(original, moved);
+    const survivor = renamed ? join(orcaDir, 'renamed.db') : moved;
+    if (renamed) {
+      copyFileSync(moved, survivor);
+      rmSync(moved);
+    }
+    append(survivor, now + 1);
+    await syncAndCheck(8, 1, ['--full']);
 
-  // A fork has a new DB name and no migration marker. Only its new turn is billable.
-  copyFileSync(moved, fork);
-  append(fork, now + 2);
-  await syncAndCheck(2, 2);
-  rmSync(moved);
-  await syncAndCheck(2, 2, ['--full']);
-  await syncAndCheck(2, 2);
-});
+    // A fork has a new DB name and no migration marker. Only its new turn is billable.
+    const [continued] = payload().sessionWatermarks;
+    assert.equal(continued.id, baseline.id);
+    assert.equal(continued.steps, 9);
+    copyFileSync(survivor, fork);
+    append(fork, now + 2);
+    await syncAndCheck(8, 2);
+    rmSync(survivor);
+    await syncAndCheck(8, 2, ['--full']);
+    await syncAndCheck(8, 2);
+    assert.ok(payload().sessionWatermarks.some((mark) => mark.id === baseline.id && mark.steps === 9));
+    const events = await server.db.get("SELECT COUNT(*) AS n FROM integrity_events WHERE kind = 'session.wipe'");
+    assert.equal(events.n, 0);
+  });
+}

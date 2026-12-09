@@ -3,9 +3,9 @@
 // so the VS Code / Antigravity Desktop Extension runs identically across macOS, Windows, and Linux.
 
 import { createHash } from 'node:crypto';
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve, win32 } from 'node:path';
+import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { parseStepUsageMetadata } from './protobuf.mjs';
 import { isHostedUsageSource } from './usage-sources.mjs';
 import { readSqliteFileWithWal } from './wal.mjs';
@@ -135,75 +135,95 @@ export function createSqlJsReader(SQL) {
   };
 }
 
-// Orca moves and forks native DBs, sometimes under a different filename. Preserve
-// the original bucket source for copied rows and count each occurrence only once.
-function reconcileOrcaSteps(files, previous) {
+function sessionKey(source, file, rootId = '') {
+  return source + (rootId ? ':' + rootId : '') + ':' + file;
+}
+
+// Keep billing sources and session watermarks stable across Orca moves and forks.
+function reconcileOrcaSteps(files, previous, roots) {
   if (!files.some((file) => file.source === 'orca')) return;
   const origin = new Map();
   const live = new Set();
   const legacy = new Map();
-  function legacyCounter(file) {
-    const counts = new Map();
-    return (e) => {
-      const key = JSON.stringify([file, e.ts, e.model, e.input, e.output, e.cacheRead, e.thinking]);
-      const count = counts.get(key) || 0;
-      counts.set(key, count + 1);
-      return key + ':' + count;
-    };
-  }
+  const activeSessions = new Set(files.map(({ record }) => record.watermark || record.session));
+  const rootByDir = new Map(roots.map((root) => [root.dir, root]));
 
-  function visit(record, callback) {
+  // v3/v4 have no metadata digest. Match the complete numeric tuple and its
+  // occurrence count across files, retaining ambiguity when two sessions match.
+  function visit(record, callback, numeric = false) {
     const repeats = new Map();
     record.entries.forEach((entry, index) => {
-      const digest = record.fingerprints?.[index];
-      const ordinal = repeats.get(digest) || 0;
-      repeats.set(digest, ordinal + 1);
-      callback(entry, digest ? digest + ':' + ordinal : null, index);
+      const key = numeric
+        ? JSON.stringify([entry.ts, entry.model, entry.input, entry.output, entry.cacheRead, entry.thinking])
+        : record.fingerprints?.[index];
+      if (!key) return;
+      const ordinal = repeats.get(key) || 0;
+      repeats.set(key, ordinal + 1);
+      callback(entry, key + ':' + ordinal, index);
     });
   }
 
-  // v3/v4 caches have only numeric counters. Use that fallback for a migration
-  // with the same native database name, never to match unrelated DBs by totals.
+  // Recover the original source and watermark from local history before choosing
+  // which physical copy contributes a row. Native databases take precedence.
   for (const [path, record] of Object.entries(previous)) {
     if (!Array.isArray(record?.entries)) continue;
-    const oldKey = legacyCounter(basename(path));
-    visit(record, (entry, key) => {
-      if (entry.source !== 'desktop' && entry.source !== 'cli') return;
-      if (key) origin.set(key, entry.source);
-      else legacy.set(oldKey(entry), entry.source);
-    });
+    const root = rootByDir.get(dirname(path));
+    const numeric = !record.fingerprints?.length;
+    visit(record, (entry, key, index) => {
+      if (!['desktop', 'cli', 'orca'].includes(entry.source)) return;
+      const session = record.stepSessions?.[index] || record.watermark || record.session ||
+        sessionKey(root?.source || entry.source, basename(path), root?.rootId);
+      const owner = { source: entry.source, session };
+      if (numeric) {
+        if (activeSessions.has(session)) return; // The live native DB supplies exact fingerprints below.
+        const earlier = legacy.get(key);
+        legacy.set(key, earlier === undefined || earlier?.session === session ? owner : null);
+      } else if (!origin.has(key) || entry.source !== 'orca') {
+        origin.set(key, owner);
+      }
+    }, numeric);
   }
   for (const file of files) {
     if (!['desktop', 'cli'].includes(file.source)) continue;
     visit(file.record, (entry, key) => {
-      if (key) {
-        origin.set(key, entry.source);
-        live.add(key);
-      }
+      origin.set(key, { source: entry.source, session: file.record.session });
+      live.add(key);
     });
-  }
-  if (legacy.size) {
-    for (const file of files) {
-      if (file.source !== 'orca') continue;
-      const oldKey = legacyCounter(file.file);
-      visit(file.record, (entry, key) => {
-        const source = legacy.get(oldKey(entry));
-        if (source && key && !origin.has(key)) origin.set(key, source);
-      });
-    }
   }
   for (const file of files) {
     if (file.source !== 'orca') continue;
+    const { record } = file;
+    const legacyOwners = [];
+    if (legacy.size) visit(record, (_, key, i) => { legacyOwners[i] = legacy.get(key); }, true);
+    // If the parent no longer exists, its surviving DB continues its watermark.
+    // A fork alongside a live parent owns only the new steps added to the fork.
+    if (!record.watermark) {
+      const parents = new Set();
+      visit(record, (_, key, i) => {
+        const parent = origin.get(key) || legacyOwners[i];
+        if (parent) parents.add(parent.session);
+      });
+      const [parent] = parents;
+      if (parents.size === 1 && !activeSessions.has(parent)) {
+        record.watermark = parent;
+        activeSessions.add(parent);
+      }
+    }
+    const watermark = record.watermark || record.session;
     const counted = [];
-    visit(file.record, (entry, key, index) => {
-      const source = origin.get(key) || entry.source;
-      const attributed = source === entry.source ? entry : { ...entry, source };
-      file.record.entries[index] = attributed;
-      if (key && live.has(key)) return;
-      if (key) live.add(key);
-      counted.push(attributed);
+    const stepSessions = {};
+    visit(record, (entry, key, index) => {
+      const owner = origin.get(key) || legacyOwners[index] || { source: entry.source, session: watermark };
+      origin.set(key, owner);
+      if (owner.session !== watermark) stepSessions[index] = owner.session;
+      const attributed = owner.source === entry.source ? entry : { ...entry, source: owner.source };
+      record.entries[index] = attributed;
+      if (!live.has(key)) counted.push({ entry: attributed, session: owner.session });
+      live.add(key);
     });
-    file.counted = counted;
+    if (Object.keys(stepSessions).length) record.stepSessions = stepSessions;
+    else delete record.stepSessions;
+    if (record.fingerprints?.length) file.counted = counted;
   }
 }
 
@@ -235,45 +255,69 @@ export async function scanLocalUsage({
     if (expectedEmailHash) hostedDiscoverySkipped = true;
     else complete = false;
   }
-  const targetRoots = (roots || defaultConversationRoots(home, { onDiscoveryError })).filter(
-    (r) => sourceFilter === 'all' || r.source === sourceFilter,
-  );
+  const targetRoots = roots || defaultConversationRoots(home, { onDiscoveryError });
 
   const prevCache = fileCache && typeof fileCache === 'object' ? fileCache : {};
   const nextCache = {};
   const entries = [];
   const filesRead = [];
-  const fileSummaries = [];
+  const summaries = new Map();
   let scannedDbs = 0;
   let cachedDbs = 0;
   let totalDbFiles = 0;
   let readableRoots = 0;
   let skippedHostedDbs = 0;
 
-  const recordFileSummary = (source, file, list, rootId = '') => {
-    if (!Array.isArray(list) || list.length === 0) return;
-    let tokens = 0;
-    let lastTsMs = 0;
-    for (const item of list) {
-      tokens += (Number(item.input) || 0) + (Number(item.output) || 0) + (Number(item.cacheRead) || 0);
-      const ts = Number(item.ts) || 0;
-      if (ts > lastTsMs) lastTsMs = ts;
+  function recordEntry(entry, session, file) {
+    entries.push(entry);
+    let summary = summaries.get(session);
+    if (!summary) {
+      summary = { source: file.source, file: file.file, ...(file.rootId ? { rootId: file.rootId } : {}),
+        session, steps: 0, tokens: 0, lastTsMs: 0 };
+      summaries.set(session, summary);
     }
-    fileSummaries.push({ source, ...(rootId ? { rootId } : {}), file, steps: list.length, tokens, lastTsMs });
-  };
+    summary.steps++;
+    summary.tokens += entry.input + entry.output + entry.cacheRead;
+    summary.lastTsMs = Math.max(summary.lastTsMs, entry.ts);
+  }
 
-  const seenDirs = new Set();
-  for (const { source, dir, rootId = '' } of targetRoots) {
+  // Classify physical directories before applying the source or account filter.
+  // A shared inode reached through a native alias must retain its hosted restrictions.
+  const physicalRoots = new Map();
+  function rootError(err, source) {
+    if (err.code === 'ENOENT') return;
+    if (expectedEmailHash && isHostedUsageSource(source)) hostedDiscoverySkipped = true;
+    else if (sourceFilter === 'all' || sourceFilter === source) complete = false;
+  }
+  for (const root of targetRoots) {
+    try {
+      // A native link to an inaccessible or undiscovered store has no verified owner.
+      if (expectedEmailHash && !isHostedUsageSource(root.source) && lstatSync(root.dir).isSymbolicLink()) {
+        hostedDiscoverySkipped = true;
+        continue;
+      }
+      const directory = statSync(root.dir, { bigint: true });
+      const id = directory.ino ? directory.dev + ':' + directory.ino : realpathSync.native(root.dir);
+      const existing = physicalRoots.get(id);
+      if (!existing || (!isHostedUsageSource(existing.source) && isHostedUsageSource(root.source))) {
+        physicalRoots.set(id, root);
+      }
+    } catch (err) {
+      rootError(err, root.source);
+    }
+  }
+  for (const { source, dir, rootId = '' } of physicalRoots.values()) {
+    if (sourceFilter !== 'all' && source !== sourceFilter) continue;
     let filenames = [];
     try {
-      const directory = statSync(dir, { bigint: true });
-      const identity = directory.ino ? directory.dev + ':' + directory.ino : realpathSync.native(dir);
-      if (seenDirs.has(identity)) continue;
-      seenDirs.add(identity);
       const files = readdirSync(dir, { withFileTypes: true });
       const names = new Set(files.map((file) => file.name));
       for (const file of files) {
         if (!file.name.endsWith('.db')) continue;
+        if (expectedEmailHash && file.isSymbolicLink()) {
+          hostedDiscoverySkipped = true;
+          continue;
+        }
         if (isHostedUsageSource(source) && !file.isFile()) continue;
         // A staged Orca migration still has its original database in another root.
         if (source === 'orca' && names.has(file.name + '.migrating')) continue;
@@ -281,10 +325,7 @@ export async function scanLocalUsage({
       }
       readableRoots++;
     } catch (err) {
-      if (err.code !== 'ENOENT') {
-        if (expectedEmailHash && isHostedUsageSource(source)) hostedDiscoverySkipped = true;
-        else complete = false;
-      }
+      rootError(err, source);
       continue;
     }
     // Hosted sessions can switch accounts without changing the DB. Current login is
@@ -300,6 +341,10 @@ export async function scanLocalUsage({
       let stat;
       try {
         stat = statSync(fullPath);
+        if (expectedEmailHash && stat.nlink > 1) {
+          hostedDiscoverySkipped = true;
+          continue;
+        }
       } catch {
         complete = false;
         continue;
@@ -329,6 +374,7 @@ export async function scanLocalUsage({
         const record = source === 'orca' ? { ...cached, entries: [...cached.entries] } : cached;
         nextCache[fullPath] = record;
         cachedDbs += 1;
+        record.session = sessionKey(source, file, rootId);
         filesRead.push({ source, file, rootId, record });
         continue;
       }
@@ -356,23 +402,28 @@ export async function scanLocalUsage({
             cached.entries.every((item) => item?.source === source))) {
           const record = { ...cached, entries: [...cached.entries] };
           nextCache[fullPath] = record;
+          record.session = sessionKey(source, file, rootId);
           filesRead.push({ source, file, rootId, record });
           continue;
         }
       }
 
       const record = { v: SCAN_CACHE_VERSION, mtimeMs: stat.mtimeMs, size: stat.size,
-        walMtimeMs, walSize, entries: dbEntries, ...(fingerprints.length ? { fingerprints } : {}) };
+        walMtimeMs, walSize, entries: dbEntries, ...(fingerprints.length ? { fingerprints } : {}),
+        ...(cached?.watermark ? { watermark: cached.watermark } : {}) };
       if (readOk) nextCache[fullPath] = record;
+      record.session = sessionKey(source, file, rootId);
       filesRead.push({ source, file, rootId, record });
     }
   }
 
-  reconcileOrcaSteps(filesRead, prevCache);
-  for (const { source, file, rootId, record, counted } of filesRead) {
-    const list = counted || record.entries;
-    for (const entry of list) entries.push(entry);
-    recordFileSummary(source, file, list, rootId);
+  reconcileOrcaSteps(filesRead, prevCache, targetRoots);
+  for (const file of filesRead) {
+    if (file.counted) {
+      for (const { entry, session } of file.counted) recordEntry(entry, session, file);
+    } else {
+      for (const entry of file.record.entries) recordEntry(entry, file.record.session, file);
+    }
   }
 
   let allTimeTokens = 0;
@@ -394,7 +445,7 @@ export async function scanLocalUsage({
       allTimeSteps: entries.length,
       allTimeTokens,
     },
-    fileSummaries,
+    fileSummaries: [...summaries.values()],
     nextCache,
   };
 }
