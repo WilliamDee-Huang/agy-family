@@ -291,11 +291,12 @@ test('CLI and hook confirm current binding before sending the first usage reques
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   t.after(() => new Promise((done) => server.close(done)));
   const origin = 'http://127.0.0.1:' + server.address().port;
-  for (const hook of [false, true]) {
+  async function check(hook, parentAlias) {
     const home = profile(t);
     const cfg = { url: origin, memberId: 'fixture', token: crypto.randomUUID(), expectedEmailHash: '' };
     writeFileSync(join(clientConfigDir(home), 'client.json'), JSON.stringify(cfg));
-    const hostedDir = join(home, 'orca', 'agy-sessions', 'c'.repeat(32), 'conversations');
+    const slot = join(home, parentAlias ? 'other-orca-profile' : 'orca', 'agy-sessions', 'c'.repeat(32));
+    const hostedDir = join(slot, 'conversations');
     for (const dir of [hostedDir, join(home, '.gemini', 'antigravity', 'conversations')]) {
       mkdirSync(dir, { recursive: true });
       const db = new DatabaseSync(join(dir, 'sample.db'));
@@ -305,8 +306,12 @@ test('CLI and hook confirm current binding before sending the first usage reques
       db.close();
     }
     const native = join(home, '.gemini', 'antigravity-cli');
-    mkdirSync(native, { recursive: true });
-    symlinkSync(hostedDir, join(native, 'conversations'), 'junction');
+    if (parentAlias) {
+      symlinkSync(slot, native, 'junction');
+    } else {
+      mkdirSync(native, { recursive: true });
+      symlinkSync(hostedDir, join(native, 'conversations'), 'junction');
+    }
     requests.length = 0;
     if (hook) await runCli(home, origin, ['hook-run', 'pre-invocation'], JSON.stringify({ lastUserInput: '/family sync', invocationNum: 0 }));
     else await runCli(home, origin, ['sync', '--no-probe']);
@@ -322,6 +327,10 @@ test('CLI and hook confirm current binding before sending the first usage reques
     await assert.rejects(runCli(home, origin, ['sync', '--no-probe']));
     assert.deepEqual(requests.map((r) => r.path), ['/api/auth/me']);
     available = true;
+  }
+  for (const hook of [false, true]) {
+    await check(hook, false);
+    await check(hook, true);
   }
 });
 
@@ -383,11 +392,24 @@ for (const renamed of [false, true]) {
     assert.equal(continued.id, baseline.id);
     assert.equal(continued.steps, 9);
     copyFileSync(survivor, fork);
-    append(fork, now + 2);
-    await syncAndCheck(8, 2);
+    append(fork, now + 2, 8);
+    await syncAndCheck(8, 9);
+    const forkMark = payload().sessionWatermarks.find((mark) => mark.id !== baseline.id);
+    assert.equal(forkMark.steps, 8);
+
+    // Rename the fork while its parent remains active. Only the missing fork can
+    // own the new turns; inherited parent steps keep their existing watermark.
+    const relocated = join(forkDir, 'relocated.db');
+    renameSync(fork, relocated);
+    for (const steps of [9, 10]) {
+      append(relocated, now + steps);
+      await syncAndCheck(8, steps + 1);
+      const marks = payload().sessionWatermarks.map(({ id, steps }) => [id, steps]);
+      assert.deepEqual(Object.fromEntries(marks), { [baseline.id]: 9, [forkMark.id]: steps });
+    }
     rmSync(survivor);
-    await syncAndCheck(8, 2, ['--full']);
-    await syncAndCheck(8, 2);
+    await syncAndCheck(8, 11, ['--full']);
+    await syncAndCheck(8, 11);
     assert.ok(payload().sessionWatermarks.some((mark) => mark.id === baseline.id && mark.steps === 9));
     const events = await server.db.get("SELECT COUNT(*) AS n FROM integrity_events WHERE kind = 'session.wipe'");
     assert.equal(events.n, 0);

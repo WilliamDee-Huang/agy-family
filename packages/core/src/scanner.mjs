@@ -3,9 +3,9 @@
 // so the VS Code / Antigravity Desktop Extension runs identically across macOS, Windows, and Linux.
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve, win32 } from 'node:path';
+import { basename, dirname, join, relative, resolve, win32 } from 'node:path';
 import { parseStepUsageMetadata } from './protobuf.mjs';
 import { isHostedUsageSource } from './usage-sources.mjs';
 import { readSqliteFileWithWal } from './wal.mjs';
@@ -198,13 +198,13 @@ function reconcileOrcaSteps(files, previous, roots) {
     // If the parent no longer exists, its surviving DB continues its watermark.
     // A fork alongside a live parent owns only the new steps added to the fork.
     if (!record.watermark) {
-      const parents = new Set();
+      const missingParents = new Set();
       visit(record, (_, key, i) => {
         const parent = origin.get(key) || legacyOwners[i];
-        if (parent) parents.add(parent.session);
+        if (parent && !activeSessions.has(parent.session)) missingParents.add(parent.session);
       });
-      const [parent] = parents;
-      if (parents.size === 1 && !activeSessions.has(parent)) {
+      const [parent] = missingParents;
+      if (missingParents.size === 1) {
         record.watermark = parent;
         activeSessions.add(parent);
       }
@@ -284,6 +284,7 @@ export async function scanLocalUsage({
   // Classify physical directories before applying the source or account filter.
   // A shared inode reached through a native alias must retain its hosted restrictions.
   const physicalRoots = new Map();
+  let physicalHome;
   function rootError(err, source) {
     if (err.code === 'ENOENT') return;
     if (expectedEmailHash && isHostedUsageSource(source)) hostedDiscoverySkipped = true;
@@ -291,10 +292,15 @@ export async function scanLocalUsage({
   }
   for (const root of targetRoots) {
     try {
-      // A native link to an inaccessible or undiscovered store has no verified owner.
-      if (expectedEmailHash && !isHostedUsageSource(root.source) && lstatSync(root.dir).isSymbolicLink()) {
-        hostedDiscoverySkipped = true;
-        continue;
+      // Resolve the entire native path relative to the real home. A link or junction
+      // at any level below home can lead to an undiscovered, separately signed-in store.
+      if (expectedEmailHash && !isHostedUsageSource(root.source)) {
+        physicalHome ??= realpathSync.native(home);
+        const expectedDir = resolve(physicalHome, relative(home, root.dir));
+        if (relative(expectedDir, realpathSync.native(root.dir)) !== '') {
+          hostedDiscoverySkipped = true;
+          continue;
+        }
       }
       const directory = statSync(root.dir, { bigint: true });
       const id = directory.ino ? directory.dev + ':' + directory.ino : realpathSync.native(root.dir);
