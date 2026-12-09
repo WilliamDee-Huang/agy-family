@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   bucketKey, decodeInviteInput, fetchMemberIdentity, getOrCreateSharedDeviceId,
-  normalizeSha256Hex, pushSyncPayload, sameBoardUrl,
+  hasLocalHostedConversationDbs, normalizeSha256Hex, pushSyncPayload, sameBoardUrl,
 } from '../../core/src/index.mjs';
 
 import { cancelPendingSync, pendingScope } from './pending-sync.mjs';
@@ -96,6 +96,35 @@ export function assertCurrentClient(cfg, home) {
   if (!current || current.url !== cfg.url || current.token !== cfg.token || current.joinedAt !== cfg.joinedAt) {
     throw new Error('Family membership changed during sync.');
   }
+  return current;
+}
+
+// Resolve the binding before reading usage. A response to an upload is too late
+// to keep another account's counters and session watermarks on the device.
+export async function refreshSyncBinding(cfg, home, deviceId, fetchFn) {
+  const identity = await fetchMemberIdentity({ url: cfg.url, token: cfg.token, deviceId, fetchFn });
+  const current = assertCurrentClient(cfg, home);
+  if (current.memberId && current.memberId !== identity.memberId) throw new Error('Family membership changed during sync.');
+  const previous = normalizeSha256Hex(current.expectedEmailHash || cfg.expectedEmailHash);
+  const expected = identity.expectedEmailHash || previous;
+  if (expected !== previous || !current.memberId) {
+    const dir = clientConfigDir(home);
+    if (previous && expected !== previous) {
+      rmSync(join(dir, 'account-ledger.json'), { force: true });
+      rmSync(join(dir, 'synced-hashes.json'), { force: true });
+    }
+    writeJsonAtomic(join(dir, 'client.json'), { ...current, memberId: identity.memberId, expectedEmailHash: expected }, 0o600);
+  }
+  Object.assign(cfg, { memberId: identity.memberId, expectedEmailHash: expected });
+}
+
+// Avoid doubling request volume on every periodic sync: only preflight /api/auth/me when the
+// client has no memberId yet or believes it is unbound while local hosted DBs exist.
+export async function maybeRefreshSyncBinding(cfg, home, deviceId, fetchFn) {
+  if (!cfg?.url || !cfg?.token) return;
+  const hasBinding = Boolean(normalizeSha256Hex(cfg.expectedEmailHash));
+  if (cfg.memberId && (hasBinding || !hasLocalHostedConversationDbs(home))) return;
+  await refreshSyncBinding(cfg, home, deviceId, fetchFn);
 }
 
 export async function pushClientSync({ cfg, payload, nextSyncedHashes, home, fetchFn, assertCurrent }) {

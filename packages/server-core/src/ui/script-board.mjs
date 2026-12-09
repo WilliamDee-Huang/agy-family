@@ -9,6 +9,25 @@ export const SCRIPT_BOARD = `function fmtRateShort(r) {
   return '$' + fmtN(r.input) + '/$' + fmtN(r.output) + '/$' + fmtN(r.cacheRead);
 }
 
+const seenHostedSources = new Set();
+function syncHostedFilterButtons(tb) {
+  const hostEl = document.getElementById('sourceFilter');
+  if (!hostEl) return;
+  for (const key of ['orca', 't3code', 'acp']) {
+    if ((tb && tb[key + 'Usd'] > 0) || sourceFilter === key) {
+      seenHostedSources.add(key);
+    }
+    const btn = hostEl.querySelector('button[data-src="' + key + '"]');
+    if (btn) btn.hidden = !seenHostedSources.has(key);
+  }
+}
+
+function sourceParts(sources, pctSuffix = 'Pct') {
+  return Object.entries({ desktop: 'IDE', cli: 'CLI', orca: 'Orca', t3code: 'T3 Code', acp: 'ACP' })
+    .filter(([key]) => sources?.[key + 'Usd'] > 0)
+    .map(([key, label]) => label + ' ' + (sources[key + pctSuffix] || 0) + '%');
+}
+
 function updateFocusChip() {
   const chip = document.getElementById('telemetryFocusChip');
   if (!chip) return;
@@ -594,14 +613,7 @@ async function loadMemberDetail(memberId, opts) {
         }).join('') + '</div>'
       : '<div class="detail-foot-meta">' + esc(lang === 'zh' ? '暂无已上报设备' : 'No devices reported') + '</div>';
 
-    const srcHeadParts = [];
-    if (d.sources?.desktopUsd > 0 && d.sources?.cliUsd > 0) {
-      srcHeadParts.push('IDE ' + (d.sources?.desktopPct || 0) + '% / CLI ' + (d.sources?.cliPct || 0) + '%');
-    } else if (d.sources?.desktopUsd > 0) {
-      srcHeadParts.push('IDE 100%');
-    } else if (d.sources?.cliUsd > 0) {
-      srcHeadParts.push('CLI 100%');
-    }
+    const srcHeadParts = sourceParts(d.sources);
     const card2Meta = srcHeadParts.length
       ? '<span class="detail-col-meta mono">' + esc(srcHeadParts.join(' · ')) + '</span>'
       : '';
@@ -911,15 +923,7 @@ function renderMemberRows(d) {
         (topMod.isEstimated ? ' <span class="ntag ntag-gray" title="' + esc(estTip) + '">est</span>' : '')
       : '<span style="color:var(--muted)">—</span>';
 
-    const clientParts = [];
-    if (m.sources.desktopUsd > 0 && m.sources.cliUsd > 0) {
-      clientParts.push('IDE ' + (m.sources.desktopPct ?? 0) + '%');
-      clientParts.push('CLI ' + (m.sources.cliPct ?? 0) + '%');
-    } else if (m.sources.desktopUsd > 0) {
-      clientParts.push('IDE 100%');
-    } else if (m.sources.cliUsd > 0) {
-      clientParts.push('CLI 100%');
-    }
+    const clientParts = sourceParts(m.sources);
     const fallbackClient = m.lastClientKind === 'extension'
       ? (lang === 'zh' ? '桌面扩展' : 'Desktop IDE')
       : m.lastClientKind === 'cli' ? 'CLI' : '—';
@@ -1221,9 +1225,10 @@ function renderBoard(d) {
         : (lang === 'zh' ? '自动均分 · 每人 ' + equalShareLbl : 'Auto-equal · ' + equalShareLbl + ' each');
 
   // KPI 3: Cache Hit & Client Split %
+  syncHostedFilterButtons(tb);
   document.getElementById('kpiCacheVal').textContent = tb.totalTokens > 0 ? (tb.cacheHitPct || 0) + '%' : '—';
   document.getElementById('kpiClientSplit').textContent = s.totalUsd > 0
-    ? 'IDE ' + (tb.desktopSharePct || 0) + '% · CLI ' + (tb.cliSharePct || 0) + '%'
+    ? sourceParts(tb, 'SharePct').join(' · ')
     : '';
   document.getElementById('kpiCacheSub').textContent = tb.cacheSavedUsd > 0
     ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd) + ((tb.thinkingTokens || 0) > 0 ? (lang === 'zh' ? ' · 思考 ' : ' · Think ') + fmtTok(tb.thinkingTokens) : '')

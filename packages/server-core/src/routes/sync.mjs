@@ -1,5 +1,7 @@
 // Member status probe (/api/member/status) and usage/quota sync ingestion (/api/sync).
 
+import { isHostedUsageSource, normalizeUsageSource } from '../../../core/src/usage-sources.mjs';
+
 import { MAX_BUCKETS_PER_SYNC } from '../../../core/src/buckets.mjs';
 import { estimateUsageUsd, isKnownModelRate } from '../../../core/src/pricing.mjs';
 import { normalizeModelName } from '../../../core/src/protobuf.mjs';
@@ -177,6 +179,13 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           ? 'mismatch'
           : 'unknown';
     const effectiveRawBuckets = accountStatus === 'mismatch' ? [] : buckets;
+    // A recently bound member may still have a stale unbound client configuration,
+    // or a client may send hosted buckets without verified bound-account status.
+    const unverifiedHostedTotals = Boolean(
+      expectedEmailHash &&
+      (reportedAccountStatus === 'unbound' ||
+        (accountStatus !== 'verified' && buckets.some((b) => isHostedUsageSource(b?.source)))),
+    );
 
     const settings = await loadSettings(db, envDefaults);
 
@@ -288,7 +297,8 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       const hourMs = Math.floor(Number(b.hourMs));
       if (!Number.isFinite(hourMs) || hourMs < minAllowedTs || hourMs > maxAllowedTs) continue;
       const normalizedHour = Math.floor(hourMs / 3_600_000) * 3_600_000;
-      const source = b.source === 'cli' ? 'cli' : 'desktop';
+      const source = normalizeUsageSource(b.source);
+      if (expectedEmailHash && (accountStatus !== 'verified' || reportedAccountStatus === 'unbound') && isHostedUsageSource(source)) continue;
       let model = normalizeModelName(b.model).replace(/[\x00-\x1f\x7f]/g, '').trim() || 'Unknown';
       if (!isKnownModelRate(model, rateCheckOpts)) {
         if (unknownModelsSeen.size >= MAX_UNKNOWN_MODELS_PER_SYNC && !unknownModelsSeen.has(model)) {
@@ -433,7 +443,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
     let sessionWipeSummary = null;
     let sessionWipeSeverity = 'warn';
     let hasOdometerDbDrop = false;
-    if (accountStatus !== 'mismatch' && body.odometer && typeof body.odometer === 'object') {
+    if (!unverifiedHostedTotals && accountStatus !== 'mismatch' && body.odometer && typeof body.odometer === 'object') {
       const dbFiles = Math.max(0, Math.floor(Number(body.odometer.dbFiles) || 0));
       const allTimeSteps = Math.max(0, Math.floor(Number(body.odometer.allTimeSteps) || 0));
       const allTimeTokens = Math.max(0, Math.floor(Number(body.odometer.allTimeTokens) || 0));
@@ -714,7 +724,7 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       ],
     });
 
-    const usageThroughAt = acceptedCoverage(body, { accountStatus, count: normalizedBuckets.length, blocked: integrityBlockedCount, now });
+    const usageThroughAt = unverifiedHostedTotals ? null : acceptedCoverage(body, { accountStatus, count: normalizedBuckets.length, blocked: integrityBlockedCount, now });
     if (usageThroughAt !== null) {
       writeStmts.push({
         sql: `INSERT INTO device_sync_coverage (member_id, device_id, through_at) VALUES (?, ?, ?)
