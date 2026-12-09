@@ -2,15 +2,16 @@
 // Supports both Node.js built-in `node:sqlite` and a pluggable WASM reader (e.g. `sql.js`)
 // so the VS Code / Antigravity Desktop Extension runs identically across macOS, Windows, and Linux.
 
-import { readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve, win32 } from 'node:path';
+import { basename, join, resolve, win32 } from 'node:path';
 import { parseStepUsageMetadata } from './protobuf.mjs';
 import { isHostedUsageSource } from './usage-sources.mjs';
 import { readSqliteFileWithWal } from './wal.mjs';
 
-// Version 4 invalidates entries tagged with a legacy source at a newly discovered path.
-export const SCAN_CACHE_VERSION = 4;
+// Version 5 records stable metadata fingerprints for recognizing migrated and forked steps.
+export const SCAN_CACHE_VERSION = 5;
 
 // Include completed (3), context-compacted/cleared (5), cancelled (6), and error-with-usage (7) turns.
 // Antigravity transitions older completed turns from status=3 -> status=5 during automatic context
@@ -50,8 +51,13 @@ export function defaultConversationRoots(home = homedir(), {
   if (orcaDir) {
     addSlots('orca', join(orcaDir, 'agy-sessions'), [], /^[a-f0-9]{32}$/);
     // Orca stages per-chat slots under GEMINI_HOME/sessions when Windows drives differ.
-    if (platform === 'win32' && win32.isAbsolute(win32.relative(home, orcaDir))) {
-      addSlots('orca', join(home, '.gemini', 'sessions'), [], /^[a-f0-9]{32}$/);
+    if (platform === 'win32') {
+      const userHome = env.USERPROFILE || (env.HOMEDRIVE && env.HOMEPATH ? env.HOMEDRIVE + env.HOMEPATH : home);
+      const geminiDir = join(userHome, '.gemini');
+      // Orca-owned Gemini homes live inside orcaDir and are already on its volume.
+      if (win32.isAbsolute(win32.relative(geminiDir, orcaDir))) {
+        addSlots('orca', join(geminiDir, 'sessions'), [], /^[a-f0-9]{32}$/);
+      }
     }
     // Shared ACP homes used by older Orca builds.
     for (const folder of ['antigravity-chat', 'antigravity-agy-chat']) {
@@ -129,6 +135,78 @@ export function createSqlJsReader(SQL) {
   };
 }
 
+// Orca moves and forks native DBs, sometimes under a different filename. Preserve
+// the original bucket source for copied rows and count each occurrence only once.
+function reconcileOrcaSteps(files, previous) {
+  if (!files.some((file) => file.source === 'orca')) return;
+  const origin = new Map();
+  const live = new Set();
+  const legacy = new Map();
+  function legacyCounter(file) {
+    const counts = new Map();
+    return (e) => {
+      const key = JSON.stringify([file, e.ts, e.model, e.input, e.output, e.cacheRead, e.thinking]);
+      const count = counts.get(key) || 0;
+      counts.set(key, count + 1);
+      return key + ':' + count;
+    };
+  }
+
+  function visit(record, callback) {
+    const repeats = new Map();
+    record.entries.forEach((entry, index) => {
+      const digest = record.fingerprints?.[index];
+      const ordinal = repeats.get(digest) || 0;
+      repeats.set(digest, ordinal + 1);
+      callback(entry, digest ? digest + ':' + ordinal : null, index);
+    });
+  }
+
+  // v3/v4 caches have only numeric counters. Use that fallback for a migration
+  // with the same native database name, never to match unrelated DBs by totals.
+  for (const [path, record] of Object.entries(previous)) {
+    if (!Array.isArray(record?.entries)) continue;
+    const oldKey = legacyCounter(basename(path));
+    visit(record, (entry, key) => {
+      if (entry.source !== 'desktop' && entry.source !== 'cli') return;
+      if (key) origin.set(key, entry.source);
+      else legacy.set(oldKey(entry), entry.source);
+    });
+  }
+  for (const file of files) {
+    if (!['desktop', 'cli'].includes(file.source)) continue;
+    visit(file.record, (entry, key) => {
+      if (key) {
+        origin.set(key, entry.source);
+        live.add(key);
+      }
+    });
+  }
+  if (legacy.size) {
+    for (const file of files) {
+      if (file.source !== 'orca') continue;
+      const oldKey = legacyCounter(file.file);
+      visit(file.record, (entry, key) => {
+        const source = legacy.get(oldKey(entry));
+        if (source && key && !origin.has(key)) origin.set(key, source);
+      });
+    }
+  }
+  for (const file of files) {
+    if (file.source !== 'orca') continue;
+    const counted = [];
+    visit(file.record, (entry, key, index) => {
+      const source = origin.get(key) || entry.source;
+      const attributed = source === entry.source ? entry : { ...entry, source };
+      file.record.entries[index] = attributed;
+      if (key && live.has(key)) return;
+      if (key) live.add(key);
+      counted.push(attributed);
+    });
+    file.counted = counted;
+  }
+}
+
 export async function scanLocalUsage({
   home = homedir(),
   roots = null,
@@ -136,6 +214,7 @@ export async function scanLocalUsage({
   reader = null,
   fileCache = null,
   expectedEmailHash = '',
+  forceRead = false,
 } = {}) {
   const activeReader = reader || (await createNodeSqliteReader());
   if (!activeReader) {
@@ -151,13 +230,19 @@ export async function scanLocalUsage({
   }
 
   let complete = true;
-  const targetRoots = (roots || defaultConversationRoots(home, { onDiscoveryError: () => { complete = false; } })).filter(
+  let hostedDiscoverySkipped = false;
+  function onDiscoveryError() {
+    if (expectedEmailHash) hostedDiscoverySkipped = true;
+    else complete = false;
+  }
+  const targetRoots = (roots || defaultConversationRoots(home, { onDiscoveryError })).filter(
     (r) => sourceFilter === 'all' || r.source === sourceFilter,
   );
 
   const prevCache = fileCache && typeof fileCache === 'object' ? fileCache : {};
   const nextCache = {};
   const entries = [];
+  const filesRead = [];
   const fileSummaries = [];
   let scannedDbs = 0;
   let cachedDbs = 0;
@@ -177,9 +262,14 @@ export async function scanLocalUsage({
     fileSummaries.push({ source, ...(rootId ? { rootId } : {}), file, steps: list.length, tokens, lastTsMs });
   };
 
+  const seenDirs = new Set();
   for (const { source, dir, rootId = '' } of targetRoots) {
     let filenames = [];
     try {
+      const directory = statSync(dir, { bigint: true });
+      const identity = directory.ino ? directory.dev + ':' + directory.ino : realpathSync.native(dir);
+      if (seenDirs.has(identity)) continue;
+      seenDirs.add(identity);
       const files = readdirSync(dir, { withFileTypes: true });
       const names = new Set(files.map((file) => file.name));
       for (const file of files) {
@@ -191,7 +281,10 @@ export async function scanLocalUsage({
       }
       readableRoots++;
     } catch (err) {
-      if (err.code !== 'ENOENT') complete = false;
+      if (err.code !== 'ENOENT') {
+        if (expectedEmailHash && isHostedUsageSource(source)) hostedDiscoverySkipped = true;
+        else complete = false;
+      }
       continue;
     }
     // Hosted sessions can switch accounts without changing the DB. Current login is
@@ -225,7 +318,7 @@ export async function scanLocalUsage({
 
       const cached = prevCache[fullPath];
       if (
-        cached &&
+        !forceRead && cached &&
         cached.v === SCAN_CACHE_VERSION &&
         cached.mtimeMs === stat.mtimeMs &&
         cached.size === stat.size &&
@@ -233,14 +326,15 @@ export async function scanLocalUsage({
         (cached.walSize ?? 0) === walSize &&
         Array.isArray(cached.entries)
       ) {
-        nextCache[fullPath] = cached;
+        const record = source === 'orca' ? { ...cached, entries: [...cached.entries] } : cached;
+        nextCache[fullPath] = record;
         cachedDbs += 1;
-        for (const item of cached.entries) entries.push(item);
-        recordFileSummary(source, file, cached.entries, rootId);
+        filesRead.push({ source, file, rootId, record });
         continue;
       }
 
       const dbEntries = [];
+      const fingerprints = [];
       let readOk = false;
       try {
         const blobs = activeReader.readStepMetadata(fullPath);
@@ -248,32 +342,37 @@ export async function scanLocalUsage({
         readOk = true;
         for (const blob of blobs) {
           const parsed = parseStepUsageMetadata(blob, { source, onUnreadable: () => { readOk = false; complete = false; } });
-          if (parsed) dbEntries.push(parsed);
+          if (parsed) {
+            dbEntries.push(parsed);
+            if (source === 'orca' || source === 'cli' || source === 'desktop') {
+              fingerprints.push(createHash('sha256').update(blob).digest('hex'));
+            }
+          }
         }
       } catch {
         complete = false;
         // Skip locked, partial, or non-conversation DB files safely; keep prior cached entries if any.
-        if (cached && Array.isArray(cached.entries) && cached.entries.every((item) => item?.source === source)) {
-          nextCache[fullPath] = cached;
-          for (const item of cached.entries) entries.push(item);
-          recordFileSummary(source, file, cached.entries, rootId);
+        if (cached && Array.isArray(cached.entries) && (cached.v === SCAN_CACHE_VERSION ||
+            cached.entries.every((item) => item?.source === source))) {
+          const record = { ...cached, entries: [...cached.entries] };
+          nextCache[fullPath] = record;
+          filesRead.push({ source, file, rootId, record });
           continue;
         }
       }
 
-      if (readOk) {
-        nextCache[fullPath] = {
-          v: SCAN_CACHE_VERSION,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          walMtimeMs,
-          walSize,
-          entries: dbEntries,
-        };
-      }
-      for (const item of dbEntries) entries.push(item);
-      recordFileSummary(source, file, dbEntries, rootId);
+      const record = { v: SCAN_CACHE_VERSION, mtimeMs: stat.mtimeMs, size: stat.size,
+        walMtimeMs, walSize, entries: dbEntries, ...(fingerprints.length ? { fingerprints } : {}) };
+      if (readOk) nextCache[fullPath] = record;
+      filesRead.push({ source, file, rootId, record });
     }
+  }
+
+  reconcileOrcaSteps(filesRead, prevCache);
+  for (const { source, file, rootId, record, counted } of filesRead) {
+    const list = counted || record.entries;
+    for (const entry of list) entries.push(entry);
+    recordFileSummary(source, file, list, rootId);
   }
 
   let allTimeTokens = 0;
@@ -284,7 +383,7 @@ export async function scanLocalUsage({
   return {
     supported: true,
     readFailed: !complete,
-    complete: complete && skippedHostedDbs === 0 && readableRoots > 0 && sourceFilter === 'all',
+    complete: complete && !hostedDiscoverySkipped && skippedHostedDbs === 0 && readableRoots > 0 && sourceFilter === 'all',
     skippedHostedDbs,
     reader: activeReader.name,
     entries,

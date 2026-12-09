@@ -4216,11 +4216,11 @@ test('hosted usage retains its source on the board and respects the server accou
     method: 'POST', headers: { Authorization: 'Bearer ' + member.token }, body: JSON.stringify(body),
   });
   const hourMs = Date.now();
-  const buckets = ['orca', 't3code'].map((source) => ({
+  const buckets = ['orca', 't3code', 'acp'].map((source) => ({
     hourMs, source, model: 'Gemini 4 Neon', inputTokens: 1_000_000, steps: 1,
   }));
   assert.equal((await sync({ deviceId: 'first', buckets })).status, 200);
-  for (const source of ['orca', 't3code']) {
+  for (const source of ['orca', 't3code', 'acp']) {
     const board = await (await call('/api/board?period=7d&source=' + source)).json();
     assert.equal(board.source, source);
     assert.equal(board.members[0].steps, 1);
@@ -4228,8 +4228,15 @@ test('hosted usage retains its source on the board and respects the server accou
     assert.equal(board.members[0].sources.desktopUsd, 0);
   }
   const detail = await (await call('/api/board/member/' + member.member.id + '?period=7d')).json();
-  assert.equal(detail.sources.orcaPct, 50);
-  assert.equal(detail.sources.t3codePct, 50);
+  assert.equal(detail.sources.orcaPct, 33.3);
+  assert.equal(detail.sources.t3codePct, 33.3);
+
+  assert.equal(detail.sources.acpPct, 33.3);
+  const csv = await (await call('/api/board/export.csv?period=7d&source=acp')).text();
+  const [header, row] = csv.trim().split(/\r?\n/).map((line) => line.split(','));
+  assert.equal(row[header.indexOf('ACP USD')], '3.0000');
+  assert.equal(row[header.indexOf('Orca USD')], '0.0000');
+  assert.equal(row[header.indexOf('T3 Code USD')], '0.0000');
 
   // Simulate a client that has not yet received the newly configured binding.
   const expected = 'a'.repeat(64);

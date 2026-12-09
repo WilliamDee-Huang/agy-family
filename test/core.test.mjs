@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, symlinkSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -1876,4 +1876,47 @@ test('hosted root discovery follows Orca platform profiles and T3 Code instance 
   assert.equal(bound.payload.odometer, null);
   assert.equal(bound.payload.sessionWatermarks, undefined);
   assert.equal(bound.payload.usageThroughAt, undefined);
+});
+
+test('physical aliases count once and inaccessible hosted roots do not block bound native usage', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-alias-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const profile = join(home, 'profile');
+  const dir = join(profile, 'antigravity-acp', 'conversations');
+  mkdirSync(dir, { recursive: true });
+  const alias = join(home, 'alias');
+  symlinkSync(profile, alias, 'junction');
+  writeFileSync(join(dir, 'sample.db'), '');
+  const reader = { readStepMetadata: () => [makeStepMetadata({ tsMs: Date.now() })] };
+  const scan = await scanLocalUsage({ reader, roots: [
+    { source: 't3code', dir }, { source: 'acp', dir: join(alias, 'antigravity-acp', 'conversations') },
+  ] });
+  assert.deepEqual(scan.entries.map((e) => e.source), ['t3code']);
+  assert.equal(scan.odometer.dbFiles, 1);
+
+  // ENOTDIR is reproducible without depending on the current user's permission to chmod.
+  const nativeDir = join(home, '.gemini', 'antigravity-cli', 'conversations');
+  mkdirSync(nativeDir, { recursive: true });
+  writeFileSync(join(nativeDir, 'native.db'), '');
+  writeFileSync(join(home, '.gemini', 'antigravity-acp'), '');
+  mkdirSync(join(home, '.t3', 'userdata', 'providers'), { recursive: true });
+  writeFileSync(join(home, '.t3', 'userdata', 'providers', 'antigravity'), '');
+  const bound = await scanLocalUsage({ home, reader, expectedEmailHash: 'b'.repeat(64) });
+  assert.deepEqual(bound.entries.map((e) => e.source), ['cli']);
+  assert.equal(bound.readFailed, false);
+  assert.equal(bound.complete, false);
+  assert.equal((await scanLocalUsage({ home, reader })).readFailed, true);
+});
+
+test('Orca cross-volume fallback uses the Windows runtime user profile', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-volumes-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const user = join(home, 'runtime-profile');
+  const dir = join(user, '.gemini', 'sessions', 'c'.repeat(32), 'conversations');
+  mkdirSync(dir, { recursive: true });
+  const otherVolume = user.toUpperCase().startsWith('Z:') ? 'Y:' : 'Z:';
+  const roots = defaultConversationRoots(home, { platform: 'win32', env: {
+    USERPROFILE: user, APPDATA: otherVolume + '/Roaming',
+  } });
+  assert.ok(roots.some((root) => root.dir === dir && root.source === 'orca'));
 });
