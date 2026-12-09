@@ -2,6 +2,22 @@
 
 All notable changes to **agy-family** are documented in this file.
 
+## [0.6.54] - 2026-12-08
+
+### Added
+- **Hosted Antigravity frontend usage scanning — Orca, T3 Code & standalone ACP (#5, #6)** (`packages/core/src/scanner.mjs`, `packages/core/src/usage-sources.mjs`, `packages/core/src/buckets.mjs`, `packages/core/src/protobuf.mjs`, `packages/server-core/src/`):
+  - Added read-only conversation database discovery across macOS, Windows (including cross-volume Orca fallback), and Linux for **Orca** (`agy-sessions/<slot>/conversations` and legacy shared ACP homes), **T3 Code** (`~/.t3/{userdata,dev}/providers/antigravity/<hash>/antigravity-acp/conversations`, honoring `T3CODE_HOME`), and standalone **ACP** (`~/.gemini/antigravity-acp/conversations`, honoring `GEMINI_HOME`), while keeping the three native Desktop/IDE/CLI roots intact.
+  - Propagated `orca`, `t3code`, and `acp` source labels end-to-end across hourly buckets, server ingestion, board/member breakdowns, responsive on-demand source filter pills, and CSV exports.
+  - Upgraded `SCAN_CACHE_VERSION` from `3` to `5` with compact 22-char `base64url` step fingerprints and Orca migration/fork reconciliation so moved or forked sessions preserve their original source and session watermarks without double-counting or false `session.wipe` alerts.
+- **Per-root read-only hosted auth verification & explicit Keychain opt-in** (`packages/core/src/account.mjs`, `packages/core/src/scanner.mjs`, `packages/core/src/sync.mjs`, `packages/cli/bin/agy-family.mjs`):
+  - Added `inspectHostedRootAuth` (reading local `settings.json` and `antigravity-oauth-token` / `acp_token.json`, plus native `antigravity-cli/antigravity-oauth-token`): bound family members automatically include token-verified T3 Code / file-token Orca / ACP profiles, automatically exclude explicit API-key profiles (`gemini-api-key` / `agent-platform`) and mismatched Google accounts, and safely skip unverified Keychain-backed hosted stores with a clear CLI notice (or opt in via `agy-family trust-hosted on` / `sync --trust-hosted`).
+
+### Fixed
+- **Bound-mode coverage & odometer safety with hosted stores** (`packages/core/src/scanner.mjs`, `packages/cli/src/client-state.mjs`, `packages/server-core/src/routes/admin.mjs`, `packages/server-core/src/routes/sync.mjs`):
+  - Skipping unverified hosted DBs under bound-account mode no longer marks `scan.complete = false`, keeping native `odometer`, `usageThroughAt`, family quota reconciliation, and `drain-pending` healthy.
+  - Reset `device_odometers` alongside `device_sync_coverage` when an admin changes a member's email binding so transitioning from unbound to bound never fires false `odometer.shrink` alerts.
+  - Preflight `/api/auth/me` binding check runs only when `memberId` is missing or when unbound with local hosted DBs, avoiding redundant requests on periodic syncs; benign `~/.gemini` symlinks and hardlinked backups stay native while aliases into hosted stores are classified and deduplicated cleanly.
+
 ## [0.6.53] - 2026-12-07
 
 ### Added

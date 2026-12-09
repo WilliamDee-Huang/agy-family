@@ -476,7 +476,7 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       } else if (/^\d+\.\d+\.\d+$/.test(rawMin)) {
         body.minClientVersion = rawMin;
       } else {
-        return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.53 or empty).' }, 400);
+        return adminJsonRes({ error: 'Invalid minClientVersion format (expected e.g. 0.6.54 or empty).' }, 400);
       }
     }
     if (body && body.overQuotaAction !== undefined) {
