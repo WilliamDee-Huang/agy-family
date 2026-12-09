@@ -125,7 +125,7 @@ export async function buildSyncPayload({
       // Usage sync must still proceed when the personal quota read fails.
     }
   }
-  const scan = await scanLocalUsage({ home, roots, sourceFilter, reader, fileCache });
+  const scan = await scanLocalUsage({ home, roots, sourceFilter, reader, fileCache, expectedEmailHash });
   const sinceMs = now - Math.max(1, Number(lookbackDays) || DEFAULT_LOOKBACK_DAYS) * 24 * 60 * 60 * 1000;
   const allBuckets = aggregateHourlyBuckets(scan.entries, { sinceMs, now });
 
